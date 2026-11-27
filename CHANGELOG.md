@@ -4,6 +4,10 @@ All notable changes to the SAS MAS Scorer will be documented in this file.
 
 ## [3.2.0] - Unreleased
 
+### Added
+
+- **View API Call for SCR endpoints** — the endpoint page shows Python, JavaScript and SAS code that scores the endpoint, like View API Call for MAS modules: one record, or many (CSV rows in parallel, or a SAS table through `proc ds2` threads). For a container in batch mode the code sends numbered rows: one batch, or batches from a CSV file (Python, JavaScript) or a SAS table (SAS). No authentication is sent, as SAS Container Runtime has none. Every example was run against a SAS Python Runtime endpoint and a batch-mode SAS Container Runtime container
+
 ### Changed
 
 - **Build tools on current major versions** (no change to the app itself): ESLint 10 with typescript-eslint 8 and a flat config (`eslint.config.js`, replacing `.eslintrc.cjs`; the same rules, plus ESLint's newer recommended checks), eslint-plugin-react-hooks 7 (the two classic hooks rules) and electron-builder 26. The desktop app packs the same Electron executable and fuses; its Windows installer is a few MB larger with the newer NSIS
