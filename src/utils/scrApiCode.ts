@@ -601,9 +601,11 @@ ${threadAssign}
 ${jsonBuild}
                 jsonPayload = cats(jsonPayload, '}}');
 
-                /* Make the POST request (no SAS token: SCR has no authentication) */
+                /* Make the POST request (no SAS token: SCR has no authentication).
+                   Plain application/json: SAS Python Runtime answers 400 to a
+                   charset parameter. DS2 then notes that it defaults to UTF-8. */
                 h.createPostMethod(url);
-                h.setRequestContentType('application/json; charset=utf-8');
+                h.setRequestContentType('application/json');
                 h.addRequestHeader('Accept', 'application/json');
                 h.setRequestBodyAsString(jsonPayload);
                 h.executeMethod();
