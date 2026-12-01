@@ -1587,7 +1587,7 @@ title;`;
         aria-label="Execution mode"
         onKeyDown={(e) => {
           const i = EXECUTION_MODES.findIndex(m => m.mode === executionMode);
-          let next = i;
+          let next: number;
           if (e.key === 'ArrowRight') next = (i + 1) % EXECUTION_MODES.length;
           else if (e.key === 'ArrowLeft') next = (i - 1 + EXECUTION_MODES.length) % EXECUTION_MODES.length;
           else if (e.key === 'Home') next = 0;

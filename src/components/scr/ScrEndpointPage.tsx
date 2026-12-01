@@ -33,6 +33,7 @@ import { prepareRows } from '../../utils/scrInputs';
 import { getScrEndpoint, updateScrEndpoint, type SavedScrEndpoint } from '../../storage/scrEndpoints';
 import { ScrSourcePanel } from './ScrSourcePanel';
 import { ScrBatchPanel } from './ScrBatchPanel';
+import { ScrApiCallCard } from './ScrApiCallCard';
 
 interface ScrEndpointPageProps {
   endpointId: string;
@@ -74,6 +75,7 @@ export const ScrEndpointPage: React.FC<ScrEndpointPageProps> = ({ endpointId }) 
   const [scoreError, setScoreError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [viewRaw, setViewRaw] = useState(false);
+  const [showApiCall, setShowApiCall] = useState(false);
   const [log, setLog] = useState<{ text?: string; error?: string; loading: boolean } | null>(null);
 
   const refreshStatus = useCallback(async (endpoint: ScrEndpointInfo) => {
@@ -208,6 +210,9 @@ export const ScrEndpointPage: React.FC<ScrEndpointPageProps> = ({ endpointId }) 
             <Button variant="primary" onClick={() => navigate(`/ui-apps/new-scr/${encodeURIComponent(saved.id)}`)} disabled={!info}>
               Build UI
             </Button>
+            <Button variant="secondary" onClick={() => setShowApiCall((v) => !v)} disabled={!info}>
+              {showApiCall ? 'Hide API Call' : 'View API Call'}
+            </Button>
             <Button variant="secondary" onClick={load}>
               Refresh
             </Button>
@@ -224,6 +229,8 @@ export const ScrEndpointPage: React.FC<ScrEndpointPageProps> = ({ endpointId }) 
 
       {info && (
         <>
+          {showApiCall && <ScrApiCallCard info={info} onClose={() => setShowApiCall(false)} />}
+
           <Card>
             <CardHeader>What this endpoint is</CardHeader>
             <CardBody>

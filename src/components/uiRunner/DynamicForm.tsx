@@ -260,7 +260,7 @@ export const DynamicForm: React.FC<Props> = ({
   if (display === 'tabs' && shown.length > 0) {
     const onKey = (e: React.KeyboardEvent) => {
       const delta = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-      let next = current;
+      let next: number;
       if (delta) next = (current + delta + shown.length) % shown.length;
       else if (e.key === 'Home') next = 0;
       else if (e.key === 'End') next = shown.length - 1;

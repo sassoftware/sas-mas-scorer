@@ -1564,6 +1564,16 @@ The **Score a file** card scores a CSV file with a header row:
 - When the endpoint's signature changes, the builder and runner show the same notice as for a changed MAS module.
 - A shared link to an SCR app works only where the endpoint is reachable from (see the table above).
 
+### View API Call for an Endpoint
+
+**View API Call** on the endpoint page shows code that scores the endpoint from outside the app, like [View API Call](#10-view-api-call) for MAS modules: **Python** (`requests`), **JavaScript** (`fetch`) or **SAS** (`proc json` and `proc http`), and **Copy Code**. The code uses the endpoint's score URL and a sample record built from its signature.
+
+- **A container that takes single records:** **Single Row** scores one record (`{"data": {…}}`); **Parallel** scores every row of a CSV file (Python and JavaScript) or a SAS table (SAS, with `proc ds2` threads) several at a time, and writes the results with their row numbers.
+- **A container in batch mode:** **One batch** sends one record as a batch of numbered rows (`{"data": [[1, {"data": {…}}]]}`); **Batches from a CSV file** sends the rows in batches of 100 (Python and JavaScript), or every row of a SAS table in one request (SAS). One wrong row fails its whole batch.
+- SAS Container Runtime has no authentication of its own, so the code sends none (the SAS examples have no `oauth_bearer`). Add what an ingress or proxy in front of the endpoint asks for.
+- For SAS Python Runtime images, which require every input, the code says so and sends every input.
+- Empty cells and missing SAS values are sent as `null`, which the endpoint scores as missing.
+
 ---
 
 ## 21. Running SCR Images Locally (Desktop)

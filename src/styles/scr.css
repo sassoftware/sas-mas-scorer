@@ -619,3 +619,10 @@
   fill: var(--sas-blue-light);
   fill-opacity: 0.6;
 }
+
+/* View API Call: what the code assumes about this endpoint. */
+.scr-api__note {
+  margin: var(--space-2) 0 var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--sas-text-muted);
+}
