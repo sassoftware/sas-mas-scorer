@@ -94,48 +94,61 @@ function goTemplateSafeScripts(): Plugin {
   return {
     name: 'go-template-safe-scripts',
     enforce: 'post',
-    generateBundle(_, bundle) {
-      for (const file of Object.values(bundle)) {
-        if (file.type === 'asset' && file.fileName.endsWith('.html')) {
-          let html = typeof file.source === 'string' ? file.source : new TextDecoder().decode(file.source);
-          // Prepend UTF-8 BOM so the browser detects encoding correctly even
-          // when SAS Job Execution / Visual Analytics serves the HTML with a
-          // wrong (e.g. Windows-1252) Content-Type header. BOM outranks the
-          // HTTP charset per the HTML encoding sniffing algorithm.
-          if (!html.startsWith('﻿')) html = '﻿' + html;
+    // vite-plugin-singlefile inlines the scripts and styles in its own
+    // generateBundle hook, at order 'post' since 2.3.4. Ours must run after
+    // it, or there is nothing inline to encode yet: also 'post', and pushed
+    // after viteSingleFile() below, so it runs last.
+    generateBundle: {
+      order: 'post',
+      handler(_, bundle) {
+        for (const file of Object.values(bundle)) {
+          if (file.type === 'asset' && file.fileName.endsWith('.html')) {
+            let html = typeof file.source === 'string' ? file.source : new TextDecoder().decode(file.source);
+            // Prepend UTF-8 BOM so the browser detects encoding correctly even
+            // when SAS Job Execution / Visual Analytics serves the HTML with a
+            // wrong (e.g. Windows-1252) Content-Type header. BOM outranks the
+            // HTTP charset per the HTML encoding sniffing algorithm.
+            if (!html.startsWith('﻿')) html = '﻿' + html;
 
-          // Inline stylesheets: concatenated in document order into one payload
-          // that the loader adds before any script runs, so the app never
-          // renders unstyled.
-          const styles: string[] = [];
-          html = html.replace(/<style([^>]*)>([\s\S]*?)<\/style>/gi, (match, _attrs: string, css: string) => {
-            if (!css.trim()) return match;
-            styles.push(css);
-            return '';
-          });
+            // Inline stylesheets: concatenated in document order into one payload
+            // that the loader adds before any script runs, so the app never
+            // renders unstyled.
+            const styles: string[] = [];
+            html = html.replace(/<style([^>]*)>([\s\S]*?)<\/style>/gi, (match, _attrs: string, css: string) => {
+              if (!css.trim()) return match;
+              styles.push(css);
+              return '';
+            });
 
-          // Inline scripts, in document order. Scripts with a src are left alone.
-          const scripts: string[] = [];
-          html = html.replace(/<script([^>]*)>([\s\S]*?)<\/script>/gi, (match, attrs: string, code: string) => {
-            if (!code.trim() || /\bsrc\s*=/i.test(attrs)) return match;
-            // new Function() runs code in classic (non-module) context, where
-            // import.meta is a SyntaxError. Substitute a safe equivalent — the
-            // value is unused in singlefile mode (no real preload happens).
-            scripts.push(code.replace(/\bimport\.meta\.url\b/g, 'document.baseURI'));
-            return '';
-          });
+            // Inline scripts, in document order. Scripts with a src are left alone.
+            const scripts: string[] = [];
+            html = html.replace(/<script([^>]*)>([\s\S]*?)<\/script>/gi, (match, attrs: string, code: string) => {
+              if (!code.trim() || /\bsrc\s*=/i.test(attrs)) return match;
+              // new Function() runs code in classic (non-module) context, where
+              // import.meta is a SyntaxError. Substitute a safe equivalent — the
+              // value is unused in singlefile mode (no real preload happens).
+              scripts.push(code.replace(/\bimport\.meta\.url\b/g, 'document.baseURI'));
+              return '';
+            });
 
-          const loader = bootLoader(styles.length ? gzipBase64(styles.join('\n')) : '', scripts.map(gzipBase64));
-          // A replacer function, so no "$" in the payload is read as a pattern.
-          html = html.includes('</head>') ? html.replace('</head>', () => `${loader}\n  </head>`) : html + loader;
+            // Nothing inline means another plugin has not inlined the bundle
+            // yet, and the HTML would still load it as separate files.
+            if (!scripts.length) {
+              this.error(`${file.fileName} has no inline script to encode; vite-plugin-singlefile must inline the bundle first.`);
+            }
 
-          // The guarantee the Go template needs: no action delimiter anywhere.
-          if (html.includes('{{')) {
-            this.error(`${file.fileName} contains "{{", which SAS Job Execution's Go template would treat as an action.`);
+            const loader = bootLoader(styles.length ? gzipBase64(styles.join('\n')) : '', scripts.map(gzipBase64));
+            // A replacer function, so no "$" in the payload is read as a pattern.
+            html = html.includes('</head>') ? html.replace('</head>', () => `${loader}\n  </head>`) : html + loader;
+
+            // The guarantee the Go template needs: no action delimiter anywhere.
+            if (html.includes('{{')) {
+              this.error(`${file.fileName} contains "{{", which SAS Job Execution's Go template would treat as an action.`);
+            }
+            file.source = html;
           }
-          file.source = html;
         }
-      }
+      },
     },
   };
 }
