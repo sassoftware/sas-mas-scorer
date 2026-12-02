@@ -18,12 +18,12 @@
     "electron:start": "electron ."
   },
   "dependencies": {
-    "@dagrejs/dagre": "^3.0.0",
+    "@dagrejs/dagre": "^3.1.4",
     "@sassoftware/sas-auth-browser": "^0.2.0",
-    "@xyflow/react": "^12.10.2",
+    "@xyflow/react": "^12.12.1",
     "axios": "^1.6.0",
     "electron-store": "^8.2.0",
-    "hyparquet": "^1.11.0",
+    "hyparquet": "^1.33.2",
     "prismjs": "^1.30.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
