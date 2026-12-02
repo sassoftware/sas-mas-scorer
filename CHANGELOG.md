@@ -2,7 +2,7 @@
 
 All notable changes to the SAS MAS Scorer will be documented in this file.
 
-## [3.2.0] - Unreleased
+## [3.2.0] - 2026-12-02
 
 ### Added
 
@@ -13,7 +13,11 @@ All notable changes to the SAS MAS Scorer will be documented in this file.
 - **Build tools on current major versions** (no change to the app itself): ESLint 10 with typescript-eslint 8 and a flat config (`eslint.config.js`, replacing `.eslintrc.cjs`; the same rules, plus ESLint's newer recommended checks), eslint-plugin-react-hooks 7 (the two classic hooks rules) and electron-builder 26. The desktop app packs the same Electron executable and fuses; its Windows installer is a few MB larger with the newer NSIS
 - **`dist.zip` is written by `build-scripts/zip-dist.mjs`** with Node's own zlib instead of `bestzip`: the same layout (the files at the archive root), entries in a fixed order, no dependencies
 - **`npm ci` is mostly quiet**: 4 deprecation warnings instead of 13, and `npm audit` 6 moderate findings instead of 20; what remains sits inside electron-builder 26's own dependencies (`glob@7`, `rimraf@2`, `inflight`, `boolean`, `minimatch`), the newest electron-builder there is. Nothing in the packages the app ships. The install script of `electron-winstaller` (Squirrel installers, not built here) is denied in `allowScripts`
-- **The SAS Job Execution build checks its own output** — `npm run build:jobdef` fails unless `dist-jobdef` holds one HTML file with every script and style encoded and no `{{` (`build-scripts/check-jobdef.mjs`). The encoding now runs after `vite-plugin-singlefile` has inlined the bundle, which its 2.3.4 update needs; with today's 2.3.0 the HTML is byte-for-byte the same. The checks on every pull request now also build the web app and the Job Execution HTML
+- **The SAS Job Execution build checks its own output** — `npm run build:jobdef` fails unless `dist-jobdef` holds one HTML file with every script and style encoded and no `{{` (`build-scripts/check-jobdef.mjs`). The encoding now runs after `vite-plugin-singlefile` has inlined the bundle, which its 2.3.4 update needs: without that, the HTML was more than twice the size and not encoded, while the build still succeeded. The checks on every pull request now also build the web app and the Job Execution HTML
+- **Flow diagrams: some Yes/No branches swap sides** — the diagram layout library (dagre 3.1) orders sibling branches differently. Across the top level of the 262 decision flows on our test environment, 25 diagrams look different and 14 of 253 Yes/No pairs swapped sides; no nodes overlap, and the number of crossing lines is the same. Segmentation trees are unchanged
+- **Parquet files with `DELTA_BYTE_ARRAY` columns now open** (hyparquet 1.33). Files compressed with gzip, zstd, Brotli or LZ4 still can't be read in the app
+- **Library updates**: Electron 45.5.0 (desktop app), React Flow 12.12 (diagrams), vite-plugin-singlefile 2.3.4 and ESLint 10.16
+- **Dependabot** watches the npm packages weekly, grouped into the packages the app ships and the build tools; major versions are left for a manual upgrade
 
 ## [3.1.0] - 2026-11-27
 
