@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build && npm run zip",
-    "build:jobdef": "tsc && cross-env BUILD_MODE=jobdef vite build",
+    "build:jobdef": "tsc && cross-env BUILD_MODE=jobdef vite build && node build-scripts/check-jobdef.mjs",
     "zip": "node build-scripts/zip-dist.mjs",
     "preview": "vite preview",
     "preview:jobdef": "vite preview --outDir dist-jobdef",

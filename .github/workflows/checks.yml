@@ -51,6 +51,16 @@ jobs:
       - name: Unit tests (desktop main process)
         run: npm run test:electron
 
+      # Builds the web app and the SAS Job Execution HTML. The Job Execution
+      # build checks its own output (build-scripts/check-jobdef.mjs): one file,
+      # everything encoded, no "{{". A plugin update can break that while the
+      # build itself still succeeds.
+      - name: Build the web app
+        run: npm run build
+
+      - name: Build the SAS Job Execution HTML
+        run: npm run build:jobdef
+
       # Fails on a known high or critical vulnerability in the packages the
       # app ships (dependencies, not devDependencies). Build and lint tools are
       # left to `npm ci`'s summary above. Once is enough: the tree is the same
