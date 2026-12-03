@@ -2,6 +2,8 @@
 
 All notable changes to the SAS MAS Scorer will be documented in this file.
 
+## [3.3.0] - Unreleased
+
 ## [3.2.0] - 2026-12-02
 
 ### Added
