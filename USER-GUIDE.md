@@ -332,7 +332,7 @@ The card follows the run on the decision revision the module was published from 
 
 **Trace working variables** and **Trace rows** at the bottom of the card show the raw material. Rows the app cannot read (an unknown kind, a missing ID) are listed with the reason; the other rows are used as they are.
 
-**Trace level.** If the decision has the optional integer input **`decisionTraceLevel`**, that input is not shown in the form. A **Decision trace** picker above the inputs sets it instead: **0 – Off**, **1 – Rules** (rule sets and the rules that fired), **2 – Branches** (plus the branch each record took) or **3 – Full** (plus watched values). Full is the default; the app remembers your choice for each module. The level is sent with every Single Execution run. Changing it does not mark the results as stale, because it changes how much is traced, not the results.
+**Trace level.** If the decision has the optional integer input **`decisionTraceLevel`**, that input is not shown in the form. A **Decision trace** picker above the inputs sets it instead: **0 – Off**, **1 – Rules** (rule sets and the rules that fired), **2 – Branches** (plus the branch each record took) or **3 – Full** (plus watched values). Full is the default; the app remembers your choice for each module. The level is sent with every Single Execution run and with every row of a batch (file upload or CAS table). Changing it does not mark the results as stale, because it changes how much is traced, not the results.
 
 **What the trace is — and what it is not.** Everything the card says comes from the rows the decision returned and from SAS Intelligent Decisioning metadata; the app never works out what the decision would have done. A rule set or branch that writes no rows is reported as such, not guessed. The trace is only as complete as the decision's trace actions.
 
@@ -451,6 +451,8 @@ Sorting, filtering and selection apply to the whole result set, not just the vis
 **Errors by message:** when rows failed, a list above the table groups them by message, most frequent first (e.g. *10 × The step … was not found*); the first five kinds are shown, **Show all N kinds** lists the rest. **Show these rows** filters the table to the rows with that error, and **Go to row N** opens the first row with it.
 
 **Retry failed rows:** **Retry failed rows (N)** in the card header scores only the failed rows again, with the inputs they were sent with, and puts the new results in their places; successful rows are kept. A note then says how many now succeeded and how many still failed.
+
+**Traced batches:** when the rows return a `decisionTrace` output (see [Decision Trace](#decision-trace)), the trace and its working variables leave the output columns and a **Path** column takes their place: the row's path in a few words (for example *Score › Offer*, or *… › (stops)* where the trace does not say how the path goes on), how many rules fired, and **Replay**, which plays that row on the flow (see [Playing a Traced Run](#playing-a-traced-run)). The path is read on the decision revision the module was published from; while it loads the column says *Reading the decision…*, and *Path not available* if it cannot be read. **Flow of records** in the card header opens all the rows on the flow at once — see [Flow of Records](#flow-of-records).
 
 If an output value is a datagrid, the cell shows a **DataGrid(rows × columns)** link instead of the raw structure — click it to open the grid in a modal viewer with sticky headers, paging at 200 rows, and a **Copy JSON** button.
 
@@ -960,6 +962,23 @@ On the diagram, the nodes the run passed are ringed, the current step is ringed 
 - the run's **Inputs** and **Outputs** (the outputs open at the last step).
 
 Trace marker nodes — assignments to the trace variables, and the rule set that adds a trace row — get no step of their own. **Stop playing** returns to the current version of the decision. Played runs are kept in the browser tab they were run in, until it closes; a link to a run that is no longer there says so and offers the current flow. **Where Is This Variable Used** still works while a run is played and takes over the diagram's highlighting until it is cleared.
+
+### Flow of Records
+
+**Flow of records** on the results of a traced batch (see [Batch Results](#batch-results)) opens the decision here with every row of the batch. As for a played run, the page shows the revision the module was published from, and a line above the diagram says which revision and which records; **Close the batch** returns to the current version.
+
+Above the diagram:
+
+- **Records**, **Traced**, **Distinct paths** and, when some rows have no trace (failed, or traced at level 0), **Without a trace** — select it to list those rows.
+- **Outcomes** — the rows counted by the value of an output (**Count by** lists the outputs with up to 12 distinct values). Select a value to list its rows.
+- **Distinct paths** — each path the rows took, most rows first, with its count and share.
+- **Rule coverage** — for each rule set of the decision, in the version the decision uses, how many of its rules fired for at least one row, and which rules **Never fired**. Never fired means not tested by these rows; it does not mean the rule cannot fire. Select a rule that fired to list its rows, or a rule set's name to go to its node.
+
+On the diagram, each edge is as wide as the share of rows that took it, each node is tagged with its count and share (*25 · 62.5%*), and nodes no row reached are dimmed and tagged **Not reached**. Select a node or an edge (or press **Enter** on it) to list its rows; **All traced records** lists every traced row.
+
+The records list shows each row's number, up to four outputs and its path. For a node it also shows what the row did there — the rules that fired with their reasons, the branch taken, the watched values — and, at a node with several ways out, chips to split the rows by the way they left. Lists show 50 rows at a time (**Show more**). Select a row number to play the row on the flow: the player works as for a single run, starts at the node the list was opened from, and adds **‹ Record** and **Record ›** to move through the list. **Back to the records** returns to the list.
+
+Batches are kept in the browser tab they were run in. Only the most recent batch survives a page reload, and only if it is small enough to store in the tab; a link to a batch that is no longer there says so and offers the current flow. As everywhere in the trace, the counts come from the rows the decision returned: nothing is worked out from the decision's logic.
 
 ### When Referenced Objects Cannot Be Loaded
 
