@@ -435,6 +435,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
   gap: var(--space-3);
+  align-items: start;
 }
 
 .trace-pop__muted {

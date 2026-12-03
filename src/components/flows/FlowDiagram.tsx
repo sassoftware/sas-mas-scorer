@@ -72,7 +72,7 @@ export interface DiagramPopulation extends FlowPopulationState {
 }
 
 /** The widest band, in pixels, drawn for an edge every record took. */
-const MAX_BAND = 36;
+const MAX_BAND = 24;
 
 interface FlowDiagramProps {
   flow: DecisionFlow;

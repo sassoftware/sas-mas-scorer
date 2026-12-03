@@ -9,13 +9,12 @@ import {
 } from '../../api/restApiDefinitions';
 import { getRuleSetBundle, ruleSetBundleCacheKey, type RuleSetBundle } from '../../api/rulesets';
 import { findTraceValue, parseTrace } from '../../utils/trace/contract';
-import { replayTrace } from '../../utils/trace/replay';
+import { isMarkerRuleSet, replayTrace, type FlowGraph } from '../../utils/trace/replay';
 import { explainReplay } from '../../utils/trace/explain';
 import { loadRuleSetRevisions } from '../../utils/trace/loadTrace';
 import { buildFrames } from '../../utils/trace/player';
 import { readTraceBatch, readTraceRun, type TraceRun } from '../../utils/trace/playerStore';
 import { aggregateTraces } from '../../utils/trace/aggregate';
-import { isMarkerRuleSet } from '../../utils/trace/replay';
 import { getRuleSetRevisionBundle } from '../../api/rulesets';
 import TracePlayer from '../trace/TracePlayer';
 import TracePopulation, { type RecordSelection, type RuleSetCoverageInput } from '../trace/TracePopulation';
@@ -161,7 +160,9 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
     setLoadFailures([]);
     setFailuresDismissed(false);
 
-    (ranSource ? getDecisionRevision(ranSource) : getDecision(id))
+    // A revision carries its own ID; the page, its header and the MAS lookup
+    // need the decision's.
+    (ranSource ? getDecisionRevision(ranSource).then((rev) => ({ ...rev, id })) : getDecision(id))
       .then((data) => {
         if (!active) return;
         setFlow(data);
@@ -428,6 +429,9 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
 
   /* ---- Traced batch ---- */
 
+  // The graph the replays walk; one object while the diagram's graph is the same.
+  const flowGraph = useMemo<FlowGraph | null>(() => (graph ? { nodes: graph.nodes, edges: graph.edges } : null), [graph]);
+
   const batchRows = useMemo(
     () =>
       traceBatch?.records.map((r) => {
@@ -437,8 +441,8 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
     [traceBatch],
   );
   const aggregate = useMemo(
-    () => (batchRows && graph ? aggregateTraces({ nodes: graph.nodes, edges: graph.edges }, batchRows) : null),
-    [batchRows, graph],
+    () => (batchRows && flowGraph ? aggregateTraces(flowGraph, batchRows) : null),
+    [batchRows, flowGraph],
   );
 
   // Rule coverage counts rules in the rule set versions the revision uses.
@@ -446,7 +450,16 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
   useEffect(() => {
     if (!traceBatch || !graph) return;
     let active = true;
-    const nodes = graph.nodes.filter((n) => n.data.nodeType === 'ruleset' && n.data.step?.ruleset && !isMarkerRuleSet(n.data.step));
+    // One entry per rule set version: a rule set used by several nodes is counted once.
+    const seen = new Set<string>();
+    const nodes = graph.nodes.filter((n) => {
+      const rs = n.data.nodeType === 'ruleset' && !isMarkerRuleSet(n.data.step) ? n.data.step?.ruleset : null;
+      if (!rs) return false;
+      const k = `${rs.id}|${rs.versionId ?? ''}`.toLowerCase();
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
     const base: RuleSetCoverageInput[] = nodes.map((n) => ({
       nodeId: n.id, ruleSetId: n.data.step!.ruleset!.id, label: n.data.label, rules: null,
     }));
@@ -495,8 +508,8 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
   }, [activeRun]);
 
   const replayResult = useMemo(
-    () => (traceRows && graph ? replayTrace({ nodes: graph.nodes, edges: graph.edges }, traceRows) : null),
-    [traceRows, graph],
+    () => (traceRows && flowGraph ? replayTrace(flowGraph, traceRows) : null),
+    [traceRows, flowGraph],
   );
 
   // Rule set revisions the trace names, for checking rule names.
@@ -676,11 +689,11 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
         />
       )}
 
-      {traceBatch && aggregate && graph && recordsSelection && (
+      {traceBatch && aggregate && flowGraph && recordsSelection && (
         <RecordsDialog
           batch={traceBatch}
           aggregate={aggregate}
-          graph={{ nodes: graph.nodes, edges: graph.edges }}
+          graph={flowGraph}
           selection={recordsSelection}
           onPlay={playRecord}
           onClose={() => setRecordsSelection(null)}
