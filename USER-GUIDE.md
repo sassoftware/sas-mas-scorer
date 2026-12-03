@@ -316,6 +316,28 @@ Every expected-versus-actual check in the app — a loaded scenario, **Run all s
 - **DataGrids and lists** match when every cell matches by the same rules.
 - **"Differs"** only says that the values are not the same; it does not say why.
 
+### Decision Trace
+
+A decision can report what it did for each record in a DataGrid output named **`decisionTrace`**. Its rows, in the order they were written, say which rule sets ran, which rules fired (by rule name, with an optional reason and the figure it refers to), which way each branch went, and the values of watched variables. When a run returns such an output, the app:
+
+- leaves `decisionTrace` and the trace's working variables (`decisionTraceRow`, `decisionTraceKind`, `decisionTraceId`, `decisionTraceRef`, `decisionTraceReason`, `decisionTraceNum`, `decisionTraceChr`) out of the results table — the **JSON** view and **Copy** still include them;
+- shows a **Decision trace** card under the results with the number of rows and **Path complete** or **Path stops**.
+
+The card follows the run on the decision revision the module was published from and says what happened in words, step by step — for example *Score: rule approve fired — Score at least 700 (750)* or *No case matched, so the default branch ran*. Lines marked **Note** need a look:
+
+- **No branch row for a branch** — the path after it is not known. A trace at the **Rules** level writes no branch rows; at a higher level, that branch has no marker. The rule sets that ran after that point are still listed in order.
+- **A case the branch does not have**, or **trace rows not placed** at the end — the trace probably comes from another version of the decision.
+- **Another rule set version** — the trace names a rule set version other than the one the decision uses: another version ran, or the trace actions were copied from an older version.
+- **No rule of this name in the version that ran** — the rule was renamed or removed. Rules are matched by name, because a rule's ID changes with every rule set version.
+
+**Trace working variables** and **Trace rows** at the bottom of the card show the raw material. Rows the app cannot read (an unknown kind, a missing ID) are listed with the reason; the other rows are used as they are.
+
+**Trace level.** If the decision has the optional integer input **`decisionTraceLevel`**, that input is not shown in the form. A **Decision trace** picker above the inputs sets it instead: **0 – Off**, **1 – Rules** (rule sets and the rules that fired), **2 – Branches** (plus the branch each record took) or **3 – Full** (plus watched values). Full is the default; the app remembers your choice for each module. The level is sent with every Single Execution run. Changing it does not mark the results as stale, because it changes how much is traced, not the results.
+
+**What the trace is — and what it is not.** Everything the card says comes from the rows the decision returned and from SAS Intelligent Decisioning metadata; the app never works out what the decision would have done. A rule set or branch that writes no rows is reported as such, not guessed. The trace is only as complete as the decision's trace actions.
+
+**Play on the flow** opens the run on the flow diagram, step by step — see [Playing a Traced Run](#playing-a-traced-run).
+
 ### Run History
 
 Below the results, **Run history (N)** keeps the last 20 runs of the step (each **Execute Score** adds one): the time, the state, the latency and the first outputs, or the error of a failed run. Click the heading to open it.
@@ -924,6 +946,20 @@ Select a variable name to see which nodes use it. Variable names are selectable 
 Select the same name again, click **Clear trace**, or press **Escape** to stop.
 
 **What the trace knows — and what it does not.** This is lineage from the decision's metadata, not an execution trace. Rule sets, branch conditions, assignments and record contact are read from the terms SAS Intelligent Decisioning records for them. Code files, models, REST calls, treatments, segmentation trees and sub-decisions are shown by their input and output mappings only: they may use a variable internally in ways the app cannot see. Nodes of those kinds with no mappings at all are listed as **Not checked**, because the app cannot tell whether they use the variable. Free-text expressions are not read. The trace does not show which rule fires or what value results, and a write inside a rule happens only when that rule's conditions are met.
+
+### Playing a Traced Run
+
+**Play on the flow** on the **Decision trace** card of a single run (see [Decision Trace](#decision-trace)) opens the decision here with the run's path. The page then shows the revision the module was published from — not the current version of the decision — so the path matches what ran; a line above the diagram says which revision it is.
+
+On the diagram, the nodes the run passed are ringed, the current step is ringed more heavily and tagged **Now**, the edges taken are drawn heavier, and the rest is dimmed. Beside the diagram, the **Played run** panel has:
+
+- what the trace says about the current step, with any notes;
+- **«** first, **‹** previous, **Play** / **Pause**, **›** next and **»** last, and the position (*3 / 8*). Play moves one step every 1.2 seconds; at the end it offers **Replay**;
+- the list of steps — select one to go there; the diagram brings the node into view;
+- **Watched values so far**, when the trace has value rows;
+- the run's **Inputs** and **Outputs** (the outputs open at the last step).
+
+Trace marker nodes — assignments to the trace variables, and the rule set that adds a trace row — get no step of their own. **Stop playing** returns to the current version of the decision. Played runs are kept in the browser tab they were run in, until it closes; a link to a run that is no longer there says so and offers the current flow. **Where Is This Variable Used** still works while a run is played and takes over the diagram's highlighting until it is cleared.
 
 ### When Referenced Objects Cannot Be Loaded
 
