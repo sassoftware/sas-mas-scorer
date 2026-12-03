@@ -125,9 +125,10 @@ export const TraceCoverage: React.FC<TraceCoverageProps> = ({ batch, aggregate, 
       </p>
       {report.untracedBranches > 0 && (
         <p className="trace-pop__muted">
-          {report.untracedBranches} branch{report.untracedBranches === 1 ? '' : 'es'} reached without a branch row in the
-          trace: {report.untracedBranches === 1 ? 'its' : 'their'} arms are not counted. Trace at the Branches level or
-          higher, with a marker on each arm, to count them.
+          {report.untracedBranches === 1 ? '1 branch is' : `${report.untracedBranches} branches are`} not counted: the
+          trace has no branch row for {report.untracedBranches === 1 ? 'it' : 'them'}, or the paths stop before reaching{' '}
+          {report.untracedBranches === 1 ? 'it' : 'them'}. Trace at the Branches level or higher, with a marker on each
+          arm, to count them.
         </p>
       )}
 

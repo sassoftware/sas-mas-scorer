@@ -31,7 +31,11 @@ export interface BranchCoverage {
   label: string;
   /** Records that reached the branch. */
   reached: number;
-  /** False when records reached it but the trace has no branch rows for it. */
+  /**
+   * False when its arms cannot be counted: records reached it but the trace
+   * has no branch row for it, or no record reached it while some paths stop
+   * early (so it may have been reached after the trace ends).
+   */
   traced: boolean;
   arms: Array<{ edgeId: string; label: string; records: number }>;
 }
@@ -45,7 +49,7 @@ export interface CoverageReport {
   armsTaken: number;
   /** Arms of the branches the trace covers. */
   armsTotal: number;
-  /** Branches records reached without a branch row: their arms are not counted. */
+  /** Branches whose arms are not counted (see BranchCoverage.traced). */
   untracedBranches: number;
 }
 
@@ -59,6 +63,8 @@ export function coverageReport(graph: FlowGraph, agg: TraceAggregate, ruleSets: 
   });
 
   const labelOf = new Map(graph.nodes.map((n) => [n.id, n.data.label]));
+  // A walk that stops leaves what came after it unknown, not untaken.
+  const someStop = agg.paths.some((p) => p.status === 'stopped');
   const branches: BranchCoverage[] = graph.nodes
     .filter((n) => BRANCHING.has(n.data.nodeType) && !isMarkerNode(n.data))
     .map((n) => {
@@ -69,7 +75,8 @@ export function coverageReport(graph: FlowGraph, agg: TraceAggregate, ruleSets: 
         records: agg.edgeRecords.get(e.id)?.length ?? 0,
       }));
       const reached = agg.nodeRecords.get(n.id)?.length ?? 0;
-      return { nodeId: n.id, label: n.data.label, reached, traced: reached === 0 || arms.some((a) => a.records > 0), arms };
+      const traced = reached > 0 ? arms.some((a) => a.records > 0) : !someStop;
+      return { nodeId: n.id, label: n.data.label, reached, traced, arms };
     })
     .filter((b) => b.arms.length > 1);
 
@@ -199,7 +206,7 @@ export function coverageMarkdown(report: CoverageReport, title: string, mark: nu
     `- Rules fired: ${report.rulesFired} of ${report.rulesTotal} (${percent(report.rulesFired, report.rulesTotal)}%)`,
     `- Branch arms taken: ${report.armsTaken} of ${report.armsTotal} (${percent(report.armsTaken, report.armsTotal)}%)`,
   ];
-  if (report.untracedBranches > 0) lines.push(`- Branches without a branch row in the trace (arms not counted): ${report.untracedBranches}`);
+  if (report.untracedBranches > 0) lines.push(`- Branches not counted (no branch row in the trace, or after where the trace stops): ${report.untracedBranches}`);
   if (mark !== null) lines.push(`- Pass mark ${mark}%: **${passes(report, mark) ? 'pass' : 'fail'}**`);
   lines.push('', 'Never fired and not taken mean untested by these records, not unreachable.', '');
   lines.push('| Rule set | Rule | Fired |', '|---|---|---|');
