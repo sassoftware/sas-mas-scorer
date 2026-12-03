@@ -76,6 +76,8 @@ export function readTraceRun(key: string): TraceRun | null {
 export interface TraceBatchRecord {
   /** The row number shown in the batch results, from 1. */
   row: number;
+  /** A name for the record, e.g. the scenario it came from. */
+  label?: string;
   inputs: Record<string, unknown>;
   /** Null for a row that failed. */
   outputs: Array<{ name: string; value: unknown }> | null;

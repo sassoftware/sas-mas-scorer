@@ -1051,3 +1051,23 @@
   fill: var(--sas-gray-600);
   font-size: var(--font-size-xs);
 }
+
+.trace-records__label {
+  display: block;
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  color: var(--sas-text-muted);
+}
+
+.trace-records__label {
+  display: block;
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  color: var(--sas-text-muted);
+}

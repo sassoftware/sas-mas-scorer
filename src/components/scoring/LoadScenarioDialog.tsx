@@ -27,6 +27,8 @@ import {
 import { LoadedScenario, scenarioFromMappings, scenarioMismatch } from './scenarioMapping';
 import { CheckBadge } from './CheckBadge';
 import { ComparisonRule } from './ComparisonRule';
+import { findTraceValue } from '../../utils/trace/contract';
+import type { TraceBatchRecord } from '../../utils/trace/playerStore';
 
 /** A scenario picked in the dialog, ready for the form. */
 export interface ScenarioSelection extends LoadedScenario {
@@ -43,6 +45,10 @@ interface LoadScenarioDialogProps {
   signature: DecisionSignatureVariable[];
   /** Fill the form with a scenario (replacing it); `run` also executes it. */
   onLoad: (scenario: ScenarioSelection, options?: { run?: boolean }) => void;
+  /** The decision's trace level input and the level picked: sent with every scenario of "Run all". */
+  traceLevel?: { name: string; level: number } | null;
+  /** Open the runs on the flow, when they return a decision trace. */
+  onShowFlow?: (records: TraceBatchRecord[], source: string) => void;
   onClose: () => void;
 }
 
@@ -53,6 +59,9 @@ interface ScenarioRun {
   status: RunStatus;
   loaded?: LoadedScenario;
   checks?: OutputChecks;
+  /** The inputs sent and the outputs returned, for the flow of records. */
+  sent?: Record<string, unknown>;
+  outputs?: Array<{ name: string; value: unknown }>;
   error?: string;
 }
 
@@ -81,6 +90,8 @@ export const LoadScenarioDialog: React.FC<LoadScenarioDialogProps> = ({
   step,
   signature,
   onLoad,
+  traceLevel = null,
+  onShowFlow,
   onClose,
 }) => {
   const uid = useId();
@@ -169,10 +180,12 @@ export const LoadScenarioDialog: React.FC<LoadScenarioDialogProps> = ({
       // Scoring without some of its inputs is not the run the scenario describes
       const mismatch = scenarioMismatch(loaded, step.id);
       if (mismatch) return { scenario, status: 'error', loaded, error: `Not run. ${mismatch}` };
-      const output = await executeStep(moduleId, step.id, buildStepInput(step, loaded.values), { signal });
+      // The trace level picked on the Execute page applies to these runs too.
+      const sent = traceLevel ? { ...loaded.values, [traceLevel.name]: traceLevel.level } : loaded.values;
+      const output = await executeStep(moduleId, step.id, buildStepInput(step, sent), { signal });
       const checks = checkOutputs(output.outputs, loaded.expected);
       const status: RunStatus = checks.failed > 0 ? 'fail' : checks.passed > 0 ? 'pass' : 'none';
-      return { scenario, status, loaded, checks };
+      return { scenario, status, loaded, checks, sent, outputs: output.outputs };
     } catch (err) {
       if (axios.isCancel(err)) return null;
       return {
@@ -182,7 +195,7 @@ export const LoadScenarioDialog: React.FC<LoadScenarioDialogProps> = ({
         error: err instanceof Error ? err.message : 'Failed to run the scenario',
       };
     }
-  }, [loadScenario, moduleId, step]);
+  }, [loadScenario, moduleId, step, traceLevel]);
 
   const handleRunAll = useCallback(async () => {
     const list = shown;
@@ -331,6 +344,25 @@ export const LoadScenarioDialog: React.FC<LoadScenarioDialogProps> = ({
       closeOnBackdropClick={!loadingDetail && !running}
       footer={
         <>
+          {runs && !running && onShowFlow && runs.some((r) => r.outputs && findTraceValue(r.outputs)) && (
+            <Button
+              variant="secondary"
+              onClick={() =>
+                onShowFlow(
+                  runs.map((r, i) => ({
+                    row: i + 1,
+                    label: r.scenario.name,
+                    inputs: r.sent ?? r.loaded?.values ?? {},
+                    outputs: r.outputs ?? null,
+                    error: r.error ?? null,
+                  })),
+                  `${runs.length.toLocaleString()} scenario${runs.length === 1 ? '' : 's'}`,
+                )
+              }
+            >
+              Flow of records
+            </Button>
+          )}
           {runs && !running && (
             <Button variant="secondary" onClick={() => setRuns(null)}>
               Back to the list

@@ -48,7 +48,7 @@ import { isTraceLevelInputName, isTraceOutputName, isTraceHelperName } from '../
 import { readTraceLevel, writeTraceLevel } from '../../utils/trace/levelPreference';
 import { TraceLevelPicker } from '../trace/TraceLevelPicker';
 import { TracePanel } from '../trace/TracePanel';
-import { saveTraceBatch, saveTraceRun } from '../../utils/trace/playerStore';
+import { saveTraceBatch, saveTraceRun, type TraceBatchRecord } from '../../utils/trace/playerStore';
 import { useBatchTrace } from '../trace/useBatchTrace';
 
 interface ScorePanelProps {
@@ -384,9 +384,9 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
   const fileTrace = useBatchTrace(sourceURI ?? null, batchRuns.batch.results);
   const casTrace = useBatchTrace(sourceURI ?? null, batchRuns.casTable.results);
 
-  const handleShowBatchFlow = useCallback((mode: BatchMode) => {
+  // Hand traced records to the flow page: a batch, or the runs of "Run all scenarios".
+  const openBatchFlow = useCallback((records: TraceBatchRecord[], source: string) => {
     if (!sourceURI || !decisionIdOfSource) return;
-    const results = batchRuns[mode].results;
     const key = saveTraceBatch({
       sourceURI,
       decisionId: decisionIdOfSource,
@@ -394,16 +394,24 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
       moduleId: module.id,
       stepId: step.id,
       at: Date.now(),
-      source: `${mode === 'batch' ? 'the uploaded file' : 'the CAS table'}, ${results.length.toLocaleString()} row${results.length === 1 ? '' : 's'}`,
-      records: results.map(r => ({
+      source,
+      records,
+    });
+    navigate(`/flows/${decisionIdOfSource}?batch=${key}`);
+  }, [sourceURI, decisionIdOfSource, module.name, module.id, step.id, navigate]);
+
+  const handleShowBatchFlow = useCallback((mode: BatchMode) => {
+    const results = batchRuns[mode].results;
+    openBatchFlow(
+      results.map(r => ({
         row: r.rowIndex + 1,
         inputs: r.input,
         outputs: r.output?.outputs ?? null,
         error: r.error,
       })),
-    });
-    navigate(`/flows/${decisionIdOfSource}?batch=${key}`);
-  }, [sourceURI, decisionIdOfSource, module.name, module.id, step.id, batchRuns, navigate]);
+      `${mode === 'batch' ? 'the uploaded file' : 'the CAS table'}, ${results.length.toLocaleString()} row${results.length === 1 ? '' : 's'}`,
+    );
+  }, [batchRuns, openBatchFlow]);
 
   const handleReplayBatchRow = useCallback((mode: BatchMode, index: number) => {
     const r = batchRuns[mode].results[index];
@@ -1972,6 +1980,8 @@ title;`;
           step={step}
           signature={decisionSignature}
           onLoad={handleLoadScenario}
+          traceLevel={traceLevelParam ? { name: traceLevelParam.name, level: traceLevel } : null}
+          onShowFlow={decisionIdOfSource ? (records, source) => openBatchFlow(records, `the runs of ${source}`) : undefined}
           onClose={() => setShowLoadScenario(false)}
         />
       )}

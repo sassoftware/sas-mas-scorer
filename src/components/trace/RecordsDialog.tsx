@@ -399,7 +399,7 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
                             <button
                               type="button"
                               className="trace-pop__link"
-                              aria-label={`Play row ${rec.row}`}
+                              aria-label={`Play row ${rec.row}${rec.label ? `, ${rec.label}` : ''}`}
                               onClick={() => onPlay(i, list, nodeId)}
                             >
                               {rec.row}
@@ -407,6 +407,7 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
                           ) : (
                             rec.row
                           )}
+                          {rec.label && <span className="trace-records__label">{rec.label}</span>}
                         </td>
                         {here.size > 0 && <td className="sas-table__td">{here.get(i) ?? ''}</td>}
                         {outputNames.map((n) => (

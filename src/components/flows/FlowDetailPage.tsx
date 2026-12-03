@@ -792,7 +792,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
                 onClose={playing ? backToRecords : stopPlaying}
                 closeLabel={playing ? 'Back to the records' : undefined}
                 strip={playing && traceBatch ? {
-                  label: `Row ${traceBatch.records[playing.list[playing.pos]]?.row ?? ''} · ${playing.pos + 1} of ${playing.list.length}`,
+                  label: `Row ${traceBatch.records[playing.list[playing.pos]]?.row ?? ''}${traceBatch.records[playing.list[playing.pos]]?.label ? ` (${traceBatch.records[playing.list[playing.pos]].label})` : ''} · ${playing.pos + 1} of ${playing.list.length}`,
                   onPrevious: playing.pos > 0 ? () => setPlaying({ ...playing, pos: playing.pos - 1, nodeId: playing.nodeId }) : undefined,
                   onNext: playing.pos < playing.list.length - 1 ? () => setPlaying({ ...playing, pos: playing.pos + 1, nodeId: playing.nodeId }) : undefined,
                 } : undefined}
