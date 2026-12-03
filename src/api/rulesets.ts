@@ -7,6 +7,7 @@ import {
   cachedRequest,
   invalidateRequestCache,
   sidDocumentPolicy,
+  CACHE_FRESH_MS,
   type CachePolicy,
   type RequestOptions,
 } from './requestCache';
@@ -197,6 +198,37 @@ export async function getRuleSetBundle(id: string, options?: RequestOptions): Pr
       ...ruleSetPolicy<RuleSetBundle>(),
       // An empty rule list from a failed read must not stick for the session.
       keep: (bundle) => !incompleteBundles.has(bundle),
+    },
+    options,
+  );
+}
+
+/**
+ * A rule set and its rules as they stood in one revision, for reading a
+ * trace: the rows name the revision that ran, which need not be the current
+ * one. A locked revision never changes, so it is kept for the session; an
+ * editable one is refreshed like the current rule set.
+ */
+export async function getRuleSetRevisionBundle(
+  id: string,
+  revisionId: string,
+  options?: RequestOptions,
+): Promise<RuleSetBundle> {
+  const base = `/businessRules/ruleSets/${id}/revisions/${revisionId}`;
+  return cachedRequest<RuleSetBundle>(
+    `${RULE_SET_KEY_PREFIX}RevisionBundle:${id}:${revisionId}`,
+    async () => {
+      const [detail, rules] = await Promise.all([
+        sasViyaClient
+          .get<RuleSetDetail>(base, { headers: { Accept: 'application/vnd.sas.brm.rule.set+json' } })
+          .then((r) => r.data),
+        fetchAllPaginated<BusinessRule>(`${base}/rules`, { pageSize: RULES_PAGE_SIZE }),
+      ]);
+      return { detail, rules };
+    },
+    {
+      ...sidDocumentPolicy<RuleSetBundle>(base, MAX_CACHED_RULE_SETS),
+      freshMs: (bundle: RuleSetBundle) => (bundle.detail.locked === true ? Infinity : CACHE_FRESH_MS),
     },
     options,
   );
