@@ -9,7 +9,7 @@ import {
 } from '../../api/restApiDefinitions';
 import { getRuleSetBundle, ruleSetBundleCacheKey, type RuleSetBundle } from '../../api/rulesets';
 import { subscribeRequestCache } from '../../api/requestCache';
-import { collectCustomObjectUris, collectRuleSetIds, extractSteps } from '../../utils/classify';
+import { collectCustomObjectUris, collectRuleSetIds, collectSubDecisionUris, extractSteps } from '../../utils/classify';
 import { ViyaApiError } from '../../utils/apiErrors';
 import type { DecisionFlow, SidNodeData, Step } from '../../types/sid';
 import {
@@ -256,7 +256,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
       const uris = new Set<string>();
       const cached = new Set<DecisionFlow>();
       for (const f of frontier) {
-        for (const uri of extractSubDecisionUris(f.flow?.steps ?? [])) {
+        for (const uri of collectSubDecisionUris(f.flow?.steps ?? [])) {
           const known = subDecisionCache.get(uri);
           if (known) cached.add(known);
           else uris.add(uri);
@@ -535,58 +535,4 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
       )}
     </div>
   );
-}
-
-/** Recursively extract all sub-decision URIs from steps */
-function extractSubDecisionUris(steps: Step[]): string[] {
-  const uris: string[] = [];
-  for (const step of steps) {
-    if (step.customObject?.type === 'decision') {
-      uris.push(step.customObject.uri);
-    }
-    if (step.nodes) {
-      for (const pn of step.nodes) {
-        if (pn.uri) uris.push(pn.uri);
-      }
-    }
-    if (step.onTrue) {
-      uris.push(...extractSubDecisionUris(extractBranchSteps(step.onTrue)));
-    }
-    if (step.onFalse) {
-      uris.push(...extractSubDecisionUris(extractBranchSteps(step.onFalse)));
-    }
-    if (step.steps) {
-      uris.push(...extractSubDecisionUris(step.steps));
-    }
-    if (step.branchCases) {
-      for (const bc of step.branchCases) {
-        if (bc.onTrue) {
-          uris.push(...extractSubDecisionUris(extractBranchSteps(bc.onTrue)));
-        }
-      }
-    }
-    if (step.defaultCase) {
-      uris.push(...extractSubDecisionUris(extractBranchSteps(step.defaultCase)));
-    }
-    if (step.abTestCases) {
-      for (const tc of step.abTestCases) {
-        if (tc.onTrue) {
-          uris.push(...extractSubDecisionUris(extractBranchSteps(tc.onTrue)));
-        }
-      }
-    }
-  }
-  return uris;
-}
-
-function extractBranchSteps(branch: unknown): Step[] {
-  if (!branch) return [];
-  if (typeof branch === 'object' && branch !== null) {
-    if ('steps' in branch && Array.isArray((branch as { steps: unknown }).steps)) {
-      return (branch as { steps: Step[] }).steps;
-    }
-    if (Array.isArray(branch)) return branch as Step[];
-    return [branch as Step];
-  }
-  return [];
 }
