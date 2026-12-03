@@ -4,6 +4,12 @@ All notable changes to the SAS MAS Scorer will be documented in this file.
 
 ## [3.3.0] - Unreleased
 
+### Added
+
+- **Decision trace for a single run** — a decision that writes a `decisionTrace` DataGrid output (one row per rule set, rule fired, branch taken and watched value, in the order they ran) gets a **Decision trace** card under the results on the Execute page. It replays the run on the decision revision the module was published from and says in words which rule sets ran, which rules fired and why, which way each branch went, and where and why the path stops when the trace does not say. Rules are matched by name in the rule set version the trace names; a rule set row stamped with another version than the decision uses, and a trace from another decision revision, are flagged. The trace and its working variables leave the results table and sit in collapsed sections of the card. Nothing is worked out from the decision's logic: what the card says comes from the rows the runtime returned and from SAS Intelligent Decisioning metadata
+- **Trace level picker** — a decision with the optional `decisionTraceLevel` input gets a **Decision trace** picker in place of that input (Off, Rules, Branches, Full; Full by default, remembered per module)
+- **Play a run on the flow** — **Play on the flow** opens View Flows at the revision that ran, with the path drawn on the diagram (nodes on the path ringed, the current step tagged "Now", the edges taken drawn heavier, the rest dimmed) and a player beside it: the steps, first / previous / play / next / last, what the trace says about the current step, the watched values so far, and the run's inputs and outputs. Played runs are kept in the browser tab until it closes
+
 ## [3.2.0] - 2026-12-02
 
 ### Added
