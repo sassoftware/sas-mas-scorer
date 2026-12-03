@@ -447,6 +447,8 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
 
   // Rule coverage counts rules in the rule set versions the revision uses.
   const [coverageRuleSets, setCoverageRuleSets] = useState<RuleSetCoverageInput[]>([]);
+  // The same rule set versions' rules, for the Sankey views and the funnel.
+  const [coverageBundles, setCoverageBundles] = useState<ReadonlyMap<string, RuleSetBundle>>(new Map());
   useEffect(() => {
     if (!traceBatch || !graph) return;
     let active = true;
@@ -464,6 +466,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
       nodeId: n.id, ruleSetId: n.data.step!.ruleset!.id, label: n.data.label, rules: null,
     }));
     setCoverageRuleSets(base);
+    setCoverageBundles(new Map());
     void Promise.allSettled(
       nodes.map((n) => {
         const rs = n.data.step!.ruleset!;
@@ -475,6 +478,9 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
         const r = results[i];
         return r.status === 'fulfilled' ? { ...b, rules: [...new Set(r.value.rules.map((x) => x.name))] } : b;
       }));
+      const loaded = new Map<string, RuleSetBundle>();
+      results.forEach((r, i) => { if (r.status === 'fulfilled') loaded.set(base[i].ruleSetId, r.value); });
+      setCoverageBundles(loaded);
     });
     return () => { active = false; };
   }, [traceBatch, graph]);
@@ -679,14 +685,19 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
         </p>
       )}
 
-      {traceBatch && aggregate && !playing && (
-        <TracePopulation
-          batch={traceBatch}
-          aggregate={aggregate}
-          ruleSets={coverageRuleSets}
-          onShowRecords={setRecordsSelection}
-          onJumpToNode={handleJumpToNode}
-        />
+      {/* Kept while a record plays, so going back finds the view as it was. */}
+      {traceBatch && aggregate && flowGraph && (
+        <div hidden={!!playing}>
+          <TracePopulation
+            batch={traceBatch}
+            aggregate={aggregate}
+            graph={flowGraph}
+            bundles={coverageBundles}
+            ruleSets={coverageRuleSets}
+            onShowRecords={setRecordsSelection}
+            onJumpToNode={handleJumpToNode}
+          />
+        </div>
       )}
 
       {traceBatch && aggregate && flowGraph && recordsSelection && (

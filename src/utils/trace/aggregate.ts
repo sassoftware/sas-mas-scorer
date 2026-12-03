@@ -12,6 +12,7 @@
  * what the trace rows say happened.
  */
 
+import type { SidNodeType } from '../../types/sid';
 import type { TraceRow } from './contract';
 import { replayTrace, type FlowGraph, type ReplayStop } from './replay';
 
@@ -43,6 +44,21 @@ export interface TracePath {
   records: number[];
 }
 
+/** What a record did at one node of its path (trace markers left out). */
+export interface RecordVisit {
+  nodeId: string;
+  nodeType: SidNodeType;
+  label: string;
+  /** The rule set of a rule set node, else null. */
+  ruleSetId: string | null;
+  /** The rule set wrote its row: the rules below are what fired (none fired when empty). */
+  ruleSetTraced: boolean;
+  /** Rule rows, in firing order. */
+  rules: readonly TraceRow[];
+  /** Value rows written after this node. */
+  values: readonly TraceRow[];
+}
+
 export interface TraceAggregate {
   total: number;
   /** Records with trace rows. */
@@ -60,6 +76,8 @@ export interface TraceAggregate {
   edgeRecords: Map<string, number[]>;
   /** Rule firings, keyed by `<rule set ID>|<rule name>` in lower case. */
   ruleFires: Map<string, RuleFireCount>;
+  /** For each record: what it did at each node of its path, in order; null when it has no trace. */
+  visitsOf: Array<RecordVisit[] | null>;
 }
 
 export const ruleFireKey = (ruleSetId: string, rule: string): string => `${ruleSetId.toLowerCase()}|${rule.toLowerCase()}`;
@@ -72,15 +90,30 @@ export function aggregateTraces(graph: FlowGraph, records: readonly TraceRecordI
   const rulesFiredOf: number[] = [];
   const untraced: number[] = [];
   const ruleFires = new Map<string, RuleFireCount>();
+  const visitsOf: Array<RecordVisit[] | null> = [];
 
   records.forEach((rec, i) => {
     if (!rec.rows || rec.rows.length === 0) {
       untraced.push(i);
       pathOfSig.push('');
       rulesFiredOf.push(0);
+      visitsOf.push(null);
       return;
     }
     const r = replayTrace(graph, rec.rows);
+    visitsOf.push(
+      r.steps
+        .filter((s) => !s.marker)
+        .map((s) => ({
+          nodeId: s.nodeId,
+          nodeType: s.nodeType,
+          label: s.label,
+          ruleSetId: s.ruleset?.id ?? null,
+          ruleSetTraced: !!s.ruleset?.row,
+          rules: s.ruleset?.rules ?? [],
+          values: s.values,
+        })),
+    );
     let fired = 0;
     for (const s of r.steps) {
       if (!s.ruleset?.row) continue;
@@ -145,6 +178,7 @@ export function aggregateTraces(graph: FlowGraph, records: readonly TraceRecordI
     nodeRecords,
     edgeRecords,
     ruleFires,
+    visitsOf,
   };
 }
 

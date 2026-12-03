@@ -63,6 +63,8 @@ export function resolveSelection(
       };
     case 'untraced':
       return { title: 'Records without a trace', records: agg.untraced, nodeId: null };
+    case 'records':
+      return { title: sel.title, records: sel.records, nodeId: sel.nodeId };
   }
 }
 
@@ -109,7 +111,7 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
   // What each shown record did at the node: replayed for the visible rows only.
   const here = useMemo(() => {
     const out = new Map<number, string>();
-    if (!nodeId || selection.kind !== 'node') return out;
+    if (!nodeId) return out;
     for (const i of list.slice(0, shown)) {
       const value = batch.records[i]?.outputs ? findTraceValue(batch.records[i].outputs!) : null;
       if (!value) continue;
@@ -128,7 +130,7 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
       out.set(i, parts.join(' · '));
     }
     return out;
-  }, [nodeId, selection.kind, list, shown, batch, graph]);
+  }, [nodeId, list, shown, batch, graph]);
 
   const playable = selection.kind !== 'untraced';
   const pathText = (i: number) => {

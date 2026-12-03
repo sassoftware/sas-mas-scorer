@@ -613,3 +613,243 @@
   font-size: var(--font-size-xs);
   color: var(--sas-text-muted);
 }
+
+/* Population tabs: Summary, Sankey, Funnel. */
+.trace-pop__tabs {
+  margin-bottom: 0;
+}
+
+.trace-pop__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.trace-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  background: var(--sas-white);
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-lg);
+  min-width: 0;
+}
+
+.trace-view__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.trace-view__check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target-min);
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.trace-view__radios {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: none;
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.trace-view__radios legend {
+  float: left;
+  margin-right: var(--space-2);
+  padding: 0;
+}
+
+.trace-view__radios label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--target-min);
+}
+
+/* Sankey: nodes as thin bars, links as translucent bands, like the flow's bands. */
+.trace-sankey__bar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.trace-sankey__canvas {
+  position: relative;
+  overflow-x: auto;
+}
+
+.trace-sankey__svg {
+  display: block;
+  font-size: var(--font-size-sm);
+}
+
+.trace-sankey__column {
+  fill: var(--sas-gray-600);
+  font-size: var(--font-size-xs, 12px);
+  font-weight: var(--font-weight-medium);
+}
+
+.trace-sankey__link {
+  fill: none;
+  stroke: var(--sas-blue-primary);
+  stroke-opacity: 0.28;
+  cursor: pointer;
+}
+
+.trace-sankey__link--active,
+.trace-sankey__link:hover {
+  stroke-opacity: 0.6;
+}
+
+.trace-sankey__link:focus-visible {
+  outline: none;
+  stroke-opacity: 0.75;
+  stroke: var(--sas-blue-dark);
+}
+
+.trace-sankey__node {
+  cursor: pointer;
+}
+
+.trace-sankey__node:focus-visible {
+  outline: none;
+}
+
+.trace-sankey__node:focus-visible .trace-sankey__hit {
+  stroke: var(--sas-blue-primary);
+  stroke-width: 2;
+}
+
+.trace-sankey__hit {
+  fill: transparent;
+  rx: 4px;
+}
+
+.trace-sankey__node--none rect:first-child {
+  opacity: 0.6;
+}
+
+.trace-sankey__label {
+  fill: var(--sas-gray-900);
+}
+
+.trace-sankey__count {
+  fill: var(--sas-text-muted);
+}
+
+.trace-sankey__tip {
+  position: absolute;
+  z-index: 2;
+  max-width: 320px;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--font-size-sm);
+  color: var(--sas-white);
+  background: var(--sas-gray-900);
+  border-radius: var(--radius-md);
+  pointer-events: none;
+}
+
+/* Funnel: what is still in (blue) and what the rule took out (grey). */
+.trace-funnel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trace-funnel__row--top,
+.trace-funnel__button {
+  display: grid;
+  grid-template-columns: minmax(180px, 2fr) minmax(160px, 3fr) minmax(110px, auto);
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--target-min);
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+}
+
+.trace-funnel__button {
+  cursor: pointer;
+}
+
+.trace-funnel__button:hover {
+  background: var(--sas-gray-50);
+  border-color: var(--sas-gray-200);
+}
+
+.trace-funnel__button:focus-visible {
+  outline: 2px solid var(--sas-blue-primary);
+  outline-offset: 1px;
+}
+
+.trace-funnel__label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: var(--font-size-sm);
+}
+
+.trace-funnel__reason {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sas-gray-900);
+}
+
+.trace-funnel__track {
+  display: flex;
+  height: 12px;
+  background: var(--sas-gray-100);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.trace-funnel__in {
+  display: block;
+  height: 100%;
+  background: var(--sas-blue-primary);
+}
+
+.trace-funnel__out {
+  display: block;
+  height: 100%;
+  margin-left: 2px;
+  background: var(--sas-gray-600);
+}
+
+.trace-funnel__out--unknown {
+  background: repeating-linear-gradient(135deg, var(--sas-gray-500) 0 3px, var(--sas-gray-300) 3px 6px);
+}
+
+.trace-funnel__in + .trace-funnel__out {
+  margin-left: 2px;
+}
+
+.trace-funnel__track > .trace-funnel__out:first-child {
+  margin-left: 0;
+}
+
+.trace-funnel__count {
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--sas-gray-700);
+}
