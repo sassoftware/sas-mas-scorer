@@ -39,6 +39,8 @@ export interface ReplayRuleSet {
   row: TraceRow | null;
   /** Rule rows after the rule set row, in firing order. */
   rules: TraceRow[];
+  /** The version the decision pins for this rule set step, when it names one. */
+  pinned: string | null;
 }
 
 export interface ReplayStep {
@@ -178,14 +180,15 @@ export function replayTrace(graph: FlowGraph, rows: readonly TraceRow[]): Replay
     // A rule set writes its row first, then one row per rule that fired.
     if (data.nodeType === 'ruleset' && !step.marker && data.step?.ruleset) {
       const rsId = data.step.ruleset.id;
+      const pinned = data.step.ruleset.versionId ?? null;
       const head = peek();
       if (head?.kind === 'ruleset' && sameId(head.id, rsId)) {
         cursor++;
         const rules: TraceRow[] = [];
         while (peek()?.kind === 'rule') rules.push(rows[cursor++]);
-        step.ruleset = { id: rsId, ver: head.ver, row: head, rules };
+        step.ruleset = { id: rsId, ver: head.ver, row: head, rules, pinned };
       } else {
-        step.ruleset = { id: rsId, ver: null, row: null, rules: [] };
+        step.ruleset = { id: rsId, ver: null, row: null, rules: [], pinned };
       }
     }
 

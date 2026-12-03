@@ -43,6 +43,10 @@ import { DataGridParamInfo } from './DataGridInputModal';
 import { coerceDatagridValue } from '../../utils/datagrid';
 import { saveTextFile } from '../../utils/download';
 import { checkRow, formatCheckValue, hasExpectation } from '../../utils/expectedValues';
+import { isTraceLevelInputName, isTraceOutputName, isTraceHelperName } from '../../utils/trace/contract';
+import { readTraceLevel, writeTraceLevel } from '../../utils/trace/levelPreference';
+import { TraceLevelPicker } from '../trace/TraceLevelPicker';
+import { TracePanel } from '../trace/TracePanel';
 
 interface ScorePanelProps {
   module: Module;
@@ -69,6 +73,9 @@ const EMPTY_SIGNATURE: DecisionSignatureVariable[] = [];
 const EMPTY_DATAGRID_PARAMS: Record<string, DataGridParamInfo> = {};
 const EMPTY_BATCH_RUN: BatchRun = { results: [], stats: null };
 const EMPTY_BATCH_RESULTS: BatchResult[] = [];
+
+// The trace output and its working variables are shown by the Trace card.
+const hideTraceOutput = (name: string): boolean => isTraceOutputName(name) || isTraceHelperName(name);
 
 /** A scenario loaded into the form, kept to show its expected values after the run. */
 interface LoadedScenarioState {
@@ -99,6 +106,22 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
   // step's run history (both in this browser tab only; see scoringSession.ts)
   const sessionKey = useMemo(() => scoringSessionKey(module.id, step.id), [module.id, step.id]);
   const inputNames = useMemo(() => (step.inputs ?? []).map(p => p.name), [step.inputs]);
+  // A traced decision's level input is set by the trace picker, not the form,
+  // and sent with every Single Execution run.
+  const traceLevelParam = useMemo(
+    () => (step.inputs ?? []).find(p => isTraceLevelInputName(p.name)) ?? null,
+    [step.inputs]
+  );
+  const formParameters = useMemo(
+    () => (step.inputs ?? []).filter(p => p !== traceLevelParam),
+    [step.inputs, traceLevelParam]
+  );
+  const [traceLevel, setTraceLevel] = useState(() => readTraceLevel(module.id));
+  useEffect(() => setTraceLevel(readTraceLevel(module.id)), [module.id]);
+  const handleTraceLevel = useCallback((level: number) => {
+    setTraceLevel(level);
+    writeTraceLevel(module.id, level);
+  }, [module.id]);
   const {
     values: inputValues,
     setValues: setInputValues,
@@ -291,11 +314,12 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
   // The results on screen belong to the inputs captured with the run
   // (outputInputValues), not to the live form. Compared as they would be
   // sent (buildStepInput sends `value ?? null` per input), so re-typing the
-  // same value or an auto-fill to identical values is not a change.
+  // same value or an auto-fill to identical values is not a change. The trace
+  // level is left out: it changes how much is traced, not the results.
   const sentInputsKey = useCallback(
     (values: Record<string, unknown>) =>
-      JSON.stringify((step.inputs ?? []).map(p => values[p.name] ?? null)),
-    [step.inputs]
+      JSON.stringify(formParameters.map(p => values[p.name] ?? null)),
+    [formParameters]
   );
   const inputsChangedSinceRun = useMemo(
     () => !!output && !!outputInputValues && sentInputsKey(outputInputValues) !== sentInputsKey(inputValues),
@@ -309,7 +333,7 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
   // history (under the step it ran on, even if the user has moved on)
   const runValues = useCallback(async (values: Record<string, unknown>) => {
     const runKey = sessionKey;
-    const sent = { ...values };
+    const sent = traceLevelParam ? { ...values, [traceLevelParam.name]: traceLevel } : { ...values };
     const at = Date.now();
     const start = performance.now();
     try {
@@ -332,7 +356,7 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
         error: err instanceof Error ? err.message : 'Execution failed',
       }, runKey);
     }
-  }, [sessionKey, step, executeWithValues, recordRun]);
+  }, [sessionKey, step, executeWithValues, recordRun, traceLevelParam, traceLevel]);
 
   const handleExecute = useCallback(() => runValues(inputValues), [runValues, inputValues]);
 
@@ -1644,7 +1668,7 @@ title;`;
                 </div>
               }
             >
-              <h3>Input Parameters ({step.inputs?.length ?? 0})</h3>
+              <h3>Input Parameters ({formParameters.length})</h3>
             </CardHeader>
             <CardBody>
               {(draftRestored || inputNotice) && (
@@ -1665,8 +1689,11 @@ title;`;
                   </Button>
                 </div>
               )}
+              {traceLevelParam && (
+                <TraceLevelPicker value={traceLevel} onChange={handleTraceLevel} disabled={executing} />
+              )}
               <InputForm
-                parameters={step.inputs ?? []}
+                parameters={formParameters}
                 values={inputValues}
                 onChange={setInputValues}
                 disabled={executing}
@@ -1748,7 +1775,11 @@ title;`;
                   executionTime={executionTime}
                   expected={scenarioMatchesOutput ? loadedScenario?.expected : null}
                   expectedSource={loadedScenario?.name}
+                  hideOutput={hideTraceOutput}
                 />
+              </div>
+              <div className={outputStale ? 'score-panel__output--stale' : undefined}>
+                <TracePanel outputs={output.outputs ?? []} sourceURI={sourceURI} />
               </div>
               {loadedScenario && !scenarioMatchesOutput && (
                 <p className="score-panel__stale-note">

@@ -1,0 +1,120 @@
+/* Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved. */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* Decision tracing: the level picker on the input form and the Trace card. */
+
+.trace-level {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3);
+  margin-bottom: var(--space-4);
+  background-color: var(--sas-blue-lighter);
+  border: 1px solid var(--sas-blue-light);
+  border-radius: var(--radius-md);
+}
+
+.trace-level__label {
+  font-weight: var(--font-weight-medium);
+  color: var(--sas-gray-700);
+}
+
+.trace-level__select {
+  width: auto;
+  min-height: var(--target-min);
+}
+
+.trace-level__hint {
+  font-size: var(--font-size-sm);
+  color: var(--sas-text-muted);
+}
+
+.trace-panel {
+  margin-top: var(--space-2);
+}
+
+.trace-panel__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.trace-panel__header h3 {
+  margin: 0;
+}
+
+.trace-panel .sas-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.trace-panel__note,
+.trace-panel__status {
+  margin: 0;
+  color: var(--sas-gray-700);
+}
+
+.trace-panel__explain {
+  margin: 0;
+  padding-left: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.trace-panel__line {
+  line-height: var(--line-height-normal);
+  overflow-wrap: anywhere;
+}
+
+.trace-panel__line--warn {
+  color: var(--sas-warning-dark);
+}
+
+/* The tag carries the warning in words, so the colour is never the only cue. */
+.trace-panel__line-tag {
+  display: inline-block;
+  margin-right: var(--space-2);
+  padding: 0 var(--space-1);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: var(--letter-spacing-wide);
+  color: var(--sas-warning-dark);
+  background-color: var(--sas-warning-light);
+  border-radius: var(--radius-sm);
+}
+
+.trace-panel__sequence h4 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+}
+
+.trace-panel__sequence ol,
+.trace-panel__problems,
+.trace-panel__helpers {
+  margin: 0;
+  padding-left: var(--space-6);
+}
+
+.trace-panel__details summary {
+  cursor: pointer;
+  font-weight: var(--font-weight-medium);
+  color: var(--sas-gray-800);
+  min-height: var(--target-min);
+  display: flex;
+  align-items: center;
+}
+
+.trace-panel__details summary:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+}
+
+.trace-panel__helpers code {
+  font-family: var(--font-family-mono);
+}

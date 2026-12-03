@@ -96,6 +96,9 @@ export function explainReplay(result: ReplayResult, bundles: ReadonlyMap<string,
       if (!rs.row) {
         say(step, `${step.label}: no trace rows. It is not instrumented, or the trace level leaves it out.`);
       } else {
+        if (checkVersion(rs.ver, rs.pinned) === 'differs') {
+          say(step, `${step.label}: the trace names version ${rs.ver}, but the decision uses ${rs.pinned}. Another version ran, or the trace actions were copied from an older version.`, 'warn');
+        }
         const bundle = rs.ver ? bundles.get(revisionKey(rs.id, rs.ver)) : undefined;
         const firings = resolveFirings(rs, bundle);
         if (firings.length === 0) say(step, `${step.label}: no rule fired.`);
