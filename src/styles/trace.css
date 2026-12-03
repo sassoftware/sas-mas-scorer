@@ -580,7 +580,10 @@
 .trace-records__value {
   font-family: var(--font-family-mono);
   font-size: var(--font-size-sm);
-  overflow-wrap: anywhere;
+  /* Short codes stay whole; only long values wrap, at word breaks first. */
+  min-width: 7ch;
+  max-width: 24ch;
+  overflow-wrap: break-word;
 }
 
 .trace-records__path {
@@ -852,4 +855,51 @@
   font-variant-numeric: tabular-nums;
   text-align: right;
   color: var(--sas-gray-700);
+}
+
+/* Records dialog: chips and search on one line; sortable headers; tick column. */
+.trace-records__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-2);
+}
+
+.trace-records__tools input[type='search'] {
+  width: 16rem;
+  min-height: var(--target-min);
+}
+
+.trace-records__sort {
+  min-height: var(--target-min);
+  white-space: nowrap;
+  padding: 0;
+  font: inherit;
+  font-weight: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.trace-records__sort:hover {
+  color: var(--sas-blue-primary);
+}
+
+.trace-records__sort:focus-visible {
+  outline: 2px solid var(--sas-blue-primary);
+  outline-offset: 2px;
+}
+
+.trace-records__tick {
+  width: 2.5rem;
+  text-align: center;
+}
+
+.trace-records__tick input {
+  width: 1.125rem;
+  height: 1.125rem;
 }

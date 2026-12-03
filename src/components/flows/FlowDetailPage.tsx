@@ -19,6 +19,7 @@ import { getRuleSetRevisionBundle } from '../../api/rulesets';
 import TracePlayer from '../trace/TracePlayer';
 import TracePopulation, { type RecordSelection, type RuleSetCoverageInput } from '../trace/TracePopulation';
 import RecordsDialog from '../trace/RecordsDialog';
+import TraceScenarioSave from '../trace/TraceScenarioSave';
 import { subscribeRequestCache } from '../../api/requestCache';
 import { collectCustomObjectUris, collectRuleSetIds, collectSubDecisionUris, extractSteps } from '../../utils/classify';
 import { ViyaApiError } from '../../utils/apiErrors';
@@ -486,6 +487,8 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
   }, [traceBatch, graph]);
 
   const [recordsSelection, setRecordsSelection] = useState<RecordSelection | null>(null);
+  // Records being saved as scenarios, and the list to return to.
+  const [scenarioSave, setScenarioSave] = useState<{ records: number[]; from: RecordSelection } | null>(null);
   // A record of the batch being played: the list it was opened from and its place in it.
   const [playing, setPlaying] = useState<{ list: number[]; pos: number; nodeId: string | null; from: RecordSelection | null } | null>(null);
   useEffect(() => { setPlaying(null); setRecordsSelection(null); }, [batchKey]);
@@ -707,7 +710,22 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
           graph={flowGraph}
           selection={recordsSelection}
           onPlay={playRecord}
+          onSaveScenarios={traceBatch.moduleId && traceBatch.stepId ? (records) => {
+            setScenarioSave({ records, from: recordsSelection });
+            setRecordsSelection(null);
+          } : undefined}
           onClose={() => setRecordsSelection(null)}
+        />
+      )}
+
+      {traceBatch && scenarioSave && (
+        <TraceScenarioSave
+          batch={traceBatch}
+          records={scenarioSave.records}
+          onClose={() => {
+            setRecordsSelection(scenarioSave.from);
+            setScenarioSave(null);
+          }}
         />
       )}
 

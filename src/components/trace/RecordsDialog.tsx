@@ -1,13 +1,16 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { Button, Modal } from '../common';
+import { NODE_TYPE_LABELS } from '../../flow/constants';
 import type { TraceAggregate } from '../../utils/trace/aggregate';
 import type { TraceBatch } from '../../utils/trace/playerStore';
 import { findTraceValue, isTraceVariableName, parseTrace } from '../../utils/trace/contract';
 import { replayTrace, type FlowGraph } from '../../utils/trace/replay';
 import { reasonText } from '../../utils/trace/explain';
+import { saveTextFile, safeFilename } from '../../utils/download';
+import { toCsv } from '../../utils/scrInputs';
 import { outcomeValue, type RecordSelection } from './TracePopulation';
 
 interface RecordsDialogProps {
@@ -17,6 +20,8 @@ interface RecordsDialogProps {
   selection: RecordSelection;
   /** Play one record; `list` is the list shown, for previous and next in the player. */
   onPlay: (record: number, list: number[], nodeId: string | null) => void;
+  /** Save the ticked records as scenarios; absent when the batch does not know its module. */
+  onSaveScenarios?: (records: number[]) => void;
   onClose: () => void;
 }
 
@@ -68,19 +73,42 @@ export function resolveSelection(
   }
 }
 
+type SortKey = { by: 'row' | 'path' | `out:${string}`; dir: 1 | -1 };
+
 /**
  * The records behind a count: one row per record with its path and outputs
- * and, for a node, what the record did there. Selecting a record plays it.
+ * and, when the list belongs to a node, what the record did there. Chips
+ * narrow the list (by the way out, or by the rule that fired); rows can be
+ * searched, sorted, ticked to download or save as scenarios, and played.
  */
-export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, graph, selection, onPlay, onClose }) => {
+export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, graph, selection, onPlay, onSaveScenarios, onClose }) => {
+  const searchId = useId();
   const { title, records, nodeId } = useMemo(
     () => resolveSelection(selection, batch, aggregate, graph),
     [selection, batch, aggregate, graph],
   );
+  const node = nodeId ? graph.nodes.find((n) => n.id === nodeId) : undefined;
 
-  // A node with several ways out splits its records by the edge they took.
-  const splits = useMemo(() => {
-    if (!nodeId || selection.kind !== 'node') return [];
+  // Chips: at a rule set, the rule that fired there; at a node with several ways out, the way taken.
+  const chips = useMemo(() => {
+    if (!nodeId) return [];
+    if (node?.data.nodeType === 'ruleset') {
+      const byRule = new Map<string, { id: string; label: string; records: number[] }>();
+      const none: number[] = [];
+      for (const i of records) {
+        const visit = aggregate.visitsOf[i]?.find((v) => v.nodeId === nodeId);
+        if (!visit?.ruleSetTraced) continue;
+        if (visit.rules.length === 0) none.push(i);
+        for (const r of new Set(visit.rules.map((x) => x.id))) {
+          const k = r.toLowerCase();
+          const c = byRule.get(k) ?? byRule.set(k, { id: `rule:${k}`, label: r, records: [] }).get(k)!;
+          c.records.push(i);
+        }
+      }
+      const list = [...byRule.values()].sort((a, b) => b.records.length - a.records.length);
+      if (none.length > 0) list.push({ id: 'rule:-', label: 'No rule fired', records: none });
+      return list;
+    }
     return graph.edges
       .filter((e) => e.source === nodeId)
       .map((e) => {
@@ -89,13 +117,12 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
         return { id: e.id, label: e.label ? String(e.label) : target, records: records.filter((r) => on.has(r)) };
       })
       .filter((s) => s.records.length > 0);
-  }, [nodeId, selection.kind, graph, aggregate, records]);
-  const [split, setSplit] = useState<string | null>(null);
-  const list = useMemo(
-    () => (split ? (splits.find((s) => s.id === split)?.records ?? records) : records),
-    [split, splits, records],
-  );
+  }, [nodeId, node, graph, aggregate, records]);
+  const [chip, setChip] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<SortKey>({ by: 'row', dir: 1 });
   const [shown, setShown] = useState(PAGE);
+  const [ticked, setTicked] = useState<Set<number>>(new Set());
 
   const outputNames = useMemo(() => {
     const names: string[] = [];
@@ -108,11 +135,47 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
     return names.slice(0, MAX_OUTPUT_COLUMNS);
   }, [batch]);
 
+  const pathText = (i: number) => {
+    const p = aggregate.pathOf[i];
+    return p >= 0 ? aggregate.paths[p].label : batch.records[i]?.error ? `Failed: ${batch.records[i].error}` : 'No trace';
+  };
+  const outText = (i: number, name: string) => {
+    const rec = batch.records[i];
+    return rec.outputs ? outcomeValue(rec.outputs.find((o) => o.name === name)?.value) : '';
+  };
+
+  const list = useMemo(() => {
+    let base = chip ? (chips.find((c) => c.id === chip)?.records ?? records) : records;
+    const q = query.trim().toLowerCase();
+    if (q) {
+      base = base.filter((i) => {
+        if (String(batch.records[i].row) === q) return true;
+        if (pathText(i).toLowerCase().includes(q)) return true;
+        return outputNames.some((n) => outText(i, n).toLowerCase().includes(q));
+      });
+    }
+    const key = (i: number): string | number => {
+      if (sort.by === 'row') return batch.records[i].row;
+      if (sort.by === 'path') return pathText(i);
+      const v = batch.records[i].outputs?.find((o) => o.name === sort.by.slice(4))?.value;
+      return typeof v === 'number' ? v : outcomeValue(v);
+    };
+    return [...base].sort((a, b) => {
+      const x = key(a);
+      const y = key(b);
+      const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true });
+      return c * sort.dir || a - b;
+    });
+    // pathText and outText read only batch and aggregate.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chip, chips, records, query, sort, batch, aggregate, outputNames]);
+  const page = useMemo(() => list.slice(0, shown), [list, shown]);
+
   // What each shown record did at the node: replayed for the visible rows only.
   const here = useMemo(() => {
     const out = new Map<number, string>();
     if (!nodeId) return out;
-    for (const i of list.slice(0, shown)) {
+    for (const i of page) {
       const value = batch.records[i]?.outputs ? findTraceValue(batch.records[i].outputs!) : null;
       if (!value) continue;
       const step = replayTrace(graph, parseTrace(value).rows).steps.find((s) => s.nodeId === nodeId);
@@ -130,12 +193,44 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
       out.set(i, parts.join(' · '));
     }
     return out;
-  }, [nodeId, list, shown, batch, graph]);
+  }, [nodeId, page, batch, graph]);
 
   const playable = selection.kind !== 'untraced';
-  const pathText = (i: number) => {
-    const p = aggregate.pathOf[i];
-    return p >= 0 ? aggregate.paths[p].label : batch.records[i]?.error ? `Failed: ${batch.records[i].error}` : 'No trace';
+  const tickable = list.filter((i) => batch.records[i].outputs);
+  const allTicked = tickable.length > 0 && tickable.every((i) => ticked.has(i));
+  const toggle = (i: number) =>
+    setTicked((t) => {
+      const next = new Set(t);
+      if (next.has(i)) next.delete(i);
+      else next.add(i);
+      return next;
+    });
+  const sortBy = (by: SortKey['by']) => setSort((s) => ({ by, dir: s.by === by ? (s.dir === 1 ? -1 : 1) : 1 }));
+  const header = (by: SortKey['by'], text: string) => (
+    <th className="sas-table__th" aria-sort={sort.by === by ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+      <button type="button" className="trace-records__sort" onClick={() => sortBy(by)}>
+        {text}
+        <span aria-hidden="true">{sort.by === by ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}</span>
+      </button>
+    </th>
+  );
+
+  const download = () => {
+    const chosen = ticked.size > 0 ? list.filter((i) => ticked.has(i)) : list;
+    const inputs = [...new Set(chosen.flatMap((i) => Object.keys(batch.records[i].inputs ?? {})))];
+    const outputs = [
+      ...new Set(chosen.flatMap((i) => (batch.records[i].outputs ?? []).map((o) => o.name).filter((n) => !isTraceVariableName(n)))),
+    ];
+    const outColumn = (n: string) => (inputs.includes(n) ? `out_${n}` : n);
+    const columns = ['Row', ...inputs, ...outputs.map(outColumn), 'Path'];
+    const rows = chosen.map((i) => {
+      const rec = batch.records[i];
+      const row: Record<string, unknown> = { Row: rec.row, Path: pathText(i) };
+      for (const n of inputs) row[n] = rec.inputs?.[n];
+      for (const n of outputs) row[outColumn(n)] = rec.outputs?.find((o) => o.name === n)?.value;
+      return row;
+    });
+    saveTextFile(toCsv(columns, rows), `${safeFilename(`${batch.moduleName}-${title}`)}.csv`, 'text/csv;charset=utf-8');
   };
 
   return (
@@ -145,46 +240,120 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
       size="wide"
       footer={
         <>
-          <span className="trace-records__note">{playable ? 'Select a row number to play the record on the flow.' : ''}</span>
+          <span className="trace-records__note">
+            {ticked.size > 0
+              ? `${ticked.size.toLocaleString()} ticked.`
+              : playable
+                ? 'Select a row number to play the record on the flow.'
+                : ''}
+          </span>
+          <Button variant="secondary" onClick={download}>
+            Download CSV ({(ticked.size > 0 ? ticked.size : list.length).toLocaleString()})
+          </Button>
+          {onSaveScenarios && (
+            <Button
+              variant="secondary"
+              disabled={ticked.size === 0}
+              onClick={() => onSaveScenarios(list.filter((i) => ticked.has(i)))}
+              title={ticked.size === 0 ? 'Tick the records to save' : undefined}
+            >
+              Save as scenarios{ticked.size > 0 ? ` (${ticked.size.toLocaleString()})` : ''}
+            </Button>
+          )}
           <Button variant="secondary" onClick={onClose}>
             Close
           </Button>
         </>
       }
     >
-      {splits.length > 1 && (
-        <div className="trace-pop__chips" role="group" aria-label="Split by the way out">
-          <button type="button" className="trace-pop__chip" aria-pressed={split === null} onClick={() => setSplit(null)}>
-            <span className="trace-pop__chip-label">All</span>
-            <span className="trace-pop__chip-count">{records.length.toLocaleString()}</span>
-          </button>
-          {splits.map((s) => (
-            <button key={s.id} type="button" className="trace-pop__chip" aria-pressed={split === s.id} onClick={() => setSplit(s.id)}>
-              <span className="trace-pop__chip-label">{s.label}</span>
-              <span className="trace-pop__chip-count">{s.records.length.toLocaleString()}</span>
+      {node && <p className="trace-pop__muted">{NODE_TYPE_LABELS[node.data.nodeType] ?? node.data.nodeType}</p>}
+      <div className="trace-records__tools">
+        {chips.length > 1 && (
+          <div
+            className="trace-pop__chips"
+            role="group"
+            aria-label={node?.data.nodeType === 'ruleset' ? 'Split by the rule that fired' : 'Split by the way out'}
+          >
+            <button
+              type="button"
+              className="trace-pop__chip"
+              aria-pressed={chip === null}
+              onClick={() => {
+                setChip(null);
+                setShown(PAGE);
+              }}
+            >
+              <span className="trace-pop__chip-label">All</span>
+              <span className="trace-pop__chip-count">{records.length.toLocaleString()}</span>
             </button>
-          ))}
-        </div>
-      )}
+            {chips.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                className="trace-pop__chip"
+                aria-pressed={chip === s.id}
+                onClick={() => {
+                  setChip(s.id);
+                  setShown(PAGE);
+                }}
+              >
+                <span className="trace-pop__chip-label">{s.label}</span>
+                <span className="trace-pop__chip-count">{s.records.length.toLocaleString()}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <label className="trace-pop__field" htmlFor={searchId}>
+          <span>Search</span>
+          <input
+            id={searchId}
+            type="search"
+            className="sas-input"
+            value={query}
+            placeholder="Row, value or path"
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setShown(PAGE);
+            }}
+          />
+        </label>
+        {query && (
+          <span className="trace-pop__muted" role="status">
+            {list.length.toLocaleString()} match{list.length === 1 ? '' : 'es'}
+          </span>
+        )}
+      </div>
       <div className="sas-table__wrapper trace-records__table">
         <table className="sas-table">
           <thead className="sas-table__head">
             <tr>
-              <th className="sas-table__th">Row</th>
+              <th className="sas-table__th trace-records__tick">
+                <input
+                  type="checkbox"
+                  aria-label={allTicked ? 'Untick all records in the list' : 'Tick all records in the list'}
+                  checked={allTicked}
+                  disabled={tickable.length === 0}
+                  onChange={() => setTicked(allTicked ? new Set() : new Set(tickable))}
+                />
+              </th>
+              {header('row', 'Row')}
               {here.size > 0 && <th className="sas-table__th">Here</th>}
               {outputNames.map((n) => (
-                <th key={n} className="sas-table__th">
-                  {n}
-                </th>
+                <React.Fragment key={n}>{header(`out:${n}`, n)}</React.Fragment>
               ))}
-              <th className="sas-table__th">Path</th>
+              {header('path', 'Path')}
             </tr>
           </thead>
           <tbody>
-            {list.slice(0, shown).map((i) => {
+            {page.map((i) => {
               const rec = batch.records[i];
               return (
                 <tr key={i} className="sas-table__row">
+                  <td className="sas-table__td trace-records__tick">
+                    {rec.outputs && (
+                      <input type="checkbox" aria-label={`Tick row ${rec.row}`} checked={ticked.has(i)} onChange={() => toggle(i)} />
+                    )}
+                  </td>
                   <td className="sas-table__td">
                     {playable ? (
                       <button
@@ -202,7 +371,7 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
                   {here.size > 0 && <td className="sas-table__td">{here.get(i) ?? ''}</td>}
                   {outputNames.map((n) => (
                     <td key={n} className="sas-table__td trace-records__value">
-                      {rec.outputs ? outcomeValue(rec.outputs.find((o) => o.name === n)?.value) : ''}
+                      {outText(i, n)}
                     </td>
                   ))}
                   <td className="sas-table__td trace-records__path">{pathText(i)}</td>

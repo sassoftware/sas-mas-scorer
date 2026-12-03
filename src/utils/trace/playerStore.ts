@@ -87,6 +87,9 @@ export interface TraceBatch {
   sourceURI: string;
   decisionId: string;
   moduleName: string;
+  /** The module and step that scored the batch, for saving records as scenarios. */
+  moduleId?: string;
+  stepId?: string;
   at: number;
   /** Where the records come from, e.g. "File upload, 500 rows". */
   source: string;

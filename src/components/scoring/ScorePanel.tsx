@@ -391,6 +391,8 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
       sourceURI,
       decisionId: decisionIdOfSource,
       moduleName: module.name,
+      moduleId: module.id,
+      stepId: step.id,
       at: Date.now(),
       source: `${mode === 'batch' ? 'the uploaded file' : 'the CAS table'}, ${results.length.toLocaleString()} row${results.length === 1 ? '' : 's'}`,
       records: results.map(r => ({
@@ -401,7 +403,7 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
       })),
     });
     navigate(`/flows/${decisionIdOfSource}?batch=${key}`);
-  }, [sourceURI, decisionIdOfSource, module.name, batchRuns, navigate]);
+  }, [sourceURI, decisionIdOfSource, module.name, module.id, step.id, batchRuns, navigate]);
 
   const handleReplayBatchRow = useCallback((mode: BatchMode, index: number) => {
     const r = batchRuns[mode].results[index];
