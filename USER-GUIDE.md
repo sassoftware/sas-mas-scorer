@@ -577,6 +577,8 @@ The results list each scenario as **Matches**, **Differs**, **Not checked** (no 
 
 A scenario with inputs the step does not have is reported as **Could not run**, naming those inputs, instead of being scored without them.
 
+When the decision is traced, the scenarios are run at the trace level picked on the Execute page, and **Flow of records** opens the runs on the flow like a traced batch (see [Flow of Records](#flow-of-records)), each record named after its scenario. Rule coverage there tells you which rules and branch arms your test scenarios reach.
+
 ### Tests
 
 A **Test** captures a CAS table reference and column-to-variable mappings. Instead of static values, the test points to a table that can be re-scored at any time.
@@ -972,11 +974,31 @@ Above the diagram:
 - **Records**, **Traced**, **Distinct paths** and, when some rows have no trace (failed, or traced at level 0), **Without a trace** — select it to list those rows.
 - **Outcomes** — the rows counted by the value of an output (**Count by** lists the outputs with up to 12 distinct values). Select a value to list its rows.
 - **Distinct paths** — each path the rows took, most rows first, with its count and share.
-- **Rule coverage** — for each rule set of the decision, in the version the decision uses, how many of its rules fired for at least one row, and which rules **Never fired**. Never fired means not tested by these rows; it does not mean the rule cannot fire. Select a rule that fired to list its rows, or a rule set's name to go to its node.
+- **Rule coverage** — **Rules fired** (how many rules of each rule set, in the version the decision uses, fired for at least one row) and **Branch arms taken** (how many ways out of each branch at least one row took). Below them each rule set lists its rules, with **Never fired** on those no row fired, and each branch lists its arms, with **Not taken** on those no row took. Never fired and not taken mean not tested by these rows; they do not mean the rule cannot fire or the arm cannot be taken. Select a rule or an arm to list its rows, or a name to go to its node.
+  - A branch is left out of the arm count, and the card says how many were, when the trace has no branch row for it (traced below the Branches level, or no marker on its arms) or when no row reached it while some paths stop before the end, since those rows may have reached it after the trace stops.
+  - **Pass mark** — a percentage for this decision, kept in this browser. The card shows **Pass** when rules fired and arms taken both reach it, **Fail** otherwise.
+  - **Export CSV** (one line per rule and per arm) and **Export Markdown** (the figures, the pass mark and both lists) download the report.
+  - The latest figures of each decision also appear in the **Rule coverage** column of [Test Coverage](#15-test-coverage-analysis) until the browser tab is closed.
+
+The summary sits on the **Summary** tab. Two more tabs show the same rows in other ways:
+
+- **Sankey** — the rows drawn as flows, each link as wide as the rows that took it. **View** picks one of:
+  - **Rule set flow** — the rule sets each row reached, in order, ending in the value of the output chosen in **Ending in**.
+  - **Reasons** — the rule set flow with each outcome split by the rule that decided it (its reason, or its name). The deciding rule is the last rule that fired and assigns the output, as the rule set version's metadata says; complex actions are never assumed to assign anything.
+  - **Inside a rule set** — for the rule set chosen, one column per IF chain (an IF rule and the ELSE IF rules after it): the rule that fired in it, or none.
+  - **Decision paths** — every node the rows passed, Start to End, by position in the flow.
+  - **Variable journey** — a watched variable's value after each step that set it, in bands.
+
+  Steps every row takes one after the other are drawn as one node unless **Show every step** is on. Hover over or focus a node or a link for its counts; select it (or press **Enter**) to list its rows. **Show as a table** gives the links as a table. **Export links as CSV** and **Export Markdown (Mermaid)** download the view; the Markdown holds a Mermaid `sankey-beta` diagram for documents that render Mermaid.
+- **Funnel** — how many rows each rule took out on the way to an output value. Pick the **Output** and what **Out means** (for example *DECLINE*); a knock-out rule is one that fired and sets that value. With **First** each row is credited to the first knock-out rule it met; with **Every**, to each one. Each bar shows the rows left in (blue), taken out (grey) and those whose outcome no known rule explains (hatched); select a bar or a count to list its rows.
 
 On the diagram, each edge is as wide as the share of rows that took it, each node is tagged with its count and share (*25 · 62.5%*), and nodes no row reached are dimmed and tagged **Not reached**. Select a node or an edge (or press **Enter** on it) to list its rows; **All traced records** lists every traced row.
 
-The records list shows each row's number, up to four outputs and its path. For a node it also shows what the row did there — the rules that fired with their reasons, the branch taken, the watched values — and, at a node with several ways out, chips to split the rows by the way they left. Lists show 50 rows at a time (**Show more**). Select a row number to play the row on the flow: the player works as for a single run, starts at the node the list was opened from, and adds **‹ Record** and **Record ›** to move through the list. **Back to the records** returns to the list.
+The records list shows each row's number, up to four outputs and its path. For a node it also shows what the row did there — the rules that fired with their reasons, the branch taken, the watched values — and chips to narrow the rows: at a rule set, by the rule that fired (or **No rule fired**); at a node with several ways out, by the way they left. Lists show 50 rows at a time (**Show more**).
+
+- **Search** finds rows by number, output value or path; select the **Row**, an output or **Path** header to sort.
+- Tick rows (or all of them in the header) for **Download CSV** — the rows' inputs, outputs and path — or **Save as scenarios**, which saves them as test scenarios of the decision in SAS Intelligent Decisioning with their outputs as the expected values.
+- **Compare with the rest** ranks the inputs — and, for a node, the watched values as they stood when the rows reached it — by how differently they are spread in the listed rows (narrowed by a chip, if one is selected) than in the other rows of the batch. Numbers show two box plots on one scale (*Here* and *Rest*: the box spans the middle half, the line the full range, the tick the median), compared by the Kolmogorov–Smirnov distance; categories show the share of each value, compared by the total variation distance. Both run from 0 (alike) to 1 (no overlap). This shows association, not cause: the rules say why the rows went this way. Fewer than three rows on a side are not compared. Select a row number to play the row on the flow: the player works as for a single run, starts at the node the list was opened from, and adds **‹ Record** and **Record ›** to move through the list. **Back to the records** returns to the list.
 
 Batches are kept in the browser tab they were run in. Only the most recent batch survives a page reload, and only if it is small enough to store in the tab; a link to a batch that is no longer there says so and offers the current flow. As everywhere in the trace, the counts come from the rows the decision returned: nothing is worked out from the decision's logic.
 
@@ -1200,7 +1222,9 @@ Read these words exactly as meant:
 
 **All Assets:**
 
-The table lists every asset with its Name, Type, Coverage status, number of Tests, Test health (with a **Changed since tests** marker) and Modified date; **Created by** can be shown from any column's **⋮** menu.
+The table lists every asset with its Name, Type, Coverage status, number of Tests, Test health (with a **Changed since tests** marker), Rule coverage and Modified date; **Created by** can be shown from any column's **⋮** menu.
+
+**Rule coverage** shows, for a decision whose traced records were opened on the flow in this browser tab (see [Flow of Records](#flow-of-records)), the latest rules fired and branch arms taken, with **Pass** or **Fail** when a pass mark is set; hover for the revision, the records and when. It is empty for other assets and is not part of the CSV export.
 
 - **Chips** — **All**, **Covered**, **No tests** and **At risk** (covered, but failing or changed since tests), each with its count. When the tests could not be read, only **All** is offered.
 - **Search** — Filter by name or author; the table updates shortly after you stop typing.
