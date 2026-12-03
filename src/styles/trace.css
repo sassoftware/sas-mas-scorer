@@ -101,13 +101,15 @@
   padding-left: var(--space-6);
 }
 
+/* Kept a list item so the browser's disclosure arrow shows; the padding
+   gives the summary a target of at least --target-min. */
 .trace-panel__details summary {
   cursor: pointer;
   font-weight: var(--font-weight-medium);
   color: var(--sas-gray-800);
-  min-height: var(--target-min);
-  display: flex;
-  align-items: center;
+  display: list-item;
+  padding: 6px 0;
+  line-height: 20px;
 }
 
 .trace-panel__details summary:focus-visible {
