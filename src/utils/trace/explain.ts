@@ -47,10 +47,14 @@ export function reasonText(row: TraceRow): string | null {
   return row.reason ?? null;
 }
 
+/** The value a value row carries, as shown: a number, a quoted text, or "missing". */
+export function rowValueText(row: TraceRow): string {
+  return row.num !== null ? String(row.num) : row.chr !== null ? `'${row.chr}'` : 'missing';
+}
+
 /** A value row as "name = value". */
 export function valueText(row: TraceRow): string {
-  const value = row.num !== null ? String(row.num) : row.chr !== null ? `'${row.chr}'` : 'missing';
-  return `${row.id} = ${value}`;
+  return `${row.id} = ${rowValueText(row)}`;
 }
 
 export function stopText(stop: ReplayStop): string {

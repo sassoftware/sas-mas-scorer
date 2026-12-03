@@ -21,7 +21,7 @@ import ModelNode from './nodes/ModelNode';
 import CodeFileNode from './nodes/CodeFileNode';
 import RestApiNode from './nodes/RestApiNode';
 import ConditionNode from './nodes/ConditionNode';
-import { FlowTraceContext } from './nodes/NodeFrame';
+import { FlowReplayContext, FlowTraceContext, type FlowReplayState } from './nodes/NodeFrame';
 import GroupBoxes from './GroupBoxes';
 import CollapsibleSection from './CollapsibleSection';
 import FlowNodeFinder, { finderEntries, type FinderEntry } from './FlowNodeFinder';
@@ -57,7 +57,13 @@ export interface FocusRequest {
 /** What the diagram drew, for the page's variable index and jump lists. */
 export interface DiagramGraph {
   nodes: Node<SidNodeData>[];
+  edges: Edge[];
   groups: NodeGroup[];
+}
+
+/** A run played on the diagram: its nodes so far, where it is, and the edges it took. */
+export interface DiagramReplay extends FlowReplayState {
+  edges: ReadonlySet<string>;
 }
 
 interface FlowDiagramProps {
@@ -77,6 +83,8 @@ interface FlowDiagramProps {
   focusRequest?: FocusRequest | null;
   /** Each node's part in the traced variable, or null when nothing is traced. */
   traceRoles?: ReadonlyMap<string, TraceRole> | null;
+  /** The decision trace player's position; null when no run is played. */
+  replay?: DiagramReplay | null;
   /** Shown in the toolbar next to Find node (the trace summary). */
   toolbarExtra?: ReactNode;
   onNodeSelect?: (nodeData: SidNodeData, nodeId: string, via: SelectVia) => void;
@@ -135,7 +143,7 @@ function prefersReducedMotion(): boolean {
 
 export default function FlowDiagram({
   flow, subDecisionCache, restApiCache, ruleSetCache, cacheVersion = 0, unavailableRefs = EMPTY_REFS,
-  selectedId = null, focusRequest = null, traceRoles = null, toolbarExtra, onNodeSelect, onGraphChange,
+  selectedId = null, focusRequest = null, traceRoles = null, replay = null, toolbarExtra, onNodeSelect, onGraphChange,
 }: FlowDiagramProps) {
   // The layout on screen. dagre runs only when the structure changes
   // (sub-decisions expanded, another flow); badge updates reuse its positions.
@@ -187,8 +195,18 @@ export default function FlowDiagram({
   }, [flow.id]);
 
   useEffect(() => {
-    onGraphChange?.({ nodes: initialNodes, groups });
-  }, [initialNodes, groups, onGraphChange]);
+    onGraphChange?.({ nodes: initialNodes, edges: initialEdges, groups });
+  }, [initialNodes, initialEdges, groups, onGraphChange]);
+
+  // A played run's edges are drawn heavier; the rest recede (styles in flows.css).
+  const shownEdges = useMemo(() => {
+    if (!replay || traceRoles) return edges;
+    return edges.map((e) => {
+      const on = replay.edges.has(e.id);
+      const className = [e.className, on ? 'flow-edge--replay' : 'flow-edge--replay-off'].filter(Boolean).join(' ');
+      return { ...e, className, zIndex: on ? 1 : 0 };
+    });
+  }, [edges, replay, traceRoles]);
 
   useEffect(() => {
     laidOutRef.current = layout;
@@ -354,26 +372,28 @@ export default function FlowDiagram({
         onKeyDown={handleCanvasKeyDown}
       >
         <FlowTraceContext.Provider value={traceRoles}>
-          <ReactFlow
-            nodes={nodes} edges={edges}
-            onNodesChange={handleNodesChange} onEdgesChange={onEdgesChange}
-            onNodeClick={handleNodeClick}
-            onInit={handleInit}
-            onMoveStart={handleMoveStart}
-            nodeTypes={nodeTypes}
-            fitView minZoom={0.1} maxZoom={2}
-            onlyRenderVisibleElements={nodes.length > RENDER_VISIBLE_ONLY_ABOVE}
-            nodesDraggable={false}
-            nodesConnectable={false}
-            deleteKeyCode={null}
-            ariaLabelConfig={ARIA_LABELS}
-            proOptions={{ hideAttribution: true }}
-          >
-            <Controls />
-            <MiniMap nodeColor={miniMapNodeColor} />
-            <Background variant={BackgroundVariant.Dots} gap={16} size={1} color={CANVAS_DOT_COLOR} />
-            <GroupBoxes groupBoxes={groupBoxes} />
-          </ReactFlow>
+          <FlowReplayContext.Provider value={replay}>
+            <ReactFlow
+              nodes={nodes} edges={shownEdges}
+              onNodesChange={handleNodesChange} onEdgesChange={onEdgesChange}
+              onNodeClick={handleNodeClick}
+              onInit={handleInit}
+              onMoveStart={handleMoveStart}
+              nodeTypes={nodeTypes}
+              fitView minZoom={0.1} maxZoom={2}
+              onlyRenderVisibleElements={nodes.length > RENDER_VISIBLE_ONLY_ABOVE}
+              nodesDraggable={false}
+              nodesConnectable={false}
+              deleteKeyCode={null}
+              ariaLabelConfig={ARIA_LABELS}
+              proOptions={{ hideAttribution: true }}
+            >
+              <Controls />
+              <MiniMap nodeColor={miniMapNodeColor} />
+              <Background variant={BackgroundVariant.Dots} gap={16} size={1} color={CANVAS_DOT_COLOR} />
+              <GroupBoxes groupBoxes={groupBoxes} />
+            </ReactFlow>
+          </FlowReplayContext.Provider>
         </FlowTraceContext.Provider>
       </div>
     </div>

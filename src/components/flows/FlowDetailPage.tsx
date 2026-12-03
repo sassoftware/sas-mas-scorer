@@ -2,12 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { decisionCacheKey, decisionUri, getDecision, getDecisionRevision } from '../../api/decisions';
 import {
   getRestApiDefinitionByUri, restApiDefinitionCacheKey, REST_API_DEFINITION_TYPE, type RestApiDefinitionDetail,
 } from '../../api/restApiDefinitions';
 import { getRuleSetBundle, ruleSetBundleCacheKey, type RuleSetBundle } from '../../api/rulesets';
+import { findTraceValue, parseTrace } from '../../utils/trace/contract';
+import { replayTrace } from '../../utils/trace/replay';
+import { explainReplay } from '../../utils/trace/explain';
+import { loadRuleSetRevisions } from '../../utils/trace/loadTrace';
+import { buildFrames } from '../../utils/trace/player';
+import { readTraceRun } from '../../utils/trace/playerStore';
+import TracePlayer from '../trace/TracePlayer';
 import { subscribeRequestCache } from '../../api/requestCache';
 import { collectCustomObjectUris, collectRuleSetIds, collectSubDecisionUris, extractSteps } from '../../utils/classify';
 import { ViyaApiError } from '../../utils/apiErrors';
@@ -17,7 +24,7 @@ import {
 } from '../../flow/variableUsage';
 import { Alert, Button, CopyFailureDetails, Loading } from '../common';
 import FlowHeader from './FlowHeader';
-import FlowDiagram, { type DiagramGraph, type FocusRequest, type SelectVia } from './FlowDiagram';
+import FlowDiagram, { type DiagramGraph, type DiagramReplay, type FocusRequest, type SelectVia } from './FlowDiagram';
 import FlowSidePanel from './FlowSidePanel';
 import FlowCodeModal from './FlowCodeModal';
 import WorkflowHistoryModal from './WorkflowHistoryModal';
@@ -82,6 +89,15 @@ interface Selection {
 export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
   const navigate = useNavigate();
 
+  // A traced run opened from the Execute page (`?trace=<key>`): the page then
+  // shows the decision revision that ran, not the current flow, so the run's
+  // path lines up with the diagram.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const traceKey = searchParams.get('trace');
+  const traceRun = useMemo(() => (traceKey ? readTraceRun(traceKey) : null), [traceKey]);
+  const traceRunRef = useRef(traceRun);
+  traceRunRef.current = traceRun;
+
   const [flow, setFlow] = useState<DecisionFlow | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -135,7 +151,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
     setLoadFailures([]);
     setFailuresDismissed(false);
 
-    getDecision(id)
+    (traceRun ? getDecisionRevision(traceRun.sourceURI) : getDecision(id))
       .then((data) => {
         if (!active) return;
         setFlow(data);
@@ -144,7 +160,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
       .catch((e) => { if (active) setError(e instanceof Error ? e.message : String(e)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, traceRun]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A document shown from the session cache is refreshed in the background
   // once it is older than a minute; when SAS Intelligent Decisioning has a
@@ -153,7 +169,9 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
     if (!id) return;
     const flowKey = decisionCacheKey(decisionUri(id));
     return subscribeRequestCache((key, value) => {
-      if (key === flowKey) {
+      // While a run is played the page shows the revision that ran; a newer
+      // current flow must not replace it.
+      if (key === flowKey && !traceRunRef.current) {
         const updated = value as DecisionFlow;
         setFlow(updated);
         void loadReferences(updated, () => currentIdRef.current === id);
@@ -396,6 +414,56 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
     return info;
   }, [tracedVariable, roles, graph, usageIndex]);
 
+  /* ---- Played run ---- */
+
+  const traceRows = useMemo(() => {
+    const value = traceRun ? findTraceValue(traceRun.outputs) : null;
+    return value ? parseTrace(value).rows : null;
+  }, [traceRun]);
+
+  const replayResult = useMemo(
+    () => (traceRows && graph ? replayTrace({ nodes: graph.nodes, edges: graph.edges }, traceRows) : null),
+    [traceRows, graph],
+  );
+
+  // Rule set revisions the trace names, for checking rule names.
+  const [traceBundles, setTraceBundles] = useState<Map<string, RuleSetBundle>>(new Map());
+  useEffect(() => {
+    if (!replayResult) return;
+    let active = true;
+    void loadRuleSetRevisions(replayResult).then((b) => { if (active) setTraceBundles(b); });
+    return () => { active = false; };
+  }, [replayResult]);
+
+  const frames = useMemo(
+    () => (replayResult ? buildFrames(replayResult, explainReplay(replayResult, traceBundles)) : []),
+    [replayResult, traceBundles],
+  );
+
+  const [playIndex, setPlayIndex] = useState(0);
+  useEffect(() => setPlayIndex(0), [traceKey]);
+  const frame = frames.length > 0 ? frames[Math.min(playIndex, frames.length - 1)] : null;
+
+  const diagramReplay = useMemo<DiagramReplay | null>(
+    () => (frame ? { visited: frame.visited, current: frame.nodeId, edges: frame.edges } : null),
+    [frame],
+  );
+
+  const handlePlayIndex = useCallback((index: number) => {
+    const next = frames[Math.max(0, Math.min(index, frames.length - 1))];
+    if (!next) return;
+    setPlayIndex(Math.max(0, Math.min(index, frames.length - 1)));
+    setFocusRequest((prev) => ({ id: next.nodeId, mode: 'reveal', seq: (prev?.seq ?? 0) + 1 }));
+  }, [frames]);
+
+  const stopPlaying = useCallback(() => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('trace');
+      return next;
+    });
+  }, [setSearchParams]);
+
   const handleJumpToNode = useCallback((nodeId: string) => {
     const node = graph?.nodes.find((n) => n.id === nodeId);
     if (node) handleNodeSelect(node.data, node.id, 'jump');
@@ -456,6 +524,26 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
         </p>
       )}
 
+      {traceKey && !traceRun && (
+        <div className="flow-detail__alert">
+          <Alert
+            variant="warning"
+            title="The played run is not available"
+            actions={<Button variant="secondary" size="small" onClick={stopPlaying}>Show the current flow</Button>}
+          >
+            Played runs are kept in the browser tab they were run in, until it closes. Run the decision again on
+            the Execute page and choose Play on the flow.
+          </Alert>
+        </div>
+      )}
+
+      {traceRun && (
+        <p className="flow-detail__loading-hint" role="note">
+          Showing revision {flow.majorRevision}.{flow.minorRevision}, the one the module {traceRun.moduleName} was
+          published from, with the path of the played run.
+        </p>
+      )}
+
       {failureCount > 0 && !failuresDismissed && (
         <div className="flow-detail__alert">
           <Alert
@@ -497,7 +585,22 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
         selectedId={selectedId}
         focusRequest={focusRequest}
         traceRoles={roles}
-        toolbarExtra={trace ? <TraceSummaryBar trace={trace} onClear={clearTrace} /> : null}
+        replay={diagramReplay}
+        toolbarExtra={(
+          <>
+            {traceRun && replayResult && frames.length > 0 && (
+              <TracePlayer
+                run={traceRun}
+                frames={frames}
+                status={replayResult.status}
+                index={Math.min(playIndex, frames.length - 1)}
+                onIndex={handlePlayIndex}
+                onClose={stopPlaying}
+              />
+            )}
+            {trace && <TraceSummaryBar trace={trace} onClear={clearTrace} />}
+          </>
+        )}
         onNodeSelect={handleNodeSelect}
         onGraphChange={setGraph}
       />

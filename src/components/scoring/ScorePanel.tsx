@@ -3,6 +3,7 @@
 
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
+import { useNavigate } from 'react-router-dom';
 import { Module, Step, ModuleSource, getModuleType } from '../../types';
 import { Card, CardHeader, CardBody, CardFooter } from '../common/Card';
 import { Button } from '../common/Button';
@@ -47,6 +48,7 @@ import { isTraceLevelInputName, isTraceOutputName, isTraceHelperName } from '../
 import { readTraceLevel, writeTraceLevel } from '../../utils/trace/levelPreference';
 import { TraceLevelPicker } from '../trace/TraceLevelPicker';
 import { TracePanel } from '../trace/TracePanel';
+import { saveTraceRun } from '../../utils/trace/playerStore';
 
 interface ScorePanelProps {
   module: Module;
@@ -359,6 +361,23 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
   }, [sessionKey, step, executeWithValues, recordRun, traceLevelParam, traceLevel]);
 
   const handleExecute = useCallback(() => runValues(inputValues), [runValues, inputValues]);
+
+  // Hands the run on screen to the flow player, which opens the decision
+  // revision the module was published from.
+  const navigate = useNavigate();
+  const decisionIdOfSource = sourceURI?.match(/^\/decisions\/flows\/([^/]+)/)?.[1] ?? null;
+  const handlePlayTrace = useCallback((outputs: Array<{ name: string; value: unknown }>) => {
+    if (!sourceURI || !decisionIdOfSource) return;
+    const key = saveTraceRun({
+      sourceURI,
+      decisionId: decisionIdOfSource,
+      moduleName: module.name,
+      at: Date.now(),
+      inputs: outputInputValues ?? null,
+      outputs: outputs.map(o => ({ name: o.name, value: o.value })),
+    });
+    navigate(`/flows/${encodeURIComponent(decisionIdOfSource)}?trace=${encodeURIComponent(key)}`);
+  }, [sourceURI, decisionIdOfSource, module.name, outputInputValues, navigate]);
 
   const handleReset = useCallback(() => {
     setInputValues({});
@@ -1779,7 +1798,11 @@ title;`;
                 />
               </div>
               <div className={outputStale ? 'score-panel__output--stale' : undefined}>
-                <TracePanel outputs={output.outputs ?? []} sourceURI={sourceURI} />
+                <TracePanel
+                  outputs={output.outputs ?? []}
+                  sourceURI={sourceURI}
+                  onPlay={decisionIdOfSource && !outputStale ? handlePlayTrace : undefined}
+                />
               </div>
               {loadedScenario && !scenarioMatchesOutput && (
                 <p className="score-panel__stale-note">

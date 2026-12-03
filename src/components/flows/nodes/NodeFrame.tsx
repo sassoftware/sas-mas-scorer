@@ -12,6 +12,15 @@ import { TRACE_ROLE_LABELS, type TraceRole } from '../../../flow/variableUsage';
  */
 export const FlowTraceContext = createContext<ReadonlyMap<string, TraceRole> | null>(null);
 
+/** A run being played on the diagram: the nodes it passed and where it is now. */
+export interface FlowReplayState {
+  visited: ReadonlySet<string>;
+  current: string | null;
+}
+
+/** The decision trace player's position, or null when no run is played. */
+export const FlowReplayContext = createContext<FlowReplayState | null>(null);
+
 const ROLE_TAGS: Record<TraceRole, { className: string; title: string }> = {
   writes: { className: 'sas-badge sas-badge--direction-output', title: 'Its rules or assignments set the variable' },
   reads: { className: 'sas-badge sas-badge--direction-input', title: 'Its rules or condition read the variable' },
@@ -51,19 +60,30 @@ interface NodeFrameProps {
  */
 export default function NodeFrame({ id, selected, unavailable, children }: NodeFrameProps) {
   const roles = useContext(FlowTraceContext);
+  const replay = useContext(FlowReplayContext);
   const role = roles?.get(id);
+  // The variable trace, when on, decides the styling; otherwise a played run.
+  const replayState = !roles && replay
+    ? (replay.current === id ? 'current' : replay.visited.has(id) ? 'visited' : null)
+    : null;
   const classes = ['flow-node'];
   if (selected) classes.push('flow-node--selected');
   if (role) classes.push(`flow-node--trace-${role}`);
   else if (roles) classes.push('flow-node--dimmed');
+  else if (replayState) classes.push(`flow-node--replay-${replayState}`);
+  else if (replay) classes.push('flow-node--dimmed');
 
   const tag = role ? ROLE_TAGS[role] : null;
   return (
     <div className={classes.join(' ')}>
       {selected && <span className="sr-only">Selected. </span>}
-      {(tag || unavailable) && (
+      {replayState === 'visited' && <span className="sr-only">On the path of the played run. </span>}
+      {(tag || unavailable || replayState === 'current') && (
         <div className="flow-node__tags">
           {tag && role && <span className={`flow-node__tag ${tag.className}`} title={tag.title}>{TRACE_ROLE_LABELS[role]}</span>}
+          {replayState === 'current' && (
+            <span className="flow-node__tag sas-badge sas-badge--info" title="The step the player is on">Now</span>
+          )}
           {unavailable && (
             <span
               className="flow-node__tag sas-badge sas-badge--warning"

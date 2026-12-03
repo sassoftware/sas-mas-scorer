@@ -120,3 +120,175 @@
 .trace-panel__helpers code {
   font-family: var(--font-family-mono);
 }
+
+/* ---- A run played on the flow diagram ----
+   Nodes on the path get a solid ring, the current one a heavier ring and a
+   "Now" tag (words, not colour alone); nodes off the path are dimmed by the
+   shared .flow-node--dimmed. Edges taken are drawn heavier, others recede. */
+
+.flow-node--replay-visited::before,
+.flow-node--replay-current::before {
+  content: '';
+  inset: -4px;
+}
+
+.flow-node--replay-visited::before {
+  border: 3px solid var(--sas-blue-primary);
+}
+
+.flow-node--replay-current::before {
+  inset: -6px;
+  border: 5px solid var(--sas-blue-dark);
+}
+
+.flow-diagram__canvas .react-flow__edge.flow-edge--replay .react-flow__edge-path {
+  stroke: var(--sas-blue-primary);
+  stroke-width: 3;
+}
+
+.flow-diagram__canvas .react-flow__edge.flow-edge--replay-off {
+  opacity: 0.3;
+}
+
+/* ---- The player in the diagram's side column ---- */
+
+.trace-player {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--sas-white);
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-lg);
+}
+
+.trace-player__title {
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+}
+
+.trace-player__meta {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--sas-text-muted);
+}
+
+.trace-player__transport {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.trace-player__position {
+  margin-left: auto;
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.trace-player__now {
+  margin: 0;
+  padding: var(--space-2);
+  background: var(--sas-blue-lighter);
+  border-radius: var(--radius-md);
+}
+
+.trace-player__now-label {
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.trace-player__now ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-5);
+  font-size: var(--font-size-sm);
+}
+
+.trace-player__steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-md);
+}
+
+.trace-player__step {
+  display: flex;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--target-min);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  background: none;
+  text-align: left;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-800);
+  cursor: pointer;
+}
+
+.trace-player__step:hover {
+  background: var(--sas-gray-100);
+}
+
+.trace-player__step:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: -2px;
+}
+
+.trace-player__step[aria-current='step'] {
+  background: var(--sas-blue-light);
+  font-weight: var(--font-weight-semibold);
+}
+
+.trace-player__step-number {
+  flex: none;
+  min-width: 1.5em;
+  color: var(--sas-text-muted);
+}
+
+.trace-player__step-label {
+  overflow-wrap: anywhere;
+}
+
+.trace-player__step--later .trace-player__step-label {
+  color: var(--sas-text-muted);
+}
+
+.trace-player__vars {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  gap: 2px var(--space-2);
+  font-size: var(--font-size-sm);
+}
+
+.trace-player__vars dt {
+  font-family: var(--font-family-mono);
+  color: var(--sas-gray-700);
+  overflow-wrap: anywhere;
+}
+
+.trace-player__vars dd {
+  margin: 0;
+  font-family: var(--font-family-mono);
+  overflow-wrap: anywhere;
+}
+
+.trace-player__section-title {
+  margin: 0 0 var(--space-1);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: var(--letter-spacing-wide);
+  color: var(--sas-gray-700);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trace-player * {
+    scroll-behavior: auto;
+  }
+}
