@@ -697,6 +697,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
             graph={flowGraph}
             bundles={coverageBundles}
             ruleSets={coverageRuleSets}
+            revision={`${flow.majorRevision}.${flow.minorRevision}`}
             onShowRecords={setRecordsSelection}
             onJumpToNode={handleJumpToNode}
           />

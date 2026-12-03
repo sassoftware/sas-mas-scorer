@@ -5,12 +5,12 @@ import React, { useId, useMemo, useState } from 'react';
 import { Button } from '../common';
 import type { RuleSetBundle } from '../../api/rulesets';
 import type { TraceAggregate } from '../../utils/trace/aggregate';
-import { ruleFireKey } from '../../utils/trace/aggregate';
 import type { TraceBatch } from '../../utils/trace/playerStore';
 import type { FlowGraph } from '../../utils/trace/replay';
 import { isTraceVariableName } from '../../utils/trace/contract';
 import TraceSankey from './TraceSankey';
 import TraceFunnel from './TraceFunnel';
+import TraceCoverage from './TraceCoverage';
 
 /** What a records list is opened for. */
 export type RecordSelection =
@@ -39,6 +39,8 @@ interface TracePopulationProps {
   /** Rule set bundles of the versions the decision uses, by rule set ID. */
   bundles: ReadonlyMap<string, RuleSetBundle>;
   ruleSets: RuleSetCoverageInput[];
+  /** The decision revision the records ran on, e.g. "3.1". */
+  revision: string;
   onShowRecords: (selection: RecordSelection) => void;
   onJumpToNode: (nodeId: string) => void;
 }
@@ -81,7 +83,7 @@ const TABS: Array<{ id: PopulationTab; label: string }> = [
  * A batch's traced records at a glance: how many, the outcome counts, the
  * distinct paths and the rules that fired. Every count opens its records.
  */
-export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggregate, graph, bundles, ruleSets, onShowRecords, onJumpToNode }) => {
+export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggregate, graph, bundles, ruleSets, revision, onShowRecords, onJumpToNode }) => {
   const outcomeId = useId();
   const tabsId = useId();
   const [tab, setTab] = useState<PopulationTab>('summary');
@@ -95,17 +97,6 @@ export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggrega
   const shownOutcome = outcome ?? outcomeChoices[0]?.[0] ?? null;
   const outcomeCounts = outcomeChoices.find(([n]) => n === shownOutcome)?.[1];
 
-  const coverage = useMemo(
-    () =>
-      ruleSets.map((rs) => {
-        const fired = rs.rules?.filter((r) => aggregate.ruleFires.has(ruleFireKey(rs.ruleSetId, r))) ?? [];
-        const never = rs.rules?.filter((r) => !aggregate.ruleFires.has(ruleFireKey(rs.ruleSetId, r))) ?? [];
-        return { ...rs, fired, never };
-      }),
-    [ruleSets, aggregate],
-  );
-  const rulesTotal = coverage.reduce((n, c) => n + (c.rules?.length ?? 0), 0);
-  const rulesFired = coverage.reduce((n, c) => n + c.fired.length, 0);
   const maxPath = aggregate.paths[0]?.records.length ?? 1;
 
   return (
@@ -232,66 +223,15 @@ export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggrega
               </ol>
             </section>
 
-            <section className="trace-pop__card" aria-label="Rule coverage">
-              <div className="trace-pop__card-head">
-                <h3>Rule coverage</h3>
-                {rulesTotal > 0 && (
-                  <span className="sas-badge sas-badge--info">
-                    {rulesFired} of {rulesTotal} fired
-                  </span>
-                )}
-              </div>
-              {coverage.length === 0 && <p className="trace-pop__muted">The flow has no rule sets.</p>}
-              {coverage.map((c) => (
-                <div key={c.nodeId} className="trace-pop__ruleset">
-                  <h4>
-                    <button type="button" className="trace-pop__link" onClick={() => onJumpToNode(c.nodeId)}>
-                      {c.label}
-                    </button>
-                    {c.rules ? (
-                      <span className="trace-pop__muted">
-                        {' '}
-                        {c.fired.length} of {c.rules.length} fired
-                      </span>
-                    ) : (
-                      <span className="trace-pop__muted"> rules could not be read</span>
-                    )}
-                  </h4>
-                  {c.rules && c.rules.length > 0 && (
-                    <ul className="trace-pop__rules">
-                      {c.rules.map((r) => {
-                        const fire = aggregate.ruleFires.get(ruleFireKey(c.ruleSetId, r));
-                        return (
-                          <li key={r}>
-                            {fire ? (
-                              <button
-                                type="button"
-                                className="trace-pop__link"
-                                onClick={() => onShowRecords({ kind: 'rule', key: ruleFireKey(c.ruleSetId, r) })}
-                              >
-                                {r}
-                              </button>
-                            ) : (
-                              <span>{r}</span>
-                            )}{' '}
-                            {fire ? (
-                              <span className="trace-pop__muted">{fire.records.length.toLocaleString()}</span>
-                            ) : (
-                              <span className="sas-badge sas-badge--warning">Never fired</span>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
-              ))}
-              {rulesTotal > rulesFired && (
-                <p className="trace-pop__muted">
-                  Never fired means untested by these records, which is not the same as unreachable.
-                </p>
-              )}
-            </section>
+            <TraceCoverage
+              batch={batch}
+              aggregate={aggregate}
+              graph={graph}
+              ruleSets={ruleSets}
+              revision={revision}
+              onShowRecords={onShowRecords}
+              onJumpToNode={onJumpToNode}
+            />
           </div>
         )}
       </div>

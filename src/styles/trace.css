@@ -1071,3 +1071,46 @@
   font-size: var(--font-size-xs);
   color: var(--sas-text-muted);
 }
+
+/* Rule coverage figures, pass mark and branches. */
+.trace-cov__figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6, 24px);
+  margin: 0 0 var(--space-2);
+}
+
+.trace-cov__figures dt {
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-600);
+}
+
+.trace-cov__figures dd {
+  margin: 0;
+  font-size: var(--font-size-lg, 18px);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.trace-cov__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.trace-cov__mark {
+  width: 4.5rem;
+  min-height: var(--target-min);
+}
+
+.trace-cov__error {
+  color: var(--sas-error-dark);
+  font-size: var(--font-size-sm);
+}
+
+.trace-cov__subhead {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
