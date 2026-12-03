@@ -12,6 +12,7 @@ import { reasonText } from '../../utils/trace/explain';
 import { saveTextFile, safeFilename } from '../../utils/download';
 import { toCsv } from '../../utils/scrInputs';
 import { outcomeValue, type RecordSelection } from './TracePopulation';
+import CompareWithRest from './CompareWithRest';
 
 interface RecordsDialogProps {
   batch: TraceBatch;
@@ -83,6 +84,8 @@ type SortKey = { by: 'row' | 'path' | `out:${string}`; dir: 1 | -1 };
  */
 export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, graph, selection, onPlay, onSaveScenarios, onClose }) => {
   const searchId = useId();
+  const tabsId = useId();
+  const [tab, setTab] = useState<'records' | 'compare'>('records');
   const { title, records, nodeId } = useMemo(
     () => resolveSelection(selection, batch, aggregate, graph),
     [selection, batch, aggregate, graph],
@@ -170,6 +173,8 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chip, chips, records, query, sort, batch, aggregate, outputNames]);
   const page = useMemo(() => list.slice(0, shown), [list, shown]);
+  // The group compared with the rest: the records the chip shows, search aside.
+  const group = useMemo(() => (chip ? (chips.find((c) => c.id === chip)?.records ?? records) : records), [chip, chips, records]);
 
   // What each shown record did at the node: replayed for the visible rows only.
   const here = useMemo(() => {
@@ -303,89 +308,127 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
             ))}
           </div>
         )}
-        <label className="trace-pop__field" htmlFor={searchId}>
-          <span>Search</span>
-          <input
-            id={searchId}
-            type="search"
-            className="sas-input"
-            value={query}
-            placeholder="Row, value or path"
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setShown(PAGE);
-            }}
-          />
-        </label>
-        {query && (
+        {tab === 'records' && (
+          <label className="trace-pop__field" htmlFor={searchId}>
+            <span>Search</span>
+            <input
+              id={searchId}
+              type="search"
+              className="sas-input"
+              value={query}
+              placeholder="Row, value or path"
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setShown(PAGE);
+              }}
+            />
+          </label>
+        )}
+        {tab === 'records' && query && (
           <span className="trace-pop__muted" role="status">
             {list.length.toLocaleString()} match{list.length === 1 ? '' : 'es'}
           </span>
         )}
       </div>
-      <div className="sas-table__wrapper trace-records__table">
-        <table className="sas-table">
-          <thead className="sas-table__head">
-            <tr>
-              <th className="sas-table__th trace-records__tick">
-                <input
-                  type="checkbox"
-                  aria-label={allTicked ? 'Untick all records in the list' : 'Tick all records in the list'}
-                  checked={allTicked}
-                  disabled={tickable.length === 0}
-                  onChange={() => setTicked(allTicked ? new Set() : new Set(tickable))}
-                />
-              </th>
-              {header('row', 'Row')}
-              {here.size > 0 && <th className="sas-table__th">Here</th>}
-              {outputNames.map((n) => (
-                <React.Fragment key={n}>{header(`out:${n}`, n)}</React.Fragment>
-              ))}
-              {header('path', 'Path')}
-            </tr>
-          </thead>
-          <tbody>
-            {page.map((i) => {
-              const rec = batch.records[i];
-              return (
-                <tr key={i} className="sas-table__row">
-                  <td className="sas-table__td trace-records__tick">
-                    {rec.outputs && (
-                      <input type="checkbox" aria-label={`Tick row ${rec.row}`} checked={ticked.has(i)} onChange={() => toggle(i)} />
-                    )}
-                  </td>
-                  <td className="sas-table__td">
-                    {playable ? (
-                      <button
-                        type="button"
-                        className="trace-pop__link"
-                        aria-label={`Play row ${rec.row}`}
-                        onClick={() => onPlay(i, list, nodeId)}
-                      >
-                        {rec.row}
-                      </button>
-                    ) : (
-                      rec.row
-                    )}
-                  </td>
-                  {here.size > 0 && <td className="sas-table__td">{here.get(i) ?? ''}</td>}
-                  {outputNames.map((n) => (
-                    <td key={n} className="sas-table__td trace-records__value">
-                      {outText(i, n)}
-                    </td>
-                  ))}
-                  <td className="sas-table__td trace-records__path">{pathText(i)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+      <div className="segtree-tabs" role="tablist" aria-label="Records view">
+        {(
+          [
+            ['records', 'Records'],
+            ['compare', 'Compare with the rest'],
+          ] as const
+        ).map(([id, text]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            id={`${tabsId}-${id}`}
+            aria-selected={tab === id}
+            aria-controls={`${tabsId}-panel`}
+            tabIndex={tab === id ? 0 : -1}
+            className={`segtree-tabs__tab${tab === id ? ' segtree-tabs__tab--on' : ''}`}
+            onClick={() => setTab(id)}
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+              const next = tab === 'records' ? 'compare' : 'records';
+              setTab(next);
+              document.getElementById(`${tabsId}-${next}`)?.focus();
+            }}
+          >
+            {text}
+          </button>
+        ))}
       </div>
-      {list.length > shown && (
-        <Button variant="secondary" size="small" onClick={() => setShown((n) => n + PAGE)}>
-          Show {Math.min(PAGE, list.length - shown)} more of {(list.length - shown).toLocaleString()}
-        </Button>
-      )}
+      <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`}>
+        {tab === 'compare' ? (
+          <CompareWithRest batch={batch} aggregate={aggregate} group={group} nodeId={nodeId} />
+        ) : (
+          <>
+            <div className="sas-table__wrapper trace-records__table">
+              <table className="sas-table">
+                <thead className="sas-table__head">
+                  <tr>
+                    <th className="sas-table__th trace-records__tick">
+                      <input
+                        type="checkbox"
+                        aria-label={allTicked ? 'Untick all records in the list' : 'Tick all records in the list'}
+                        checked={allTicked}
+                        disabled={tickable.length === 0}
+                        onChange={() => setTicked(allTicked ? new Set() : new Set(tickable))}
+                      />
+                    </th>
+                    {header('row', 'Row')}
+                    {here.size > 0 && <th className="sas-table__th">Here</th>}
+                    {outputNames.map((n) => (
+                      <React.Fragment key={n}>{header(`out:${n}`, n)}</React.Fragment>
+                    ))}
+                    {header('path', 'Path')}
+                  </tr>
+                </thead>
+                <tbody>
+                  {page.map((i) => {
+                    const rec = batch.records[i];
+                    return (
+                      <tr key={i} className="sas-table__row">
+                        <td className="sas-table__td trace-records__tick">
+                          {rec.outputs && (
+                            <input type="checkbox" aria-label={`Tick row ${rec.row}`} checked={ticked.has(i)} onChange={() => toggle(i)} />
+                          )}
+                        </td>
+                        <td className="sas-table__td">
+                          {playable ? (
+                            <button
+                              type="button"
+                              className="trace-pop__link"
+                              aria-label={`Play row ${rec.row}`}
+                              onClick={() => onPlay(i, list, nodeId)}
+                            >
+                              {rec.row}
+                            </button>
+                          ) : (
+                            rec.row
+                          )}
+                        </td>
+                        {here.size > 0 && <td className="sas-table__td">{here.get(i) ?? ''}</td>}
+                        {outputNames.map((n) => (
+                          <td key={n} className="sas-table__td trace-records__value">
+                            {outText(i, n)}
+                          </td>
+                        ))}
+                        <td className="sas-table__td trace-records__path">{pathText(i)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {list.length > shown && (
+              <Button variant="secondary" size="small" onClick={() => setShown((n) => n + PAGE)}>
+                Show {Math.min(PAGE, list.length - shown)} more of {(list.length - shown).toLocaleString()}
+              </Button>
+            )}
+          </>
+        )}
+      </div>
     </Modal>
   );
 };

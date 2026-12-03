@@ -903,3 +903,151 @@
   width: 1.125rem;
   height: 1.125rem;
 }
+
+/* Compare with the rest: these records (blue) against the others (grey). */
+.trace-compare {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+}
+
+.trace-compare__note {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+  background: var(--sas-gray-50);
+  border-left: 3px solid var(--sas-gray-400);
+  border-radius: var(--radius-sm, 2px);
+}
+
+.trace-compare__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trace-compare__item {
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--sas-gray-200);
+}
+
+.trace-compare__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+}
+
+.trace-compare__name {
+  font-weight: var(--font-weight-semibold);
+  color: var(--sas-gray-900);
+}
+
+.trace-compare__score {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--sas-gray-700);
+}
+
+.trace-compare__score-track {
+  display: inline-block;
+  width: 80px;
+  height: 6px;
+  background: var(--sas-gray-100);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+
+.trace-compare__score-track span {
+  display: block;
+  height: 100%;
+  background: var(--sas-gray-700);
+}
+
+.trace-compare__numbers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+}
+
+.trace-compare__numbers p {
+  margin: 0;
+}
+
+.trace-compare__boxes rect {
+  stroke-width: 1;
+}
+
+.trace-compare__here rect {
+  fill: var(--sas-blue-light);
+  stroke: var(--sas-blue-primary);
+}
+
+.trace-compare__rest rect {
+  fill: var(--sas-gray-200);
+  stroke: var(--sas-gray-600);
+}
+
+.trace-compare__whisker {
+  stroke: var(--sas-gray-500);
+  stroke-width: 1;
+}
+
+.trace-compare__median {
+  stroke: var(--sas-gray-900);
+  stroke-width: 2;
+}
+
+.trace-compare__shares {
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+
+.trace-compare__shares th,
+.trace-compare__shares td {
+  padding: 2px var(--space-3) 2px 0;
+  text-align: left;
+  font-weight: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.trace-compare__shares thead th {
+  color: var(--sas-gray-600);
+}
+
+.trace-compare__shares td {
+  min-width: 140px;
+}
+
+.trace-compare__bar {
+  display: inline-block;
+  max-width: 80px;
+  height: 8px;
+  margin-right: var(--space-2);
+  vertical-align: middle;
+  border-radius: 1px;
+}
+
+.trace-compare__bar--here {
+  background: var(--sas-blue-primary);
+}
+
+.trace-compare__bar--rest {
+  background: var(--sas-gray-500);
+}
+
+.trace-compare__axis {
+  fill: var(--sas-gray-600);
+  font-size: var(--font-size-xs);
+}
