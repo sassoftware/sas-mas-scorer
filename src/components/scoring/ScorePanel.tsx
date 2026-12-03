@@ -48,7 +48,8 @@ import { isTraceLevelInputName, isTraceOutputName, isTraceHelperName } from '../
 import { readTraceLevel, writeTraceLevel } from '../../utils/trace/levelPreference';
 import { TraceLevelPicker } from '../trace/TraceLevelPicker';
 import { TracePanel } from '../trace/TracePanel';
-import { saveTraceRun } from '../../utils/trace/playerStore';
+import { saveTraceBatch, saveTraceRun } from '../../utils/trace/playerStore';
+import { useBatchTrace } from '../trace/useBatchTrace';
 
 interface ScorePanelProps {
   module: Module;
@@ -379,6 +380,43 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
     navigate(`/flows/${encodeURIComponent(decisionIdOfSource)}?trace=${encodeURIComponent(key)}`);
   }, [sourceURI, decisionIdOfSource, module.name, outputInputValues, navigate]);
 
+  // Batches whose rows return a decision trace: their paths, and the way to the flow.
+  const fileTrace = useBatchTrace(sourceURI ?? null, batchRuns.batch.results);
+  const casTrace = useBatchTrace(sourceURI ?? null, batchRuns.casTable.results);
+
+  const handleShowBatchFlow = useCallback((mode: BatchMode) => {
+    if (!sourceURI || !decisionIdOfSource) return;
+    const results = batchRuns[mode].results;
+    const key = saveTraceBatch({
+      sourceURI,
+      decisionId: decisionIdOfSource,
+      moduleName: module.name,
+      at: Date.now(),
+      source: `${mode === 'batch' ? 'the uploaded file' : 'the CAS table'}, ${results.length.toLocaleString()} row${results.length === 1 ? '' : 's'}`,
+      records: results.map(r => ({
+        row: r.rowIndex + 1,
+        inputs: r.input,
+        outputs: r.output?.outputs ?? null,
+        error: r.error,
+      })),
+    });
+    navigate(`/flows/${decisionIdOfSource}?batch=${key}`);
+  }, [sourceURI, decisionIdOfSource, module.name, batchRuns, navigate]);
+
+  const handleReplayBatchRow = useCallback((mode: BatchMode, index: number) => {
+    const r = batchRuns[mode].results[index];
+    if (!sourceURI || !decisionIdOfSource || !r?.output?.outputs) return;
+    const key = saveTraceRun({
+      sourceURI,
+      decisionId: decisionIdOfSource,
+      moduleName: `${module.name}, row ${r.rowIndex + 1}`,
+      at: Date.now(),
+      inputs: r.input,
+      outputs: r.output.outputs,
+    });
+    navigate(`/flows/${decisionIdOfSource}?trace=${key}`);
+  }, [sourceURI, decisionIdOfSource, module.name, batchRuns, navigate]);
+
   const handleReset = useCallback(() => {
     setInputValues({});
     setLoadedScenario(null);
@@ -523,7 +561,10 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
     onRetry?: () => void,
     expected?: Record<string, unknown>
   ): Promise<BatchResult | undefined> => {
-    const input = normalizeDatagridInputs(rawInput);
+    // The trace level comes from the picker, not the file or table: it is not mapped.
+    const input = normalizeDatagridInputs(
+      traceLevelParam ? { ...rawInput, [traceLevelParam.name]: traceLevel } : rawInput
+    );
     let retries = 0;
 
     for (;;) {
@@ -567,7 +608,7 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
         };
       }
     }
-  }, [module.id, step, normalizeDatagridInputs]);
+  }, [module.id, step, normalizeDatagridInputs, traceLevelParam, traceLevel]);
 
   // The worker pool shared by a fresh run and "Retry failed rows". Scores
   // `inputs` with `concurrency` workers and returns one slot per input
@@ -1623,6 +1664,11 @@ title;`;
         </Card>
       )}
 
+      {/* One trace level for every mode: single runs and batches alike */}
+      {traceLevelParam && (
+        <TraceLevelPicker value={traceLevel} onChange={handleTraceLevel} disabled={executing || batchExecuting} />
+      )}
+
       {/* Mode tabs (WAI-ARIA tabs: arrow keys, Home and End move between them) */}
       <div
         className="score-panel__tabs"
@@ -1707,9 +1753,6 @@ title;`;
                     Dismiss
                   </Button>
                 </div>
-              )}
-              {traceLevelParam && (
-                <TraceLevelPicker value={traceLevel} onChange={handleTraceLevel} disabled={executing} />
               )}
               <InputForm
                 parameters={formParameters}
@@ -1827,7 +1870,7 @@ title;`;
         {visitedModes.has('batch') && (
           <div className="score-panel__mode-body" id="score-panel-batch" role="tabpanel" aria-labelledby="score-tab-batch" hidden={executionMode !== 'batch'}>
             <FileUpload
-              parameters={step.inputs ?? []}
+              parameters={formParameters}
               outputParameters={step.outputs ?? []}
               onExecuteBatch={handleBatchExecuteFile}
               executing={batchExecuting}
@@ -1848,6 +1891,9 @@ title;`;
             {batchRuns.batch.results.length > 0 && runningBatchMode !== 'batch' && (
               <BatchResults
                 results={batchRuns.batch.results}
+                trace={fileTrace}
+                onShowFlow={decisionIdOfSource ? () => handleShowBatchFlow('batch') : undefined}
+                onReplayRow={decisionIdOfSource ? (i) => handleReplayBatchRow('batch', i) : undefined}
                 parameters={step.outputs ?? []}
                 stats={batchRuns.batch.stats}
                 retryOutcome={batchRuns.batch.retry}
@@ -1866,7 +1912,7 @@ title;`;
         {visitedModes.has('casTable') && (
           <div className="score-panel__mode-body" id="score-panel-casTable" role="tabpanel" aria-labelledby="score-tab-casTable" hidden={executionMode !== 'casTable'}>
             <CasTableScore
-              parameters={step.inputs ?? []}
+              parameters={formParameters}
               outputParameters={step.outputs ?? []}
               onExecuteBatch={handleBatchExecuteCas}
               executing={batchExecuting}
@@ -1889,6 +1935,9 @@ title;`;
             {batchRuns.casTable.results.length > 0 && runningBatchMode !== 'casTable' && (
               <BatchResults
                 results={batchRuns.casTable.results}
+                trace={casTrace}
+                onShowFlow={decisionIdOfSource ? () => handleShowBatchFlow('casTable') : undefined}
+                onReplayRow={decisionIdOfSource ? (i) => handleReplayBatchRow('casTable', i) : undefined}
                 parameters={step.outputs ?? []}
                 stats={batchRuns.casTable.stats}
                 retryOutcome={batchRuns.casTable.retry}

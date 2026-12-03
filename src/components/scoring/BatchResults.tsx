@@ -14,6 +14,8 @@ import { BatchResult, BatchStats, errorGroupKey } from './batchRunner';
 import { formatCheckValue, hasExpectation } from '../../utils/expectedValues';
 import { CheckBadge } from './CheckBadge';
 import { ComparisonRule } from './ComparisonRule';
+import { isTraceVariableName } from '../../utils/trace/contract';
+import type { BatchTrace } from '../trace/useBatchTrace';
 
 /** What the last "Retry failed rows" did. */
 export interface RetryOutcome {
@@ -38,6 +40,14 @@ interface BatchResultsProps {
   /** Another batch is running, so a retry cannot start now. */
   retryDisabled?: boolean;
   retryOutcome?: RetryOutcome;
+  /**
+   * The batch's decision trace, when its rows returned one: the trace
+   * columns leave the table for a Path column, each traced row can be
+   * replayed, and the whole batch opened as a flow of records.
+   */
+  trace?: BatchTrace | null;
+  onShowFlow?: () => void;
+  onReplayRow?: (index: number) => void;
 }
 
 // Rows rendered per page. `results` stays whole (CSV export, upload and
@@ -192,7 +202,11 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
   onRetryFailed,
   retryDisabled = false,
   retryOutcome,
+  trace,
+  onShowFlow,
+  onReplayRow,
 }) => {
+  const traced = !!trace?.traced;
   const uid = useId();
   const rowButtonId = (index: number) => `${uid}-row-${index}`;
 
@@ -260,7 +274,9 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
       successIndices: indices,
       successSet: new Set(indices),
       // Output parameter names from the first successful result
-      outputParams: results.find(r => r.output)?.output?.outputs?.map(o => o.name) ?? [],
+      // (the decision trace and its working variables go to the Path column)
+      outputParams: (results.find(r => r.output)?.output?.outputs?.map(o => o.name) ?? [])
+        .filter(name => !traced || !isTraceVariableName(name)),
       errorKeys: keys,
       errorGroups: groupList,
       hasExpected: anyExpected,
@@ -268,7 +284,7 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
       matchCount: matches,
       uncheckedCount: unchecked,
     };
-  }, [results]);
+  }, [results, traced]);
 
   // A fresh result set starts on its first page, unfiltered
   useEffect(() => {
@@ -456,7 +472,8 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
 
   const activeGroup = groupFilter !== null ? errorGroups.find(g => g.key === groupFilter) : undefined;
   const shownGroups = showAllGroups ? errorGroups : errorGroups.slice(0, ERROR_GROUPS_SHOWN);
-  const columnCount = outputParams.length + 4 + (onSaveAsScenarios ? 1 : 0) + (hasExpected ? 1 : 0);
+  const columnCount = outputParams.length + 4 + (onSaveAsScenarios ? 1 : 0) + (hasExpected ? 1 : 0) + (traced ? 1 : 0);
+  const agg = trace?.aggregate ?? null;
 
   const filterDescription = activeGroup
     ? `Showing ${viewLength.toLocaleString()} of ${results.length.toLocaleString()} rows: failed with “${activeGroup.label}”`
@@ -501,6 +518,16 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
                 disabled={selectedRows.size === 0}
               >
                 Save as Scenarios ({selectedRows.size})
+              </Button>
+            )}
+            {traced && onShowFlow && (
+              <Button
+                variant="secondary"
+                size="small"
+                onClick={onShowFlow}
+                title="Open the decision with every traced row drawn on it: how the records moved, their paths and the rules that fired"
+              >
+                Flow of records
               </Button>
             )}
             {onUploadToCas && (
@@ -734,6 +761,7 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
                     onSort={handleSort}
                   />
                 ))}
+                {traced && <th className="sas-table__th">Path</th>}
                 <SortHeader sortKey="runtime" label="Runtime" current={sort.key} dir={sort.dir} onSort={handleSort} />
                 <th className="sas-table__th">Details</th>
               </tr>
@@ -809,6 +837,34 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
                           </td>
                         );
                       })}
+                      {traced && (
+                        <td className="sas-table__td batch-results__path">
+                          {agg && agg.pathOf[index] >= 0 ? (
+                            <>
+                              <span className="batch-results__path-label">{agg.paths[agg.pathOf[index]].label}</span>
+                              <span className="batch-results__path-meta">
+                                {agg.rulesFiredOf[index]} rule{agg.rulesFiredOf[index] === 1 ? '' : 's'} fired
+                              </span>
+                              {onReplayRow && (
+                                <Button
+                                  variant="tertiary"
+                                  size="small"
+                                  onClick={() => onReplayRow(index)}
+                                  aria-label={`Replay row ${result.rowIndex + 1} on the flow`}
+                                >
+                                  Replay
+                                </Button>
+                              )}
+                            </>
+                          ) : trace?.loading ? (
+                            <span className="batch-results__path-meta">Reading the decision…</span>
+                          ) : trace?.error ? (
+                            <span className="batch-results__path-meta" title={trace.error}>Path not available</span>
+                          ) : (
+                            '-'
+                          )}
+                        </td>
+                      )}
                       <td className="sas-table__td batch-results__value">{formatTime(result.executionTime)}</td>
                       <td className="sas-table__td">
                         <Button

@@ -16,6 +16,14 @@ interface TracePlayerProps {
   index: number;
   onIndex: (index: number) => void;
   onClose: () => void;
+  /** Label of the close button; "Stop playing" by default. */
+  closeLabel?: string;
+  /** A record of a batch: where it sits in the list it was opened from, and moving through that list. */
+  strip?: {
+    label: string;
+    onPrevious?: () => void;
+    onNext?: () => void;
+  };
 }
 
 /** Time between steps while playing. */
@@ -34,7 +42,7 @@ function shortValue(v: unknown): string {
  * step's trace rows say, and the watched values so far. Everything shown
  * comes from the run's trace and outputs.
  */
-export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, index, onIndex, onClose }) => {
+export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, index, onIndex, onClose, closeLabel, strip }) => {
   const [playing, setPlaying] = useState(false);
   const last = frames.length - 1;
   const frame = frames[Math.min(index, last)];
@@ -68,12 +76,23 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
   return (
     <section className="trace-player" aria-label="Decision trace player">
       <div>
-        <h2 className="trace-player__title">Played run</h2>
+        <h2 className="trace-player__title">{strip ? 'Played record' : 'Played run'}</h2>
         <p className="trace-player__meta">
           {run.moduleName} · {new Date(run.at).toLocaleTimeString()} ·{' '}
           {status === 'complete' ? 'path complete' : 'path stops'}
         </p>
       </div>
+      {strip && (
+        <div className="trace-player__strip" role="group" aria-label="Records">
+          <Button variant="tertiary" size="small" onClick={strip.onPrevious} disabled={!strip.onPrevious} aria-label="Previous record">
+            ‹ Record
+          </Button>
+          <span className="trace-player__strip-label" aria-live="polite">{strip.label}</span>
+          <Button variant="tertiary" size="small" onClick={strip.onNext} disabled={!strip.onNext} aria-label="Next record">
+            Record ›
+          </Button>
+        </div>
+      )}
 
       <div className="trace-player__now" aria-live="polite">
         <span className="sr-only">
@@ -185,7 +204,7 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
       )}
 
       <Button variant="tertiary" size="small" onClick={onClose}>
-        Stop playing
+        {closeLabel ?? 'Stop playing'}
       </Button>
     </section>
   );

@@ -1,10 +1,10 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Traced runs handed from the Execute page to the flow player. Kept in
-// memory and in sessionStorage (this browser tab only, dropped when it
-// closes), so a reload of the player still finds its run. Nothing here is
-// sent anywhere; logging out or switching connection clears it.
+// Traced runs and batches handed from the Execute page to the flow page.
+// Kept in memory and, when small enough, in sessionStorage (this browser tab
+// only, dropped when it closes), so a reload still finds them. Nothing here
+// is sent anywhere; logging out or switching connection clears it.
 
 import { getSasViyaUrl } from '../../config';
 import { registerViewCache } from '../viewCaches';
@@ -72,11 +72,80 @@ export function readTraceRun(key: string): TraceRun | null {
   }
 }
 
+/** One scored record of a batch. */
+export interface TraceBatchRecord {
+  /** The row number shown in the batch results, from 1. */
+  row: number;
+  inputs: Record<string, unknown>;
+  /** Null for a row that failed. */
+  outputs: Array<{ name: string; value: unknown }> | null;
+  error?: string | null;
+}
+
+export interface TraceBatch {
+  key: string;
+  sourceURI: string;
+  decisionId: string;
+  moduleName: string;
+  at: number;
+  /** Where the records come from, e.g. "File upload, 500 rows". */
+  source: string;
+  records: TraceBatchRecord[];
+}
+
+const BATCH_PREFIX = 'mas-scorer:trace-batch:';
+/** Batches larger than this (as JSON) stay in memory only: a reload loses them. */
+const BATCH_STORE_MAX_CHARS = 3_000_000;
+/** Batches kept in memory; each can be large. */
+const KEEP_BATCHES = 3;
+const batches = new Map<string, TraceBatch>();
+const batchKey = (key: string): string => `${BATCH_PREFIX}${getSasViyaUrl()}|${key}`;
+
+/** Keep a batch for the flow page and return the key that opens it. */
+export function saveTraceBatch(batch: Omit<TraceBatch, 'key'>): string {
+  const key = `b${batch.at.toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const full: TraceBatch = { ...batch, key };
+  batches.set(key, full);
+  while (batches.size > KEEP_BATCHES) batches.delete(batches.keys().next().value as string);
+  try {
+    // Only the newest batch is stored; it replaces the one before.
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const k = sessionStorage.key(i);
+      if (k?.startsWith(BATCH_PREFIX)) sessionStorage.removeItem(k);
+    }
+    const json = JSON.stringify(full);
+    if (json.length <= BATCH_STORE_MAX_CHARS) sessionStorage.setItem(batchKey(key), json);
+  } catch {
+    /* full or blocked: the batch is still in memory until a reload */
+  }
+  return key;
+}
+
+export function readTraceBatch(key: string): TraceBatch | null {
+  const known = batches.get(key);
+  if (known) return known;
+  try {
+    const raw = sessionStorage.getItem(batchKey(key));
+    if (!raw) return null;
+    const batch = JSON.parse(raw) as TraceBatch;
+    if (!batch || typeof batch.sourceURI !== 'string' || !Array.isArray(batch.records)) return null;
+    batches.set(key, batch);
+    return batch;
+  } catch {
+    return null;
+  }
+}
+
 function clearTraceRuns(): void {
   memory.clear();
+  batches.clear();
   try {
     for (const k of readIndex()) sessionStorage.removeItem(k);
     sessionStorage.removeItem(INDEX);
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const k = sessionStorage.key(i);
+      if (k?.startsWith(BATCH_PREFIX)) sessionStorage.removeItem(k);
+    }
   } catch {
     /* blocked: nothing was stored either */
   }

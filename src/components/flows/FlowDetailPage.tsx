@@ -13,8 +13,13 @@ import { replayTrace } from '../../utils/trace/replay';
 import { explainReplay } from '../../utils/trace/explain';
 import { loadRuleSetRevisions } from '../../utils/trace/loadTrace';
 import { buildFrames } from '../../utils/trace/player';
-import { readTraceRun } from '../../utils/trace/playerStore';
+import { readTraceBatch, readTraceRun, type TraceRun } from '../../utils/trace/playerStore';
+import { aggregateTraces } from '../../utils/trace/aggregate';
+import { isMarkerRuleSet } from '../../utils/trace/replay';
+import { getRuleSetRevisionBundle } from '../../api/rulesets';
 import TracePlayer from '../trace/TracePlayer';
+import TracePopulation, { type RecordSelection, type RuleSetCoverageInput } from '../trace/TracePopulation';
+import RecordsDialog from '../trace/RecordsDialog';
 import { subscribeRequestCache } from '../../api/requestCache';
 import { collectCustomObjectUris, collectRuleSetIds, collectSubDecisionUris, extractSteps } from '../../utils/classify';
 import { ViyaApiError } from '../../utils/apiErrors';
@@ -24,7 +29,7 @@ import {
 } from '../../flow/variableUsage';
 import { Alert, Button, CopyFailureDetails, Loading } from '../common';
 import FlowHeader from './FlowHeader';
-import FlowDiagram, { type DiagramGraph, type DiagramReplay, type FocusRequest, type SelectVia } from './FlowDiagram';
+import FlowDiagram, { type DiagramGraph, type DiagramPopulation, type DiagramReplay, type FocusRequest, type SelectVia } from './FlowDiagram';
 import FlowSidePanel from './FlowSidePanel';
 import FlowCodeModal from './FlowCodeModal';
 import WorkflowHistoryModal from './WorkflowHistoryModal';
@@ -95,8 +100,13 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
   const [searchParams, setSearchParams] = useSearchParams();
   const traceKey = searchParams.get('trace');
   const traceRun = useMemo(() => (traceKey ? readTraceRun(traceKey) : null), [traceKey]);
-  const traceRunRef = useRef(traceRun);
-  traceRunRef.current = traceRun;
+  // A traced batch (`?batch=<key>`): the records drawn on the diagram as bands.
+  const batchKey = searchParams.get('batch');
+  const traceBatch = useMemo(() => (batchKey ? readTraceBatch(batchKey) : null), [batchKey]);
+  // The decision revision that ran, when a run or a batch is shown.
+  const ranSource = traceRun?.sourceURI ?? traceBatch?.sourceURI ?? null;
+  const ranSourceRef = useRef(ranSource);
+  ranSourceRef.current = ranSource;
 
   const [flow, setFlow] = useState<DecisionFlow | null>(null);
   const [loading, setLoading] = useState(true);
@@ -151,7 +161,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
     setLoadFailures([]);
     setFailuresDismissed(false);
 
-    (traceRun ? getDecisionRevision(traceRun.sourceURI) : getDecision(id))
+    (ranSource ? getDecisionRevision(ranSource) : getDecision(id))
       .then((data) => {
         if (!active) return;
         setFlow(data);
@@ -160,7 +170,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
       .catch((e) => { if (active) setError(e instanceof Error ? e.message : String(e)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [id, traceRun]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, ranSource]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A document shown from the session cache is refreshed in the background
   // once it is older than a minute; when SAS Intelligent Decisioning has a
@@ -171,7 +181,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
     return subscribeRequestCache((key, value) => {
       // While a run is played the page shows the revision that ran; a newer
       // current flow must not replace it.
-      if (key === flowKey && !traceRunRef.current) {
+      if (key === flowKey && !ranSourceRef.current) {
         const updated = value as DecisionFlow;
         setFlow(updated);
         void loadReferences(updated, () => currentIdRef.current === id);
@@ -416,10 +426,73 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
 
   /* ---- Played run ---- */
 
+  /* ---- Traced batch ---- */
+
+  const batchRows = useMemo(
+    () =>
+      traceBatch?.records.map((r) => {
+        const value = r.outputs ? findTraceValue(r.outputs) : null;
+        return { rows: value ? parseTrace(value).rows : null };
+      }) ?? null,
+    [traceBatch],
+  );
+  const aggregate = useMemo(
+    () => (batchRows && graph ? aggregateTraces({ nodes: graph.nodes, edges: graph.edges }, batchRows) : null),
+    [batchRows, graph],
+  );
+
+  // Rule coverage counts rules in the rule set versions the revision uses.
+  const [coverageRuleSets, setCoverageRuleSets] = useState<RuleSetCoverageInput[]>([]);
+  useEffect(() => {
+    if (!traceBatch || !graph) return;
+    let active = true;
+    const nodes = graph.nodes.filter((n) => n.data.nodeType === 'ruleset' && n.data.step?.ruleset && !isMarkerRuleSet(n.data.step));
+    const base: RuleSetCoverageInput[] = nodes.map((n) => ({
+      nodeId: n.id, ruleSetId: n.data.step!.ruleset!.id, label: n.data.label, rules: null,
+    }));
+    setCoverageRuleSets(base);
+    void Promise.allSettled(
+      nodes.map((n) => {
+        const rs = n.data.step!.ruleset!;
+        return rs.versionId ? getRuleSetRevisionBundle(rs.id, rs.versionId) : getRuleSetBundle(rs.id);
+      }),
+    ).then((results) => {
+      if (!active) return;
+      setCoverageRuleSets(base.map((b, i) => {
+        const r = results[i];
+        return r.status === 'fulfilled' ? { ...b, rules: [...new Set(r.value.rules.map((x) => x.name))] } : b;
+      }));
+    });
+    return () => { active = false; };
+  }, [traceBatch, graph]);
+
+  const [recordsSelection, setRecordsSelection] = useState<RecordSelection | null>(null);
+  // A record of the batch being played: the list it was opened from and its place in it.
+  const [playing, setPlaying] = useState<{ list: number[]; pos: number; nodeId: string | null; from: RecordSelection | null } | null>(null);
+  useEffect(() => { setPlaying(null); setRecordsSelection(null); }, [batchKey]);
+
+  const batchRun = useMemo<TraceRun | null>(() => {
+    if (!traceBatch || !playing) return null;
+    const rec = traceBatch.records[playing.list[playing.pos]];
+    if (!rec?.outputs) return null;
+    return {
+      key: '', sourceURI: traceBatch.sourceURI, decisionId: traceBatch.decisionId,
+      moduleName: `${traceBatch.moduleName}, row ${rec.row}`, at: traceBatch.at, inputs: rec.inputs, outputs: rec.outputs,
+    };
+  }, [traceBatch, playing]);
+  const activeRun = traceRun ?? batchRun;
+
+  const population = useMemo<DiagramPopulation | null>(() => {
+    if (!aggregate || playing) return null;
+    const nodeCounts = new Map([...aggregate.nodeRecords].map(([k, v]) => [k, v.length]));
+    const edgeCounts = new Map([...aggregate.edgeRecords].map(([k, v]) => [k, v.length]));
+    return { nodeCounts, edgeCounts, total: aggregate.traced };
+  }, [aggregate, playing]);
+
   const traceRows = useMemo(() => {
-    const value = traceRun ? findTraceValue(traceRun.outputs) : null;
+    const value = activeRun ? findTraceValue(activeRun.outputs) : null;
     return value ? parseTrace(value).rows : null;
-  }, [traceRun]);
+  }, [activeRun]);
 
   const replayResult = useMemo(
     () => (traceRows && graph ? replayTrace({ nodes: graph.nodes, edges: graph.edges }, traceRows) : null),
@@ -442,6 +515,12 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
 
   const [playIndex, setPlayIndex] = useState(0);
   useEffect(() => setPlayIndex(0), [traceKey]);
+  // A record opened from a node starts at that node.
+  useEffect(() => {
+    if (!playing) return;
+    const at = playing.nodeId ? frames.findIndex((f) => f.nodeId === playing.nodeId) : -1;
+    setPlayIndex(at >= 0 ? at : 0);
+  }, [playing, frames]);
   const frame = frames.length > 0 ? frames[Math.min(playIndex, frames.length - 1)] : null;
 
   const diagramReplay = useMemo<DiagramReplay | null>(
@@ -463,6 +542,35 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
       return next;
     });
   }, [setSearchParams]);
+
+  const closeBatch = useCallback(() => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('batch');
+      return next;
+    });
+  }, [setSearchParams]);
+
+  const playRecord = useCallback((record: number, list: number[], nodeId: string | null) => {
+    const pos = Math.max(0, list.indexOf(record));
+    setPlaying({ list, pos, nodeId, from: recordsSelection });
+    setRecordsSelection(null);
+  }, [recordsSelection]);
+
+  // Back from a played record to the records list it was opened from.
+  const backToRecords = useCallback(() => {
+    setRecordsSelection(playing?.from ?? null);
+    setPlaying(null);
+  }, [playing]);
+
+  // In a batch, selecting a node shows its records instead of its details.
+  const handleDiagramNodeSelect = useCallback((data: SidNodeData, nodeId: string, via: SelectVia) => {
+    if (population && (via === 'pointer' || via === 'keyboard')) {
+      setRecordsSelection({ kind: 'node', nodeId });
+      return;
+    }
+    handleNodeSelect(data, nodeId, via);
+  }, [population, handleNodeSelect]);
 
   const handleJumpToNode = useCallback((nodeId: string) => {
     const node = graph?.nodes.find((n) => n.id === nodeId);
@@ -537,6 +645,48 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
         </div>
       )}
 
+      {batchKey && !traceBatch && (
+        <div className="flow-detail__alert">
+          <Alert
+            variant="warning"
+            title="The batch is not available"
+            actions={<Button variant="secondary" size="small" onClick={closeBatch}>Show the current flow</Button>}
+          >
+            Traced batches are kept in the browser tab they were run in; a large one is lost when the page is
+            reloaded. Run the batch again and choose Flow of records.
+          </Alert>
+        </div>
+      )}
+
+      {traceBatch && (
+        <p className="flow-detail__loading-hint" role="note">
+          Showing revision {flow.majorRevision}.{flow.minorRevision}, the one the module {traceBatch.moduleName} was
+          published from, with {traceBatch.source}.{' '}
+          <button type="button" className="trace-pop__link" onClick={closeBatch}>Close the batch</button>
+        </p>
+      )}
+
+      {traceBatch && aggregate && !playing && (
+        <TracePopulation
+          batch={traceBatch}
+          aggregate={aggregate}
+          ruleSets={coverageRuleSets}
+          onShowRecords={setRecordsSelection}
+          onJumpToNode={handleJumpToNode}
+        />
+      )}
+
+      {traceBatch && aggregate && graph && recordsSelection && (
+        <RecordsDialog
+          batch={traceBatch}
+          aggregate={aggregate}
+          graph={{ nodes: graph.nodes, edges: graph.edges }}
+          selection={recordsSelection}
+          onPlay={playRecord}
+          onClose={() => setRecordsSelection(null)}
+        />
+      )}
+
       {traceRun && (
         <p className="flow-detail__loading-hint" role="note">
           Showing revision {flow.majorRevision}.{flow.minorRevision}, the one the module {traceRun.moduleName} was
@@ -586,22 +736,30 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
         focusRequest={focusRequest}
         traceRoles={roles}
         replay={diagramReplay}
+        population={population}
+        onEdgeSelect={(edgeId) => setRecordsSelection({ kind: 'edge', edgeId })}
         toolbarExtra={(
           <>
-            {traceRun && replayResult && frames.length > 0 && (
+            {activeRun && replayResult && frames.length > 0 && (
               <TracePlayer
-                run={traceRun}
+                run={activeRun}
                 frames={frames}
                 status={replayResult.status}
                 index={Math.min(playIndex, frames.length - 1)}
                 onIndex={handlePlayIndex}
-                onClose={stopPlaying}
+                onClose={playing ? backToRecords : stopPlaying}
+                closeLabel={playing ? 'Back to the records' : undefined}
+                strip={playing && traceBatch ? {
+                  label: `Row ${traceBatch.records[playing.list[playing.pos]]?.row ?? ''} · ${playing.pos + 1} of ${playing.list.length}`,
+                  onPrevious: playing.pos > 0 ? () => setPlaying({ ...playing, pos: playing.pos - 1, nodeId: playing.nodeId }) : undefined,
+                  onNext: playing.pos < playing.list.length - 1 ? () => setPlaying({ ...playing, pos: playing.pos + 1, nodeId: playing.nodeId }) : undefined,
+                } : undefined}
               />
             )}
             {trace && <TraceSummaryBar trace={trace} onClear={clearTrace} />}
           </>
         )}
-        onNodeSelect={handleNodeSelect}
+        onNodeSelect={handleDiagramNodeSelect}
         onGraphChange={setGraph}
       />
 

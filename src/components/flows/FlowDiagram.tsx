@@ -21,7 +21,7 @@ import ModelNode from './nodes/ModelNode';
 import CodeFileNode from './nodes/CodeFileNode';
 import RestApiNode from './nodes/RestApiNode';
 import ConditionNode from './nodes/ConditionNode';
-import { FlowReplayContext, FlowTraceContext, type FlowReplayState } from './nodes/NodeFrame';
+import { FlowPopulationContext, FlowReplayContext, FlowTraceContext, type FlowPopulationState, type FlowReplayState } from './nodes/NodeFrame';
 import GroupBoxes from './GroupBoxes';
 import CollapsibleSection from './CollapsibleSection';
 import FlowNodeFinder, { finderEntries, type FinderEntry } from './FlowNodeFinder';
@@ -66,6 +66,14 @@ export interface DiagramReplay extends FlowReplayState {
   edges: ReadonlySet<string>;
 }
 
+/** A batch shown on the diagram: records per node and per edge. */
+export interface DiagramPopulation extends FlowPopulationState {
+  edgeCounts: ReadonlyMap<string, number>;
+}
+
+/** The widest band, in pixels, drawn for an edge every record took. */
+const MAX_BAND = 36;
+
 interface FlowDiagramProps {
   flow: DecisionFlow;
   subDecisionCache?: Map<string, DecisionFlow>;
@@ -85,6 +93,10 @@ interface FlowDiagramProps {
   traceRoles?: ReadonlyMap<string, TraceRole> | null;
   /** The decision trace player's position; null when no run is played. */
   replay?: DiagramReplay | null;
+  /** A batch's records per node and edge; edges are drawn as wide as their records. */
+  population?: DiagramPopulation | null;
+  /** An edge was clicked or chosen with the keyboard (only with `population`). */
+  onEdgeSelect?: (edgeId: string) => void;
   /** Shown in the toolbar next to Find node (the trace summary). */
   toolbarExtra?: ReactNode;
   onNodeSelect?: (nodeData: SidNodeData, nodeId: string, via: SelectVia) => void;
@@ -143,7 +155,8 @@ function prefersReducedMotion(): boolean {
 
 export default function FlowDiagram({
   flow, subDecisionCache, restApiCache, ruleSetCache, cacheVersion = 0, unavailableRefs = EMPTY_REFS,
-  selectedId = null, focusRequest = null, traceRoles = null, replay = null, toolbarExtra, onNodeSelect, onGraphChange,
+  selectedId = null, focusRequest = null, traceRoles = null, replay = null, population = null, toolbarExtra,
+  onNodeSelect, onEdgeSelect, onGraphChange,
 }: FlowDiagramProps) {
   // The layout on screen. dagre runs only when the structure changes
   // (sub-decisions expanded, another flow); badge updates reuse its positions.
@@ -200,13 +213,31 @@ export default function FlowDiagram({
 
   // A played run's edges are drawn heavier; the rest recede (styles in flows.css).
   const shownEdges = useMemo(() => {
-    if (!replay || traceRoles) return edges;
+    if (traceRoles) return edges;
+    if (population && !replay) {
+      // Each edge as wide as its records (at least a hairline), with its count for screen readers and on hover.
+      return edges.map((e) => {
+        const n = population.edgeCounts.get(e.id) ?? 0;
+        const width = n > 0 ? Math.max(2, (n / Math.max(1, population.total)) * MAX_BAND) : 1;
+        const text = `${n.toLocaleString()} record${n === 1 ? '' : 's'}`;
+        return {
+          ...e,
+          className: [e.className, n > 0 ? 'flow-edge--band' : 'flow-edge--band-none'].filter(Boolean).join(' '),
+          style: { ...e.style, strokeWidth: width },
+          interactionWidth: Math.max(20, width + 8),
+          focusable: n > 0,
+          ariaLabel: `${e.label ? `${String(e.label)}: ` : ''}${text}. Show records.`,
+          data: { ...(e.data ?? {}), count: n },
+        };
+      });
+    }
+    if (!replay) return edges;
     return edges.map((e) => {
       const on = replay.edges.has(e.id);
       const className = [e.className, on ? 'flow-edge--replay' : 'flow-edge--replay-off'].filter(Boolean).join(' ');
       return { ...e, className, zIndex: on ? 1 : 0 };
     });
-  }, [edges, replay, traceRoles]);
+  }, [edges, replay, traceRoles, population]);
 
   useEffect(() => {
     laidOutRef.current = layout;
@@ -301,6 +332,10 @@ export default function FlowDiagram({
     if (event) userMovedRef.current = true;
   }, []);
 
+  const handleEdgeClick = useCallback((_event: React.MouseEvent, edge: Edge) => {
+    if (population && (population.edgeCounts.get(edge.id) ?? 0) > 0) onEdgeSelect?.(edge.id);
+  }, [population, onEdgeSelect]);
+
   const handleNodeClick = useCallback((_event: React.MouseEvent, node: Node) => {
     const data = node.data as SidNodeData;
     if (data.nodeType !== 'start' && data.nodeType !== 'end') {
@@ -313,6 +348,14 @@ export default function FlowDiagram({
   const handleCanvasKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     const target = event.target as HTMLElement;
+    if (target.classList.contains('react-flow__edge') && population) {
+      const edgeId = target.getAttribute('data-id');
+      if (edgeId && (population.edgeCounts.get(edgeId) ?? 0) > 0) {
+        event.preventDefault();
+        onEdgeSelect?.(edgeId);
+      }
+      return;
+    }
     if (!target.classList.contains('react-flow__node')) return;
     const id = target.getAttribute('data-id');
     const node = id ? instanceRef.current?.getNode(id) : undefined;
@@ -320,7 +363,7 @@ export default function FlowDiagram({
     event.preventDefault();
     const data = node.data as SidNodeData;
     if (data.nodeType !== 'start' && data.nodeType !== 'end') onNodeSelect?.(data, id, 'keyboard');
-  }, [onNodeSelect]);
+  }, [onNodeSelect, population, onEdgeSelect]);
 
   const entries = useMemo(() => finderEntries(initialNodes, groups), [initialNodes, groups]);
   const handleFind = useCallback((entry: FinderEntry) => {
@@ -373,10 +416,12 @@ export default function FlowDiagram({
       >
         <FlowTraceContext.Provider value={traceRoles}>
           <FlowReplayContext.Provider value={replay}>
+          <FlowPopulationContext.Provider value={population}>
             <ReactFlow
               nodes={nodes} edges={shownEdges}
               onNodesChange={handleNodesChange} onEdgesChange={onEdgesChange}
               onNodeClick={handleNodeClick}
+              onEdgeClick={handleEdgeClick}
               onInit={handleInit}
               onMoveStart={handleMoveStart}
               nodeTypes={nodeTypes}
@@ -393,6 +438,7 @@ export default function FlowDiagram({
               <Background variant={BackgroundVariant.Dots} gap={16} size={1} color={CANVAS_DOT_COLOR} />
               <GroupBoxes groupBoxes={groupBoxes} />
             </ReactFlow>
+          </FlowPopulationContext.Provider>
           </FlowReplayContext.Provider>
         </FlowTraceContext.Provider>
       </div>
