@@ -377,3 +377,54 @@ export function collapseStretches(model: SankeyModel): SankeyModel {
   if (lastOutcome >= 0) for (const n of out) if (n.tone === 'outcome') n.column = lastOutcome;
   return { ...model, columns: Array.from({ length: last + 1 }, () => null), nodes: out, links };
 }
+
+/* ---- Exports ---- */
+
+/** Node names that are unique across the model: a repeated label gets its column. */
+function exportNames(model: SankeyModel): Map<string, string> {
+  const count = new Map<string, number>();
+  for (const n of model.nodes) count.set(n.label, (count.get(n.label) ?? 0) + 1);
+  const names = new Map<string, string>();
+  for (const n of model.nodes) {
+    const col = model.columns[n.column] ?? `step ${n.column + 1}`;
+    names.set(n.id, (count.get(n.label) ?? 0) > 1 ? `${n.label} (${col})` : n.label);
+  }
+  return names;
+}
+
+const csvCell = (v: string | number): string => {
+  const s = String(v);
+  // A leading =, +, - or @ would be read as a formula by spreadsheet programs.
+  const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
+  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+};
+
+/** One row per link: from, to, and the records that passed. */
+export function sankeyCsv(model: SankeyModel): string {
+  const names = exportNames(model);
+  const col = (id: string) => {
+    const n = model.nodes.find((x) => x.id === id);
+    return n ? (model.columns[n.column] ?? String(n.column + 1)) : '';
+  };
+  const rows: Array<Array<string | number>> = [['Source', 'Source column', 'Target', 'Target column', 'Records']];
+  for (const l of model.links) rows.push([names.get(l.source) ?? l.source, col(l.source), names.get(l.target) ?? l.target, col(l.target), l.records.length]);
+  return rows.map((r) => r.map(csvCell).join(',')).join('\n');
+}
+
+/** A Mermaid sankey-beta block (Mermaid 10.3 or later). */
+export function sankeyMermaid(model: SankeyModel): string {
+  const names = exportNames(model);
+  // Mermaid reads the rows as CSV: quote a name with a comma or a quote.
+  const cell = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/\n/g, ' ').replace(/"/g, '""')}"` : s);
+  const lines = ['```mermaid', 'sankey-beta', ''];
+  for (const l of model.links) lines.push(`${cell(names.get(l.source) ?? l.source)},${cell(names.get(l.target) ?? l.target)},${l.records.length}`);
+  lines.push('```');
+  return lines.join('\n');
+}
+
+/** A Markdown page for the view: title, the Mermaid diagram, and what it leaves out. */
+export function sankeyMarkdown(model: SankeyModel, title: string): string {
+  const out = [`## ${title.replace(/\n/g, ' ')}`, '', `Records drawn: ${model.total.toLocaleString()}`, '', sankeyMermaid(model)];
+  if (model.notes.length > 0) out.push('', ...model.notes.map((n) => `- ${n}`));
+  return out.join('\n') + '\n';
+}

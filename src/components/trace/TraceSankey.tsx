@@ -8,9 +8,11 @@ import type { TraceBatch } from '../../utils/trace/playerStore';
 import type { FlowGraph } from '../../utils/trace/replay';
 import { ruleLookup } from '../../utils/trace/decider';
 import {
-  collapseStretches, decisionPaths, insideRuleSet, reasonsFlow, ruleSetFlow, variableJourney, watchedVariables,
-  type SankeyModel,
+  collapseStretches, decisionPaths, insideRuleSet, reasonsFlow, ruleSetFlow, sankeyCsv, sankeyMarkdown, variableJourney,
+  watchedVariables, type SankeyModel,
 } from '../../utils/trace/sankey';
+import { saveTextFile, safeFilename } from '../../utils/download';
+import { Button } from '../common';
 import SankeyDiagram, { type SankeySelection } from './SankeyDiagram';
 import { outcomeValue, type RuleSetCoverageInput } from './TracePopulation';
 
@@ -170,6 +172,37 @@ export const TraceSankey: React.FC<TraceSankeyProps> = ({ batch, aggregate, grap
       ) : model ? (
         <>
           <SankeyDiagram model={model} label={VIEWS.find((v) => v.id === view)!.label} onSelect={onSelect} />
+          {model.links.length > 0 && (
+            <div className="trace-view__exports">
+              <Button
+                variant="tertiary"
+                size="small"
+                onClick={() =>
+                  saveTextFile(
+                    sankeyCsv(model),
+                    `${safeFilename(`${batch.moduleName}-${VIEWS.find((v) => v.id === view)!.label}`)}.csv`,
+                    'text/csv;charset=utf-8',
+                  )
+                }
+              >
+                Export links as CSV
+              </Button>
+              <Button
+                variant="tertiary"
+                size="small"
+                title="A Mermaid sankey-beta diagram, for documents that render Mermaid"
+                onClick={() =>
+                  saveTextFile(
+                    sankeyMarkdown(model, `${VIEWS.find((v) => v.id === view)!.label}: ${batch.moduleName}, ${batch.source}`),
+                    `${safeFilename(`${batch.moduleName}-${VIEWS.find((v) => v.id === view)!.label}`)}.md`,
+                    'text/markdown;charset=utf-8',
+                  )
+                }
+              >
+                Export Markdown (Mermaid)
+              </Button>
+            </div>
+          )}
           {model.notes.map((n) => (
             <p key={n} className="trace-pop__muted">
               {n}
