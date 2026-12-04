@@ -13,6 +13,8 @@ import type { RestApiDefinitionDetail } from '../../api/restApiDefinitions';
 import type { RuleSetBundle } from '../../api/rulesets';
 import type { TraceRole } from '../../flow/variableUsage';
 import { layoutGraph, type GroupBox } from '../../flow/layoutGraph';
+import { spliceOutNodes } from '../../flow/hideNodes';
+import { isMarkerNode } from '../../utils/trace/replay';
 import { NODE_COLORS, NODE_DIMENSIONS } from '../../flow/constants';
 import StartEndNode from './nodes/StartEndNode';
 import DecisionNode from './nodes/DecisionNode';
@@ -99,6 +101,12 @@ interface FlowDiagramProps {
   onEdgeSelect?: (edgeId: string) => void;
   /** Shown in the toolbar next to Find node (the trace summary). */
   toolbarExtra?: ReactNode;
+  /**
+   * Leave the nodes decision tracing added out of the drawing (the edges
+   * run past them). The graph reported by onGraphChange keeps them, since
+   * a trace is replayed on the full graph.
+   */
+  hideTraceSteps?: boolean;
   onNodeSelect?: (nodeData: SidNodeData, nodeId: string, via: SelectVia) => void;
   onGraphChange?: (graph: DiagramGraph) => void;
 }
@@ -156,27 +164,39 @@ function prefersReducedMotion(): boolean {
 export default function FlowDiagram({
   flow, subDecisionCache, restApiCache, ruleSetCache, cacheVersion = 0, unavailableRefs = EMPTY_REFS,
   selectedId = null, focusRequest = null, traceRoles = null, replay = null, population = null, toolbarExtra,
-  onNodeSelect, onEdgeSelect, onGraphChange,
+  hideTraceSteps = false, onNodeSelect, onEdgeSelect, onGraphChange,
 }: FlowDiagramProps) {
   // The layout on screen. dagre runs only when the structure changes
   // (sub-decisions expanded, another flow); badge updates reuse its positions.
   const laidOutRef = useRef<LaidOut | null>(null);
 
-  const { initialNodes, initialEdges, groups, groupBoxes, layout, relaidOut } = useMemo(() => {
+  const { initialNodes, initialEdges, groups, groupBoxes, layout, relaidOut, fullGraph } = useMemo(() => {
     // The caches keep their identity while they are filled in place, so the
     // page's version bump is what invalidates this memo; it is read here so
     // the dependency is a real one.
     void cacheVersion;
-    const { nodes: rawNodes, edges: rawEdges, groups: rawGroups } = convertFlowToGraph(
+    const converted = convertFlowToGraph(
       flow, subDecisionCache ?? new Map(), restApiCache ?? new Map(), ruleSetCache ?? new Map(), unavailableRefs,
     );
+    const full: DiagramGraph = { nodes: converted.nodes, edges: converted.edges, groups: converted.groups };
+    let rawNodes = converted.nodes;
+    let rawEdges = converted.edges;
+    let rawGroups = converted.groups;
+    if (hideTraceSteps) {
+      const spliced = spliceOutNodes(rawNodes, rawEdges, (n) => isMarkerNode(n.data));
+      rawNodes = spliced.nodes;
+      rawEdges = spliced.edges;
+      if (spliced.hidden.size > 0) {
+        rawGroups = rawGroups.map((g) => ({ ...g, nodeIds: g.nodeIds.filter((id) => !spliced.hidden.has(id)) }));
+      }
+    }
     const signature = structureSignature(rawNodes, rawEdges, rawGroups);
     const previous = laidOutRef.current;
     if (previous && previous.signature === signature) {
       const placed = rawNodes.map((n) => ({ ...n, position: previous.positions.get(n.id) ?? n.position }));
       return {
         initialNodes: placed, initialEdges: rawEdges, groups: rawGroups,
-        groupBoxes: previous.groupBoxes, layout: previous, relaidOut: false,
+        groupBoxes: previous.groupBoxes, layout: previous, relaidOut: false, fullGraph: full,
       };
     }
     const { nodes: layoutedNodes, edges: layoutedEdges, groupBoxes: boxes } = layoutGraph(rawNodes, rawEdges, rawGroups);
@@ -187,9 +207,9 @@ export default function FlowDiagram({
     };
     return {
       initialNodes: layoutedNodes, initialEdges: layoutedEdges, groups: rawGroups,
-      groupBoxes: boxes, layout: next, relaidOut: true,
+      groupBoxes: boxes, layout: next, relaidOut: true, fullGraph: full,
     };
-  }, [flow, subDecisionCache, restApiCache, ruleSetCache, cacheVersion, unavailableRefs]);
+  }, [flow, subDecisionCache, restApiCache, ruleSetCache, cacheVersion, unavailableRefs, hideTraceSteps]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
@@ -207,9 +227,10 @@ export default function FlowDiagram({
     userMovedRef.current = false;
   }, [flow.id]);
 
+  // The page replays traces and counts records on the full graph, trace steps included.
   useEffect(() => {
-    onGraphChange?.({ nodes: initialNodes, edges: initialEdges, groups });
-  }, [initialNodes, initialEdges, groups, onGraphChange]);
+    onGraphChange?.(fullGraph);
+  }, [fullGraph, onGraphChange]);
 
   // A played run's edges are drawn heavier; the rest recede (styles in flows.css).
   const shownEdges = useMemo(() => {

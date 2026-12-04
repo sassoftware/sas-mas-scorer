@@ -22,6 +22,7 @@ All notable changes to the SAS MAS Scorer will be documented in this file.
 ### Changed
 
 - **A played path follows the arm markers** — SAS Intelligent Decisioning gives each new decision revision (locking one to publish it makes one) new step and case IDs, so a branch row can name IDs the revision on screen no longer has. A branch is now also matched by the marker at the start of its arm, whose values are copied into every revision
+- **Trace steps are hidden on View Flows** — the nodes decision tracing adds (the trace start, the arm and value markers and their **Add trace row** steps) are left out of the diagram, its edges running past them, so a traced decision looks as it did before. **Show trace steps (N)** next to Find node shows them; the choice is kept in the browser. Played paths and record counts are drawn the same either way
 - **Rule coverage leaves out trace-only rules** — a rule that only writes trace rows (the rule set row of a traced rule set) is not counted as a rule under test, and a rule set made of nothing else is left out
 
 ## [3.2.0] - 2026-12-02

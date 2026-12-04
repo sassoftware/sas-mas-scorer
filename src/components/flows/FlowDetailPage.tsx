@@ -9,7 +9,7 @@ import {
 } from '../../api/restApiDefinitions';
 import { getRuleSetBundle, ruleSetBundleCacheKey, type RuleSetBundle } from '../../api/rulesets';
 import { findTraceValue, parseTrace } from '../../utils/trace/contract';
-import { isMarkerRuleSet, replayTrace, type FlowGraph } from '../../utils/trace/replay';
+import { isMarkerNode, isMarkerRuleSet, replayTrace, type FlowGraph } from '../../utils/trace/replay';
 import { isTraceOnlyRule } from '../../utils/trace/generator';
 import { explainReplay } from '../../utils/trace/explain';
 import { loadRuleSetRevisions } from '../../utils/trace/loadTrace';
@@ -93,6 +93,9 @@ interface Selection {
   data: SidNodeData;
 }
 
+/** Whether the nodes decision tracing added are drawn (kept in this browser). */
+const SHOW_TRACE_STEPS_KEY = 'mas-scorer:show-trace-steps';
+
 export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
   const navigate = useNavigate();
 
@@ -144,6 +147,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
 
   // What the diagram drew; the variable index and the jump lists use it.
   const [graph, setGraph] = useState<DiagramGraph | null>(null);
+  const traceStepCount = useMemo(() => graph?.nodes.filter((n) => isMarkerNode(n.data)).length ?? 0, [graph]);
 
   // Code modal
   const [codeModal, setCodeModal] = useState<{ href: string; language: string } | null>(null);
@@ -152,6 +156,22 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
   const [showWorkflowHistory, setShowWorkflowHistory] = useState(false);
   // The trace generator
   const [showTraceGenerator, setShowTraceGenerator] = useState(false);
+  // Nodes decision tracing added are left out of the drawing unless asked for.
+  const [showTraceSteps, setShowTraceSteps] = useState(() => {
+    try {
+      return localStorage.getItem(SHOW_TRACE_STEPS_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleTraceSteps = (on: boolean) => {
+    setShowTraceSteps(on);
+    try {
+      localStorage.setItem(SHOW_TRACE_STEPS_KEY, on ? '1' : '0');
+    } catch {
+      /* blocked: the choice lasts until the page is left */
+    }
+  };
   const reloadFlow = useCallback(() => {
     if (!id) return;
     getDecision(id, { refresh: true })
@@ -806,8 +826,15 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
         replay={diagramReplay}
         population={population}
         onEdgeSelect={(edgeId) => setRecordsSelection({ kind: 'edge', edgeId })}
+        hideTraceSteps={!showTraceSteps}
         toolbarExtra={(
           <>
+            {traceStepCount > 0 && (
+              <label className="flow-detail__trace-steps">
+                <input type="checkbox" checked={showTraceSteps} onChange={(e) => toggleTraceSteps(e.target.checked)} />
+                Show trace steps <span className="flow-detail__trace-steps-count">({traceStepCount})</span>
+              </label>
+            )}
             {activeRun && replayResult && frames.length > 0 && (
               <TracePlayer
                 run={activeRun}

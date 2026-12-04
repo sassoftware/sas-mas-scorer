@@ -1044,6 +1044,8 @@ Running **Add tracing** again replaces the trace: the old markers are taken out 
 
 After it has run, publish the decision as usual and score it with a trace level to see the path.
 
+**Trace steps on the diagram.** The nodes tracing adds are hidden on the flow diagram, so the decision looks as it did before; the edges run past them. Tick **Show trace steps (N)** next to **Find node** to see them. The app remembers the choice in this browser. A played run and the record counts of a batch are drawn the same either way.
+
 ### Workflow History
 
 The chip beside the decision's name shows its workflow state, or **No Workflow**. With a workflow, the line under the MAS link says who set the state and when, and **View History** opens a timeline of all state transitions — who made each change, when, and any comments.
