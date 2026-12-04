@@ -1643,6 +1643,7 @@ The **Score one record** card has the familiar input form, built from the endpoi
 - **Show response JSON** shows the response exactly as received.
 - On a batch-mode container, the record is sent as a batch of one.
 - Values that are not numbers in a numeric input are reported before sending; Python images also need every input filled in.
+- **Node path** (desktop app, containers it runs itself): for a decision image, a table under the outputs lists the nodes the decision ran, in the order the container log lists them, with the time each took and the total. It is read from the container's log, where the logger `App.tk.SID.Perf` at DEBUG writes one line per node; new containers get that variable by default (see *Environment variables* below). The log lines carry no request ID, so the app marks the log before sending and reads what came after: if another request ran at the same time, it says so instead of guessing. Branch and condition nodes write no line, and the table names the flow step IDs as logged; it does not draw the path on a flow, because the container does not say which decision revision it was built from. A decision traced with **Add tracing** also returns its `decisionTrace` output as usual.
 
 When a score fails, the endpoint's error is shown. Python images often answer only with the last line of a traceback (`^^^^`); the app then reads that request's log and shows the real error, for example `ModuleNotFoundError: No module named 'sklearn'` when the image lacks a Python package. The full request log appears below the result.
 
@@ -1750,6 +1751,7 @@ If the engine has no emulator, the container stops straight away and the app say
 Picking one adds it with a suggested value. Log levels and true/false values are chosen from a list with the default marked, and each row shows a short description, the default and any caveat, for example that the log then contains the scored data. The descriptions come from the *SAS Container Runtime: Programming and Administration Guide*; older images can ignore newer variables. In a container's **Settings**, the list shows only the variables for that kind of image.
 
 - Up to 50 variables. A name starts with a letter or `_` and can contain letters, digits, `_` and `.` (some SCR logger names have dots).
+- New containers start with `SAS_SCR_LOG_LEVEL_App.tk.SID.Perf` = `DEBUG`, which makes a decision write one log line per node it runs; the **Node path** of **Score one record** reads them. It is not in the SAS Container Runtime guide; remove the row to run without it. Models and code files ignore it.
 - `SAS_SCR_REST_API_TYPE` is set by **Mode**, and `SAS_SCR_APP_PATH` (the score address) cannot be set here.
 - Values are passed to the engine and not kept by MAS Scorer. The app keeps only the names; **Settings** reads the values back from the container.
 

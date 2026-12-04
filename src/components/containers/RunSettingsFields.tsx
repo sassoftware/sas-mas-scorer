@@ -20,6 +20,7 @@ import {
   initialValue,
   type EnvCatalogEntry,
 } from './scrEnvCatalog';
+import { NODE_PATH_LOGGER } from '../../utils/trace/perfLog';
 
 export interface EnvRow {
   key: string;
@@ -48,14 +49,25 @@ export interface SettingsDraft {
 let rowCounter = 0;
 const rowKey = (): string => `row-${++rowCounter}`;
 
+/**
+ * New containers log a decision's node path (one line per node), so the
+ * SCR endpoint page can show the path of a single request. The row is an
+ * ordinary variable: removing it turns the lines off.
+ */
+export const NODE_PATH_ENV = { name: NODE_PATH_LOGGER, value: 'DEBUG' } as const;
+
 export const emptyDraft = (): SettingsDraft => ({
   displayName: '',
   cpus: '2',
   memoryMb: '2048',
   mode: 'SAS',
-  env: [],
+  env: [{ key: rowKey(), ...NODE_PATH_ENV }],
   mounts: [],
 });
+
+/** Whether the variables are only the default ones of a new container. */
+export const onlyDefaultEnv = (env: readonly EnvRow[]): boolean =>
+  env.every((r) => r.name.trim() === NODE_PATH_ENV.name && r.value === NODE_PATH_ENV.value);
 
 export const draftFromOptions = (o: RunOptions): SettingsDraft => ({
   displayName: o.displayName ?? '',

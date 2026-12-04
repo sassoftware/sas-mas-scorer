@@ -34,6 +34,9 @@ import { getScrEndpoint, updateScrEndpoint, type SavedScrEndpoint } from '../../
 import { ScrSourcePanel } from './ScrSourcePanel';
 import { ScrBatchPanel } from './ScrBatchPanel';
 import { ScrApiCallCard } from './ScrApiCallCard';
+import { ScrNodePath, type NodePathState } from './ScrNodePath';
+import { levelLogsNodes, logMark, NODE_PATH_LOGGER, pathAfterMark } from '../../utils/trace/perfLog';
+import type { LocalContainersAPI } from '../../types/localContainers';
 
 interface ScrEndpointPageProps {
   endpointId: string;
@@ -77,6 +80,13 @@ export const ScrEndpointPage: React.FC<ScrEndpointPageProps> = ({ endpointId }) 
   const [viewRaw, setViewRaw] = useState(false);
   const [showApiCall, setShowApiCall] = useState(false);
   const [log, setLog] = useState<{ text?: string; error?: string; loading: boolean } | null>(null);
+  const [nodePath, setNodePath] = useState<NodePathState | null>(null);
+
+  // A local container's log is read through the desktop app's container
+  // engine: the node path of a decision request comes from it.
+  const containers = window.electronAPI?.containers as LocalContainersAPI | undefined;
+  const localId = saved?.localContainerId;
+  const readsNodePath = !!containers && !!localId && info?.runtime === 'scr';
 
   const refreshStatus = useCallback(async (endpoint: ScrEndpointInfo) => {
     const [h, m] = await Promise.all([getHealth(endpoint), getMetrics(endpoint)]);
@@ -129,6 +139,7 @@ export const ScrEndpointPage: React.FC<ScrEndpointPageProps> = ({ endpointId }) 
     setScoreError(null);
     setResult(null);
     setLog(null);
+    setNodePath(null);
     // Only the fields the user filled in are sent; empty ones go as null.
     const record: Record<string, unknown> = {};
     for (const v of info.inputs) record[v.name] = values[v.name] ?? null;
@@ -140,6 +151,12 @@ export const ScrEndpointPage: React.FC<ScrEndpointPageProps> = ({ endpointId }) 
       return;
     }
     setScoring(true);
+    // The last log line before the request: what the decision writes after it is this request's.
+    let mark: string[] | null | undefined;
+    if (readsNodePath && containers && localId) {
+      const before = await containers.logs(localId, 50).catch(() => null);
+      mark = before?.ok ? logMark(before.text) : undefined;
+    }
     try {
       let next: ScrScoreResult;
       if (info.mode === 'batch') {
@@ -160,6 +177,7 @@ export const ScrEndpointPage: React.FC<ScrEndpointPageProps> = ({ endpointId }) 
       }
       setResult(next);
       if (next.metadata.stepId) setLastStepId(next.metadata.stepId);
+      if (next.ok && mark !== undefined && containers && localId) void readNodePath(containers, localId, mark);
       const logPromise =
         info.hasRequestLog && next.metadata.requestId ? fetchLog(info, next.metadata.requestId) : null;
       if (!next.ok) {
@@ -179,6 +197,35 @@ export const ScrEndpointPage: React.FC<ScrEndpointPageProps> = ({ endpointId }) 
       setScoreError(err instanceof Error ? err.message : String(err));
     } finally {
       setScoring(false);
+    }
+  };
+
+  const readNodePath = async (api: LocalContainersAPI, managedId: string, mark: string[] | null) => {
+    setNodePath({ status: 'loading' });
+    try {
+      let found = null;
+      // The logger may write its last lines just after the response.
+      for (const wait of [0, 400]) {
+        if (wait) await new Promise((r) => setTimeout(r, wait));
+        const res = await api.logs(managedId, 1000);
+        if (!res.ok) {
+          setNodePath({ status: 'error', message: res.problem.title });
+          return;
+        }
+        found = pathAfterMark(res.text, mark);
+        if (found.kind !== 'none') break;
+      }
+      if (!found) return;
+      if (found.kind === 'one') setNodePath({ status: 'one', run: found.run });
+      else if (found.kind === 'several') setNodePath({ status: 'several', count: found.count });
+      else if (found.kind === 'markLost') setNodePath({ status: 'markLost' });
+      else {
+        const settings = await api.settings(managedId).catch(() => null);
+        const level = settings?.ok ? settings.options.env.find((e) => e.name === NODE_PATH_LOGGER)?.value : undefined;
+        setNodePath({ status: 'none', loggerOn: settings?.ok ? levelLogsNodes(level) : null });
+      }
+    } catch (err) {
+      setNodePath({ status: 'error', message: err instanceof Error ? err.message : String(err) });
     }
   };
 
@@ -368,6 +415,7 @@ export const ScrEndpointPage: React.FC<ScrEndpointPageProps> = ({ endpointId }) 
                   )}
                 </div>
               )}
+              {nodePath && <ScrNodePath state={nodePath} />}
               {log && (
                 <div className="scr-log">
                   <h3 className="scr-log__title">Request log</h3>

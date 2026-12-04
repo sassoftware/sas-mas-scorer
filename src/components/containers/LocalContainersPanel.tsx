@@ -17,6 +17,7 @@ import {
   draftFromOptions,
   draftToOptions,
   emptyDraft,
+  onlyDefaultEnv,
   ExtrasFields,
   LimitsFields,
   type SettingsDraft,
@@ -527,7 +528,7 @@ export const LocalContainersPanel: React.FC<LocalContainersPanelProps> = ({ onOp
                 </Button>
               )}
             </div>
-            <details className="lc-more" open={draft.env.length > 0 || draft.mounts.length > 0 || undefined}>
+            <details className="lc-more" open={!onlyDefaultEnv(draft.env) || draft.mounts.length > 0 || undefined}>
               <summary>
                 Environment variables and folders
                 {draft.env.length + draft.mounts.length > 0 ? ` (${draft.env.length + draft.mounts.length})` : ''}
