@@ -133,11 +133,21 @@ export function addRowSignatureProblems(signature: readonly RuleSetSignatureTerm
 /*  Rules                                                              */
 /* ------------------------------------------------------------------ */
 
-const TRACE_CALL = /\bDATAGRID_(?:ADDROW|CREATE)\s*\(\s*decisionTrace\s*\)?/i;
+const WRITES_GRID = /\bDATAGRID_(?:ADDROW|CREATE|SET)\s*\(\s*decisionTrace\b/i;
 
-/** A complex action that writes to the trace grid. */
-export const isTraceAction = (a: RuleAction | undefined): boolean =>
-  !!a && lower(a.type ?? '') === 'complex' && TRACE_CALL.test(a.expression ?? '');
+/**
+ * An action that writes the trace: a complex action that adds to or sets
+ * the grid (the generator writes one per rule; a CSV import one per
+ * DATAGRID call), or an assignment to the grid or its row number (a CSV
+ * import types them that way).
+ */
+export const isTraceAction = (a: RuleAction | undefined): boolean => {
+  if (!a) return false;
+  const type = lower(a.type ?? '');
+  if (type === 'complex') return WRITES_GRID.test(a.expression ?? '');
+  if (type === 'assignment') return same(a.term?.name, TRACE_OUTPUT) || same(a.term?.name, ROW);
+  return false;
+};
 
 /** A rule that does nothing but write trace rows (an entry rule, or a hand-written trace rule). */
 export const isTraceOnlyRule = (rule: Pick<BusinessRule, 'actions'>): boolean =>
@@ -158,10 +168,11 @@ const cellOf = (expression: string, col: 'reason' | 'num' | 'chr'): string | nul
 
 /** What a rule's trace action says today: its reason and the variable its figure comes from. */
 export function ruleTraceOf(rule: BusinessRule): { reason: string | null; figure: string | null } {
-  const action = rule.actions?.find((a) => isTraceAction(a));
-  if (!action?.expression) return { reason: null, figure: null };
-  const reason = cellOf(action.expression, 'reason');
-  const figure = cellOf(action.expression, 'num') ?? cellOf(action.expression, 'chr');
+  // An imported rule writes its cells in several actions: read them all.
+  const expression = (rule.actions ?? []).filter((a) => isTraceAction(a)).map((a) => a.expression ?? '').join(' ');
+  if (!expression) return { reason: null, figure: null };
+  const reason = cellOf(expression, 'reason');
+  const figure = cellOf(expression, 'num') ?? cellOf(expression, 'chr');
   return {
     reason: reason?.startsWith("'") ? reason.slice(1, -1).replace(/''/g, "'") : null,
     figure: figure && !figure.startsWith("'") ? figure : null,
@@ -200,14 +211,75 @@ export function entryAction(ruleSetId: string, revisionId: string): string {
 }
 
 export function entryRule(ruleSetId: string, revisionId: string, existing?: BusinessRule): BusinessRule {
+  // An imported entry rule has assignments first; its complex action is the one to keep.
+  const base = existing?.actions?.find((a) => lower(a.type ?? '') === 'complex') ?? {};
   return {
     ...(existing ?? { id: '' }),
     name: existing?.name ?? ENTRY_RULE_NAME,
     conditional: 'if',
     ruleFiredTrackingEnabled: false,
     conditions: [{ type: 'complex', expression: `${TRACE_LEVEL_INPUT} >= 1` }],
-    actions: [{ ...(existing?.actions?.[0] ?? {}), type: 'complex', expression: entryAction(ruleSetId, revisionId) }],
+    actions: [{ ...base, type: 'complex', expression: entryAction(ruleSetId, revisionId) }],
   };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Rules Import                                                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The entry rule as Rules Import adds it to a CSV, one row per element.
+ * The rule import takes one statement per action and refuses `if` in one,
+ * so these rows type the trace terms (the level as integer through the
+ * condition, the row number as integer, and the grid as datagrid, without
+ * which SID generates no code) and write the rule set row from level 1.
+ * The rule set's ID is not known before the import; importedEntryRule adds it.
+ */
+export const IMPORT_ENTRY_ROWS: ReadonlyArray<{
+  datatype: string;
+  term: string;
+  expression: string;
+  type: 'CONDITION' | 'ACTION';
+  order: number;
+}> = [
+  { datatype: 'integer', term: TRACE_LEVEL_INPUT, expression: '>= 1', type: 'CONDITION', order: 1 },
+  { datatype: 'integer', term: ROW, expression: `DATAGRID_ADDROW(${TRACE_OUTPUT})`, type: 'ACTION', order: 1 },
+  { datatype: 'dataGrid', term: TRACE_OUTPUT, expression: TRACE_OUTPUT, type: 'ACTION', order: 2 },
+  { datatype: '', term: '', expression: `DATAGRID_SET(${TRACE_OUTPUT}, 'kind', ${ROW}, 'ruleset')`, type: 'ACTION', order: 3 },
+];
+
+export const IMPORT_ENTRY_DESCRIPTION = 'Writes the rule set row of the decision trace';
+
+const SETS_ID = /DATAGRID_SET\s*\(\s*decisionTrace\s*,\s*'id'/i;
+
+/**
+ * An imported entry rule with the rule set's ID in its row: its actions as
+ * imported, and a complex action that writes the ID (replacing an older
+ * one). No version is written, so a played run reads the rules of the
+ * version the decision uses; Add tracing on the decision stamps it.
+ */
+export function importedEntryRule(rule: BusinessRule, ruleSetId: string): BusinessRule {
+  const kept = (rule.actions ?? []).filter((a) => !(lower(a.type ?? '') === 'complex' && SETS_ID.test(a.expression ?? '')));
+  return {
+    ...rule,
+    actions: [...kept, { type: 'complex', expression: `DATAGRID_SET(${TRACE_OUTPUT}, 'id', ${ROW}, ${ds2String(ruleSetId)})` }],
+  };
+}
+
+/**
+ * A rule with the generator's trace action (written from level 1), keeping
+ * the reason and value an older trace action had; null when it has that
+ * action already, or only writes trace rows.
+ */
+export function withRuleTrace(rule: BusinessRule): BusinessRule | null {
+  if (isTraceOnlyRule(rule)) return null;
+  const before = ruleTraceOf(rule);
+  const action = ruleTraceAction(rule.name, { reason: before.reason ?? '', figure: before.figure });
+  const trace = (rule.actions ?? []).filter((a) => isTraceAction(a));
+  if (trace.length === 1 && trace[0].expression === action) return null;
+  const kept = (rule.actions ?? []).filter((a) => !isTraceAction(a));
+  const old = trace.find((a) => lower(a.type ?? '') === 'complex') ?? {};
+  return { ...rule, actions: [...kept, { ...old, type: 'complex', expression: action }] };
 }
 
 export interface TracedRules {
@@ -245,7 +317,7 @@ export function traceRules(
     const choice = choices.get(lower(rule.name)) ?? { reason: before.reason ?? '', figure: before.figure };
     const kept = (rule.actions ?? []).filter((a) => !isTraceAction(a));
     const action = ruleTraceAction(rule.name, choice);
-    const old = (rule.actions ?? []).find((a) => isTraceAction(a));
+    const old = (rule.actions ?? []).find((a) => isTraceAction(a) && lower(a.type ?? '') === 'complex');
     const next: BusinessRule = { ...rule, actions: [...kept, { ...(old ?? {}), type: 'complex', expression: action }] };
     if (old?.expression !== action || kept.length + 1 !== (rule.actions ?? []).length) changed.push(rule.id);
     out.push(next);

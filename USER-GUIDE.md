@@ -1556,6 +1556,7 @@ Tools in this step:
 - **Next error →** jumps to the next error cell, scrolls it into view, and places the cursor in it ready to type the fix.
 - **Clear ID columns** blanks `ruleset_id` and `rule_id` on every row. A CSV exported from another environment carries that environment's ids; in the target they match nothing, so the service tries to *create* a rule set whose name and folder already exist and rejects the import. Without ids the import matches by name + folder and updates in place. The button shows how many rows still carry an id, and is disabled once both columns are empty.
 - **Auto-fix formatting** normalizes what can be fixed mechanically: lowercases conditionals, turns an `else` rule with no conditions into `elseif`, uppercases expression types and flags, canonical data type casing, stray whitespace.
+- **Add trace actions** prepares the rule sets for the decision trace (see [Decision Trace](#decision-trace)). It puts a `decisionTrace_entry` rule first in every rule set of the file, moving the other rules one sequence number up. That rule types the trace variables (`decisionTraceLevel` and `decisionTraceRow` as integer, `decisionTrace` as DataGrid) and writes the rule set row from trace level 1. Its rows show in the grid like any other. The rest is written after the import (see Step 4), because the rule import takes one statement per action and refuses `if` in one, so a rule's trace could not wait for the trace level. Rule sets that already have the rule are left as they are.
 - **Download corrected CSV** saves the current state of the grid — including all your edits — as a clean CSV.
 - Large files are paginated at 200 rows per page.
 
@@ -1578,6 +1579,7 @@ Edits that change rule set names or folder paths mark the checks as stale — re
 - The server checks are refreshed automatically after an import, so the CREATE / UPDATE labels and the update acknowledgment are correct if you import the same file again.
 - **Import again — rejected only** re-sends just the rejected rule sets after you fix them — rule sets that already imported are never sent twice (every import creates a new revision).
 - **Download rejected rows (CSV)** and **Download server response** are available for offline analysis.
+- **Trace actions:** for every imported rule set with the `decisionTrace_entry` rule, the app then writes the rule set's ID into that rule and adds the trace action to every other rule, in the revision the import made (one change per rule). The trace action writes the rule's row from trace level 1, keeping any reason and value an earlier trace action had. A **Trace actions** panel lists what was written, or why it could not be. The decision that uses the rule sets still needs its trace start, which [Adding Tracing to a Decision](#adding-tracing-to-a-decision) adds, together with the branch markers and the version stamp.
 
 > **How matching works:** the import matches rule sets by **name + folder path**. If both match, the rule set is updated; otherwise it is created. Imported rule sets arrive as unlocked revisions.
 

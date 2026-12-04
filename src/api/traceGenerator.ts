@@ -30,6 +30,7 @@ import { ViyaApiError } from '../utils/apiErrors';
 import {
   ADD_ROW_RULE_SET_NAME,
   ADD_ROW_SIGNATURE,
+  ENTRY_RULE_NAME,
   SHARED_FOLDER_PATH,
   addRowRules,
   addRowSignatureProblems,
@@ -38,6 +39,8 @@ import {
   isEntryRule,
   isTraceOnlyRule,
   entryRule,
+  importedEntryRule,
+  withRuleTrace,
   ruleSetTermsToAdd,
   ruleTraceOf,
   traceFlow,
@@ -404,4 +407,49 @@ export async function generateTrace(req: GenerateRequest): Promise<GenerateResul
     shared: { created: shared.created, revision: shared.revision },
     ruleSets: done,
   };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Rules Import: the trace actions written after the import           */
+/* ------------------------------------------------------------------ */
+
+export interface ImportedTraceResult {
+  /** Rules that got the trace action now. */
+  traced: number;
+  /** Rules that had it already. */
+  unchanged: number;
+}
+
+/** GET a rule for its ETag, then PUT the rule made from it. */
+async function replaceRule(ruleSetId: string, ruleId: string, edit: (rule: BusinessRule) => BusinessRule | null): Promise<boolean> {
+  const url = `/businessRules/ruleSets/${ruleSetId}/rules/${ruleId}`;
+  const current = await sasViyaClient.get<BusinessRule>(url, { headers: { Accept: RULE } });
+  const next = edit(current.data);
+  if (!next) return false;
+  await sasViyaClient.put(url, forWrite(next), { headers: { 'Content-Type': RULE, Accept: RULE, ...etagOf(current.headers) } });
+  return true;
+}
+
+/**
+ * The second half of Rules Import "Add trace actions", in the rule set's
+ * current revision as the import left it: the entry rule (imported from
+ * the CSV) gets the rule set's ID, and every other rule the generator's
+ * trace action, written only from level 1. No new revision is made.
+ */
+export async function traceImportedRuleSet(ruleSetId: string, name: string, onRule?: (done: number, total: number) => void): Promise<ImportedTraceResult> {
+  const rules = await fetchAllPaginated<BusinessRule>(`/businessRules/ruleSets/${ruleSetId}/rules`, { pageSize: 1000 });
+  const entry = rules.find((r) => isEntryRule(r));
+  if (!entry) throw new Error(`Rule set ${name} has no ${ENTRY_RULE_NAME} rule; it was not imported with the trace rows.`);
+  const write = writeAccess(`rule set ${name}`);
+  await replaceRule(ruleSetId, entry.id, (rule) => importedEntryRule(rule, ruleSetId)).catch(write);
+  let traced = 0;
+  let unchanged = 0;
+  const others = rules.filter((r) => r !== entry);
+  for (const [i, rule] of others.entries()) {
+    onRule?.(i, others.length);
+    if (await replaceRule(ruleSetId, rule.id, withRuleTrace).catch(write)) traced++;
+    else unchanged++;
+  }
+  invalidateRuleSetCache();
+  return { traced, unchanged };
 }

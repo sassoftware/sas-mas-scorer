@@ -190,10 +190,16 @@ const addErrorInterceptor = (client: AxiosInstance): void => {
         return client(originalRequest);
       }
 
-      // CSRF error (403) — extract token and retry once
+      // CSRF error (403) — extract token and retry once. A request that
+      // accepts only a type the error cannot be written in (the rule
+      // import's multipart/mixed) gets the same refusal as an empty 406,
+      // still with the token header, so a first POST without a token
+      // retries on that too.
       if (
-        error.response?.status === 403 &&
-        !originalRequest._csrfRetry
+        originalRequest &&
+        !originalRequest._csrfRetry &&
+        (error.response?.status === 403 ||
+          (error.response?.status === 406 && !originalRequest.headers?.['X-CSRF-TOKEN']))
       ) {
         const newToken = error.response.headers['x-csrf-token'];
 

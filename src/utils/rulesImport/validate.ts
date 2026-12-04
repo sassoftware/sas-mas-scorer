@@ -7,6 +7,7 @@
  * validateRows() on every edit via useMemo.
  */
 
+import { isTraceVariableName } from '../trace/contract';
 import {
   RULE_CSV_COLUMNS,
   RuleCsvColumn,
@@ -336,7 +337,8 @@ const validateRowCells = (row: string[], r: number): CellIssue[] => {
       }
       if (datatype === 'boolean' && !/(true|false|\.)/i.test(exprTrim))
         push('E-05', r, COL.EXPRESSION, 'warning', 'Boolean expressions normally use true, false, or "." (missing).');
-      const uppercaseVars = findUppercaseVariables(expr);
+      // The decision trace's names are fixed by its contract (decisionTrace, decisionTraceRow, …).
+      const uppercaseVars = findUppercaseVariables(expr).filter((v) => !isTraceVariableName(v));
       if (uppercaseVars.length > 0)
         push('E-06', r, COL.EXPRESSION, 'info', `Variable name(s) in expressions should be lowercase: ${[...new Set(uppercaseVars)].join(', ')}.`);
     }
