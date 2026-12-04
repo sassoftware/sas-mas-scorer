@@ -34,6 +34,7 @@ import {
   addRowRules,
   addRowSignatureProblems,
   analyseFlow,
+  armKey,
   isEntryRule,
   isTraceOnlyRule,
   entryRule,
@@ -315,6 +316,8 @@ export interface GenerateRequest {
   /** Change the current revision, or make a new minor or major one first. */
   mode: 'current' | 'minor' | 'major';
   options: FlowTraceOptions;
+  /** The arm keys of the decision as prepared, in order: needed to carry arm reasons into a new revision. */
+  armOrder?: readonly string[];
   /** Per rule set ID: rule name (lower case) → reason and figure. */
   ruleChoices: ReadonlyMap<string, ReadonlyMap<string, RuleTraceChoice>>;
   /** The rule sets to trace, as prepareTrace found them. */
@@ -371,7 +374,21 @@ export async function generateTrace(req: GenerateRequest): Promise<GenerateResul
   say('Writing the traced decision');
   const current = await sasViyaClient.get<DecisionFlow>(url, { headers: { Accept: DECISION } });
   const revisionId = await currentRevisionId('flows', req.decisionId, current.data);
-  const traced = traceFlow(current.data, req.options, {
+  // A new revision has new step and case IDs: carry the arm reasons over by
+  // position (the copy keeps the arms in the same order).
+  let options = req.options;
+  if (req.mode !== 'current' && req.armOrder) {
+    const arms = analyseFlow(current.data).arms;
+    if (arms.length === req.armOrder.length) {
+      const moved = new Map<string, string>();
+      req.armOrder.forEach((oldKey, i) => {
+        const reason = req.options.armReasons.get(oldKey);
+        if (reason !== undefined) moved.set(armKey(arms[i].branchStepId, arms[i].ref), reason);
+      });
+      options = { ...req.options, armReasons: moved };
+    }
+  }
+  const traced = traceFlow(current.data, options, {
     revisionId,
     addRow: { id: shared.id, name: shared.name, versionId: shared.versionId },
     ruleSetVersions: versions,

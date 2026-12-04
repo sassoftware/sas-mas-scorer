@@ -294,6 +294,8 @@ export interface FlowAnalysis {
   watchable: Array<{ name: string; dataType: string; writers: number }>;
   /** True when the decision already has a trace start. */
   traced: boolean;
+  /** Variables the decision's value markers already watch. */
+  watched: string[];
   /** Steps the generator leaves alone, in words (sub-decisions, parallel processes). */
   notes: string[];
 }
@@ -358,6 +360,7 @@ export function analyseFlow(decision: DecisionFlow): FlowAnalysis {
   const ruleSetSteps: TracedRuleSetStep[] = [];
   const notes: string[] = [];
   let traced = false;
+  const watched = new Set<string>();
   let subDecisions = 0;
   let parallels = 0;
   const existingReasons = new Map<string, string>();
@@ -367,6 +370,7 @@ export function analyseFlow(decision: DecisionFlow): FlowAnalysis {
     allSteps.push(step);
     if (isMarkerAssignment(step)) {
       if (same(assignedValue(step, KIND), 'decision')) traced = true;
+      if (same(assignedValue(step, KIND), 'value') && assignedValue(step, ID)) watched.add(assignedValue(step, ID)!);
       if (same(assignedValue(step, KIND), 'branch')) {
         const reason = cleanReason(assignedValue(step, REASON));
         if (reason) existingReasons.set(lower(`${assignedValue(step, ID)}|${assignedValue(step, REF)}`), reason);
@@ -395,7 +399,7 @@ export function analyseFlow(decision: DecisionFlow): FlowAnalysis {
     .filter((v) => !isTraceName(v.name) && (SCALAR_NUMBER.has(lower(v.dataType)) || lower(v.dataType) === 'string'))
     .map((v) => ({ name: v.name, dataType: v.dataType, writers: allSteps.filter((s) => !isMarker(s) && writes(s, v.name)).length }));
 
-  return { arms, ruleSetSteps, watchable, traced, notes };
+  return { arms, ruleSetSteps, watchable, traced, watched: [...watched], notes };
 }
 
 export interface FlowTraceOptions {

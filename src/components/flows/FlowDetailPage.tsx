@@ -20,6 +20,7 @@ import { getRuleSetRevisionBundle } from '../../api/rulesets';
 import TracePlayer from '../trace/TracePlayer';
 import TracePopulation, { type RecordSelection, type RuleSetCoverageInput } from '../trace/TracePopulation';
 import RecordsDialog from '../trace/RecordsDialog';
+import TraceGeneratorDialog from '../trace/TraceGeneratorDialog';
 import TraceScenarioSave from '../trace/TraceScenarioSave';
 import { subscribeRequestCache } from '../../api/requestCache';
 import { collectCustomObjectUris, collectRuleSetIds, collectSubDecisionUris, extractSteps } from '../../utils/classify';
@@ -149,6 +150,20 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
 
   // Workflow history modal
   const [showWorkflowHistory, setShowWorkflowHistory] = useState(false);
+  // The trace generator
+  const [showTraceGenerator, setShowTraceGenerator] = useState(false);
+  const reloadFlow = useCallback(() => {
+    if (!id) return;
+    getDecision(id, { refresh: true })
+      .then((data) => {
+        if (currentIdRef.current !== id || ranSourceRef.current) return;
+        setFlow(data);
+        void loadReferences(data, () => currentIdRef.current === id);
+      })
+      .catch(() => {
+        /* the page keeps the version it shows; a reload brings the new one */
+      });
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Fetch main decision
   useEffect(() => {
@@ -653,6 +668,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
         restApiCache={restApiCache}
         ruleSetCache={ruleSetCache}
         onShowWorkflowHistory={() => setShowWorkflowHistory(true)}
+        onAddTracing={ranSource ? undefined : () => setShowTraceGenerator(true)}
         tracedVariable={tracedVariable}
         onTraceVariable={handleTraceVariable}
       />
@@ -844,6 +860,14 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
           decisionId={flow.id}
           workflowName={flow.properties?.workflowName as string | undefined}
           onClose={() => setShowWorkflowHistory(false)}
+        />
+      )}
+      {showTraceGenerator && flow && (
+        <TraceGeneratorDialog
+          decisionId={flow.id}
+          decisionName={flow.name}
+          onClose={() => setShowTraceGenerator(false)}
+          onDone={reloadFlow}
         />
       )}
     </div>

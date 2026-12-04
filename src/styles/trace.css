@@ -1121,3 +1121,105 @@
   gap: var(--space-2);
   margin-top: var(--space-2);
 }
+
+/* ---- Add tracing (the trace generator) ---- */
+
+.trace-gen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.trace-gen__intro {
+  margin: 0;
+}
+
+.trace-gen__section {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.trace-gen__section legend,
+.trace-gen__heading {
+  padding: 0 var(--space-1);
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+}
+
+.trace-gen__choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target-min);
+}
+
+.trace-gen__choice input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.trace-gen__ruleset summary {
+  cursor: pointer;
+  min-height: var(--target-min);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--font-weight-semibold);
+}
+
+.trace-gen__note {
+  margin: var(--space-1) 0;
+  color: var(--sas-warning-dark, var(--sas-gray-800));
+  font-size: var(--font-size-sm);
+}
+
+.trace-gen__table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.trace-gen__table th,
+.trace-gen__table td {
+  padding: var(--space-1) var(--space-2);
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--sas-gray-100);
+}
+
+.trace-gen__table thead th {
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-600);
+  font-weight: var(--font-weight-semibold);
+}
+
+.trace-gen__table tbody th {
+  font-weight: var(--font-weight-normal, 400);
+  white-space: nowrap;
+}
+
+.trace-gen__table .sas-input {
+  min-height: var(--target-min);
+}
+
+.trace-gen__watch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+}
+
+.trace-gen__list {
+  margin: 0;
+  padding-left: var(--space-5, 20px);
+}
+
+.trace-gen__status {
+  margin: 0;
+  font-weight: var(--font-weight-semibold);
+}

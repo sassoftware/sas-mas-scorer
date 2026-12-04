@@ -1,0 +1,412 @@
+// Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import React, { useEffect, useId, useMemo, useState } from 'react';
+import { Alert, Button, Loading, Modal } from '../common';
+import {
+  generateTrace,
+  prepareTrace,
+  type GenerateResult,
+  type RuleSetPlan,
+  type TracePreparation,
+} from '../../api/traceGenerator';
+import {
+  ADD_ROW_RULE_SET_NAME,
+  MAX_REASON_LENGTH,
+  MAX_WATCHED,
+  SHARED_FOLDER_PATH,
+  armKey,
+  type RuleTraceChoice,
+} from '../../utils/trace/generator';
+
+interface TraceGeneratorDialogProps {
+  decisionId: string;
+  decisionName: string;
+  onClose: () => void;
+  /** Called after the decision was written, to show it again. */
+  onDone: () => void;
+}
+
+type Mode = 'current' | 'minor' | 'major';
+type Phase = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready' } | { kind: 'writing'; step: string } | { kind: 'done'; result: GenerateResult };
+
+const LEVELS: Array<{ value: 1 | 2 | 3; label: string }> = [
+  { value: 1, label: 'Rules' },
+  { value: 2, label: 'Branches' },
+  { value: 3, label: 'Values' },
+];
+
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/**
+ * Adds decision tracing to a decision in SAS Intelligent Decisioning: the
+ * trace start, a trace action in every rule, a marker on every branch arm
+ * and value rows for watched variables. Shows what will change and writes
+ * nothing until asked; never changes a version without saying which.
+ */
+export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ decisionId, decisionName, onClose, onDone }) => {
+  const uid = useId();
+  const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
+  const [prep, setPrep] = useState<TracePreparation | null>(null);
+  const [mode, setMode] = useState<Mode>('minor');
+  const [levelInput, setLevelInput] = useState(true);
+  const [fixedLevel, setFixedLevel] = useState<1 | 2 | 3>(2);
+  const [ruleChoices, setRuleChoices] = useState<Map<string, Map<string, RuleTraceChoice>>>(new Map());
+  const [armReasons, setArmReasons] = useState<Map<string, string>>(new Map());
+  const [watch, setWatch] = useState<string[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    prepareTrace(decisionId)
+      .then((p) => {
+        if (!active) return;
+        setPrep(p);
+        setLevelInput(p.hasLevelInput || !p.analysis.traced);
+        setRuleChoices(
+          new Map(
+            p.ruleSets.map((rs) => [
+              rs.ruleSetId,
+              new Map(rs.rules.filter((r) => !r.traceOnly).map((r) => [r.name.toLowerCase(), { reason: r.reason ?? '', figure: r.figure }])),
+            ]),
+          ),
+        );
+        setArmReasons(new Map(p.analysis.arms.map((a) => [armKey(a.branchStepId, a.ref), a.reason ?? ''])));
+        // Keep what is watched today (when it can still be watched).
+        setWatch(p.analysis.watched.filter((w) => p.analysis.watchable.some((v) => v.name.toLowerCase() === w.toLowerCase() && v.writers > 0)).slice(0, MAX_WATCHED));
+        setPhase({ kind: 'ready' });
+      })
+      .catch((e) => active && setPhase({ kind: 'error', message: errorText(e) }));
+    return () => {
+      active = false;
+    };
+  }, [decisionId]);
+
+  const decision = prep?.decision;
+  const now = decision ? `${decision.majorRevision}.${decision.minorRevision}` : '';
+  const target =
+    !decision ? '' : mode === 'current' ? now : mode === 'minor' ? `${decision.majorRevision}.${decision.minorRevision + 1}` : `${decision.majorRevision + 1}.0`;
+  const watchable = useMemo(() => prep?.analysis.watchable.filter((w) => w.writers > 0) ?? [], [prep]);
+  const blocked = !!prep && prep.blockers.length > 0;
+  const writing = phase.kind === 'writing';
+
+  const setRule = (rs: RuleSetPlan, rule: string, change: Partial<RuleTraceChoice>) =>
+    setRuleChoices((prev) => {
+      const next = new Map(prev);
+      const inner = new Map(next.get(rs.ruleSetId) ?? []);
+      inner.set(rule.toLowerCase(), { ...(inner.get(rule.toLowerCase()) ?? { reason: '', figure: null }), ...change });
+      next.set(rs.ruleSetId, inner);
+      return next;
+    });
+
+  const run = async () => {
+    if (!prep) return;
+    setPhase({ kind: 'writing', step: 'Starting' });
+    try {
+      const result = await generateTrace({
+        decisionId,
+        mode,
+        options: { levelInput, fixedLevel, armReasons, watch },
+        armOrder: prep.analysis.arms.map((a) => armKey(a.branchStepId, a.ref)),
+        ruleChoices,
+        ruleSets: prep.ruleSets,
+        onProgress: (step) => setPhase({ kind: 'writing', step }),
+      });
+      setPhase({ kind: 'done', result });
+      onDone();
+    } catch (e) {
+      setPhase({ kind: 'error', message: errorText(e) });
+    }
+  };
+
+  const footer =
+    phase.kind === 'done' || phase.kind === 'error' || blocked ? (
+      <Button variant="secondary" onClick={onClose}>
+        Close
+      </Button>
+    ) : (
+      <>
+        <Button variant="secondary" onClick={onClose} disabled={writing}>
+          Cancel
+        </Button>
+        <Button variant="primary" onClick={() => void run()} disabled={phase.kind !== 'ready'} loading={writing}>
+          {mode === 'current' ? `Add tracing to ${now}` : `Create ${target} with tracing`}
+        </Button>
+      </>
+    );
+
+  return (
+    <Modal title={`Add tracing: ${decisionName}`} onClose={writing ? () => {} : onClose} size="wide" footer={footer} closeOnBackdropClick={false} showCloseButton={!writing}>
+      {phase.kind === 'loading' && <Loading message="Reading the decision and its rule sets..." />}
+      {phase.kind === 'error' && <Alert variant="error">{phase.message}</Alert>}
+      {phase.kind === 'writing' && (
+        <p role="status" className="trace-gen__status">
+          {phase.step}…
+        </p>
+      )}
+      {phase.kind === 'done' && <GeneratedSummary result={phase.result} />}
+
+      {prep && phase.kind === 'ready' && (
+        <div className="trace-gen">
+          {prep.blockers.map((b) => (
+            <Alert key={b} variant="error">
+              {b}
+            </Alert>
+          ))}
+
+          <p className="trace-gen__intro">
+            Tracing makes the decision return <code>decisionTrace</code>: one row for the decision, each rule set and rule
+            that fired, each branch arm taken and each watched value, so SAS MAS Scorer can show the path a record took.
+            {prep.analysis.traced && ' This decision already has tracing; running this again replaces it, keeping the reasons.'}
+          </p>
+
+          <fieldset className="trace-gen__section">
+            <legend>Version</legend>
+            {(
+              [
+                ['current', `Change the current version (${now})`],
+                ['minor', `Create a new minor version (${decision!.majorRevision}.${decision!.minorRevision + 1})`],
+                ['major', `Create a new major version (${decision!.majorRevision + 1}.0)`],
+              ] as Array<[Mode, string]>
+            ).map(([value, text]) => (
+              <label key={value} className="trace-gen__choice">
+                <input type="radio" name={`${uid}-mode`} value={value} checked={mode === value} onChange={() => setMode(value)} />
+                {text}
+              </label>
+            ))}
+            <p className="trace-pop__muted">
+              Each traced rule set gets a new minor revision built from the revision this decision uses; SAS Intelligent
+              Decisioning locks the revision it is made from. Nothing is published.
+            </p>
+          </fieldset>
+
+          <fieldset className="trace-gen__section">
+            <legend>Trace level</legend>
+            <label className="trace-gen__choice">
+              <input type="checkbox" checked={levelInput} onChange={(e) => setLevelInput(e.target.checked)} />
+              Add <code>decisionTraceLevel</code> as an input
+            </label>
+            {levelInput ? (
+              <p className="trace-pop__muted">
+                Each call chooses: 0 or empty is off, 1 rules, 2 adds branches, 3 adds values. Every caller must then send
+                the input (it may be empty): MAS refuses a call that leaves an input out.
+              </p>
+            ) : (
+              <label className="trace-pop__field" htmlFor={`${uid}-level`}>
+                <span>Trace every call at</span>
+                <select id={`${uid}-level`} className="sas-input" value={fixedLevel} onChange={(e) => setFixedLevel(Number(e.target.value) as 1 | 2 | 3)}>
+                  {LEVELS.map((l) => (
+                    <option key={l.value} value={l.value}>
+                      {l.value} – {l.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {!levelInput && fixedLevel < 2 && (
+              <p className="trace-pop__muted">At the Rules level the path cannot be followed past the first branch.</p>
+            )}
+          </fieldset>
+
+          <fieldset className="trace-gen__section">
+            <legend>Rules ({prep.ruleSets.length} rule set{prep.ruleSets.length === 1 ? '' : 's'})</legend>
+            {prep.ruleSets.length === 0 && (
+              <p className="trace-pop__muted">
+                {prep.skipped.length > 0 || prep.blockers.length > 0
+                  ? 'No rule set can be traced; the reasons are listed below.'
+                  : 'The decision has no rule sets to trace.'}
+              </p>
+            )}
+            <p className="trace-pop__muted">
+              A reason (up to {MAX_REASON_LENGTH} characters) and a variable whose value goes with it are optional; they
+              are shown where the rule fired.
+            </p>
+            {prep.ruleSets.map((rs) => (
+              <details key={rs.ruleSetId} className="trace-gen__ruleset" open={prep.ruleSets.length <= 3}>
+                <summary>
+                  {rs.name} <span className="trace-pop__muted">revision {rs.fromRevision}, {rs.rules.filter((r) => !r.traceOnly).length} rules</span>
+                </summary>
+                {rs.latestRevision && (
+                  <p className="trace-gen__note">
+                    The decision uses revision {rs.fromRevision} while the latest is {rs.latestRevision}. The traced revision
+                    is built from {rs.fromRevision}, without the changes made since.
+                  </p>
+                )}
+                <table className="trace-gen__table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Rule</th>
+                      <th scope="col">Reason</th>
+                      <th scope="col">Value shown</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rs.rules.map((r) => {
+                      const c = ruleChoices.get(rs.ruleSetId)?.get(r.name.toLowerCase());
+                      if (r.traceOnly) {
+                        return (
+                          <tr key={r.name}>
+                            <th scope="row">{r.name}</th>
+                            <td colSpan={2} className="trace-pop__muted">
+                              Only writes trace rows; left as it is.
+                            </td>
+                          </tr>
+                        );
+                      }
+                      return (
+                        <tr key={r.name}>
+                          <th scope="row">{r.name}</th>
+                          <td>
+                            <input
+                              className="sas-input"
+                              aria-label={`Reason for ${r.name}`}
+                              maxLength={MAX_REASON_LENGTH}
+                              value={c?.reason ?? ''}
+                              onChange={(e) => setRule(rs, r.name, { reason: e.target.value })}
+                            />
+                          </td>
+                          <td>
+                            <select
+                              className="sas-input"
+                              aria-label={`Value shown for ${r.name}`}
+                              value={c?.figure ?? ''}
+                              onChange={(e) => {
+                                const v = rs.variables.find((x) => x.name === e.target.value);
+                                setRule(rs, r.name, { figure: v?.name ?? null, figureIsText: v ? v.dataType.toLowerCase() === 'string' : false });
+                              }}
+                            >
+                              <option value="">None</option>
+                              {rs.variables.map((v) => (
+                                <option key={v.name} value={v.name}>
+                                  {v.name}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </details>
+            ))}
+          </fieldset>
+
+          <fieldset className="trace-gen__section">
+            <legend>Branch arms ({prep.analysis.arms.length})</legend>
+            {prep.analysis.arms.length === 0 ? (
+              <p className="trace-pop__muted">The decision has no branches.</p>
+            ) : (
+              <>
+                <p className="trace-pop__muted">Each arm gets a marker at its start. A reason is optional.</p>
+                <table className="trace-gen__table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Branch › arm</th>
+                      <th scope="col">Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {prep.analysis.arms.map((a) => {
+                      const key = armKey(a.branchStepId, a.ref);
+                      return (
+                        <tr key={key}>
+                          <th scope="row">
+                            {a.branchLabel} › {a.armLabel}
+                          </th>
+                          <td>
+                            <input
+                              className="sas-input"
+                              aria-label={`Reason for ${a.branchLabel}, ${a.armLabel}`}
+                              maxLength={MAX_REASON_LENGTH}
+                              value={armReasons.get(key) ?? ''}
+                              onChange={(e) => setArmReasons((prev) => new Map(prev).set(key, e.target.value))}
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </>
+            )}
+          </fieldset>
+
+          <fieldset className="trace-gen__section">
+            <legend>Watched variables ({watch.length} of at most {MAX_WATCHED})</legend>
+            {watchable.length === 0 ? (
+              <p className="trace-pop__muted">No variable of the decision is written by a step.</p>
+            ) : (
+              <>
+                <p className="trace-pop__muted">
+                  At the Values level, a row with the value after each step that writes it. Each one adds rows to every
+                  response.
+                </p>
+                <div className="trace-gen__watch">
+                  {watchable.map((w) => {
+                    const on = watch.includes(w.name);
+                    return (
+                      <label key={w.name} className="trace-gen__choice">
+                        <input
+                          type="checkbox"
+                          checked={on}
+                          disabled={!on && watch.length >= MAX_WATCHED}
+                          onChange={(e) => setWatch((prev) => (e.target.checked ? [...prev, w.name] : prev.filter((x) => x !== w.name)))}
+                        />
+                        {w.name} <span className="trace-pop__muted">({w.writers} step{w.writers === 1 ? '' : 's'})</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </fieldset>
+
+          <section className="trace-gen__section" aria-label="What will be written">
+            <h3 className="trace-gen__heading">What will be written</h3>
+            <ul className="trace-gen__list">
+              <li>
+                {mode === 'current' ? `The current version ${now} of ${decisionName} is changed.` : `A new ${mode} version ${target} of ${decisionName}, with tracing.`}
+              </li>
+              {prep.ruleSets.length > 0 && <li>A new revision of {prep.ruleSets.map((r) => r.name).join(', ')}.</li>}
+              <li>
+                {prep.shared.found
+                  ? `The markers use "${ADD_ROW_RULE_SET_NAME}" revision ${prep.shared.found.revision} in ${SHARED_FOLDER_PATH}.`
+                  : `"${ADD_ROW_RULE_SET_NAME}" is created in ${SHARED_FOLDER_PATH}${prep.shared.folderMissing ? ' (and the folder)' : ''}, and its first revision locked. This needs write access there.`}
+              </li>
+              {prep.analysis.notes.map((n) => (
+                <li key={n}>{n}</li>
+              ))}
+              {prep.skipped.map((n) => (
+                <li key={n}>{n}</li>
+              ))}
+            </ul>
+          </section>
+        </div>
+      )}
+    </Modal>
+  );
+};
+
+const GeneratedSummary: React.FC<{ result: GenerateResult }> = ({ result }) => (
+  <div className="trace-gen" role="status">
+    <Alert variant="success">Tracing was added: the decision is now at version {result.decisionRevision}.</Alert>
+    <ul className="trace-gen__list">
+      {result.ruleSets.map((r) => (
+        <li key={r.name}>
+          {r.name}: revision {r.to}, built from {r.from}
+          {r.foreign.length > 0 && ` (left as they were: ${r.foreign.join(', ')})`}.
+        </li>
+      ))}
+      <li>
+        {result.shared.created ? `"${ADD_ROW_RULE_SET_NAME}" was created` : `"${ADD_ROW_RULE_SET_NAME}" was used`}, revision{' '}
+        {result.shared.revision}.
+      </li>
+    </ul>
+    <p>
+      Publish the decision to MAS or SCR as usual, then score it with a trace level to see the path. Scoring here sends
+      the level for you.
+    </p>
+  </div>
+);
+
+export default TraceGeneratorDialog;
