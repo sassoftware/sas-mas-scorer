@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../layout/Layout';
 import { Card, CardBody, CardHeader } from '../common/Card';
@@ -37,6 +37,11 @@ import { ScrApiCallCard } from './ScrApiCallCard';
 import { ScrNodePath, type NodePathState } from './ScrNodePath';
 import { levelLogsNodes, logMark, NODE_PATH_LOGGER, pathAfterMark } from '../../utils/trace/perfLog';
 import type { LocalContainersAPI } from '../../types/localContainers';
+import { outputList, traceSourceOf } from '../trace/useTraceViews';
+import { saveTraceRun, type TraceRun } from '../../utils/trace/playerStore';
+
+// The trace views under the result; they bring the diagram library, so they load when first shown.
+const TraceWorkbench = lazy(() => import('../trace/TraceWorkbench'));
 
 interface ScrEndpointPageProps {
   endpointId: string;
@@ -75,9 +80,23 @@ export const ScrEndpointPage: React.FC<ScrEndpointPageProps> = ({ endpointId }) 
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [scoring, setScoring] = useState(false);
   const [result, setResult] = useState<ScrScoreResult | null>(null);
+  // The inputs of the request whose result is shown.
+  const [resultInputs, setResultInputs] = useState<Record<string, unknown> | null>(null);
   const [scoreError, setScoreError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [viewRaw, setViewRaw] = useState(false);
+
+  // A traced decision's result: its path on the decision revision the trace names.
+  const traceRun = useMemo<TraceRun | null>(() => {
+    if (!result?.ok || !info) return null;
+    const outputs = outputList(result.outputs);
+    const sourceURI = traceSourceOf(outputs);
+    if (!sourceURI) return null;
+    return {
+      key: '', sourceURI, decisionId: decodeURIComponent(sourceURI.split('/')[3]),
+      moduleName: info.name, at: Date.now(), inputs: resultInputs, outputs,
+    };
+  }, [result, info, resultInputs]);
   const [showApiCall, setShowApiCall] = useState(false);
   const [log, setLog] = useState<{ text?: string; error?: string; loading: boolean } | null>(null);
   const [nodePath, setNodePath] = useState<NodePathState | null>(null);
@@ -176,6 +195,7 @@ export const ScrEndpointPage: React.FC<ScrEndpointPageProps> = ({ endpointId }) 
         next = await scoreRecord(info, prepared.rows[0]);
       }
       setResult(next);
+      setResultInputs(prepared.rows[0] ?? null);
       if (next.metadata.stepId) setLastStepId(next.metadata.stepId);
       if (next.ok && mark !== undefined && containers && localId) void readNodePath(containers, localId, mark);
       const logPromise =
@@ -416,6 +436,18 @@ export const ScrEndpointPage: React.FC<ScrEndpointPageProps> = ({ endpointId }) 
                 </div>
               )}
               {nodePath && <ScrNodePath state={nodePath} />}
+              {traceRun && (
+                <Suspense fallback={null}>
+                  <TraceWorkbench
+                    sourceURI={traceRun.sourceURI}
+                    run={traceRun}
+                    onOpenFlowPage={() => {
+                      const key = saveTraceRun({ ...traceRun });
+                      navigate(`/flows/${encodeURIComponent(traceRun.decisionId)}?trace=${encodeURIComponent(key)}`);
+                    }}
+                  />
+                </Suspense>
+              )}
               {log && (
                 <div className="scr-log">
                   <h3 className="scr-log__title">Request log</h3>

@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { lazy, Suspense, useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { Module, Step, ModuleSource, getModuleType } from '../../types';
@@ -45,12 +45,15 @@ import { DataGridParamInfo } from './DataGridInputModal';
 import { coerceDatagridValue } from '../../utils/datagrid';
 import { saveTextFile } from '../../utils/download';
 import { checkRow, formatCheckValue, hasExpectation } from '../../utils/expectedValues';
-import { isTraceLevelInputName, isTraceOutputName, isTraceHelperName } from '../../utils/trace/contract';
+import { findTraceValue, isTraceLevelInputName, isTraceOutputName, isTraceHelperName } from '../../utils/trace/contract';
 import { readTraceLevel, writeTraceLevel } from '../../utils/trace/levelPreference';
 import { TraceLevelPicker } from '../trace/TraceLevelPicker';
 import { TracePanel } from '../trace/TracePanel';
-import { saveTraceBatch, saveTraceRun, type TraceBatchRecord } from '../../utils/trace/playerStore';
+import { saveTraceBatch, saveTraceRun, type TraceBatch, type TraceBatchRecord, type TraceRun } from '../../utils/trace/playerStore';
 import { useBatchTrace } from '../trace/useBatchTrace';
+
+// The trace views under the results; they bring the diagram library, so they load when first shown.
+const TraceWorkbench = lazy(() => import('../trace/TraceWorkbench'));
 
 interface ScorePanelProps {
   module: Module;
@@ -401,6 +404,30 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
     });
     navigate(`/flows/${decisionIdOfSource}?batch=${key}`);
   }, [sourceURI, decisionIdOfSource, module.name, module.id, step.id, navigate]);
+
+  // The trace views on this screen: the run on display, and each batch's records.
+  const hereRun = useMemo<TraceRun | null>(() => {
+    const outputs = output?.outputs;
+    if (!sourceURI || !decisionIdOfSource || !outputs || !findTraceValue(outputs)) return null;
+    return {
+      key: '', sourceURI, decisionId: decisionIdOfSource, moduleName: module.name, at: Date.now(),
+      inputs: outputInputValues ?? null, outputs: outputs.map(o => ({ name: o.name, value: o.value })),
+    };
+  }, [output, sourceURI, decisionIdOfSource, module.name, outputInputValues]);
+
+  const hereBatch = useCallback((mode: BatchMode, results: BatchResult[]): TraceBatch | null => {
+    if (!sourceURI || !decisionIdOfSource || results.length === 0) return null;
+    return {
+      key: '', sourceURI, decisionId: decisionIdOfSource, moduleName: module.name, moduleId: module.id, stepId: step.id,
+      at: Date.now(),
+      source: `${mode === 'batch' ? 'the uploaded file' : 'the CAS table'}, ${results.length.toLocaleString()} row${results.length === 1 ? '' : 's'}`,
+      records: results.map(r => ({ row: r.rowIndex + 1, inputs: r.input, outputs: r.output?.outputs ?? null, error: r.error })),
+    };
+  }, [sourceURI, decisionIdOfSource, module.name, module.id, step.id]);
+  const fileResults = batchRuns.batch.results;
+  const casResults = batchRuns.casTable.results;
+  const fileBatchHere = useMemo(() => (fileTrace.traced ? hereBatch('batch', fileResults) : null), [fileTrace.traced, hereBatch, fileResults]);
+  const casBatchHere = useMemo(() => (casTrace.traced ? hereBatch('casTable', casResults) : null), [casTrace.traced, hereBatch, casResults]);
 
   const handleShowBatchFlow = useCallback((mode: BatchMode) => {
     const results = batchRuns[mode].results;
@@ -1856,8 +1883,17 @@ title;`;
                 <TracePanel
                   outputs={output.outputs ?? []}
                   sourceURI={sourceURI}
-                  onPlay={decisionIdOfSource && !outputStale ? handlePlayTrace : undefined}
+                  onPlay={decisionIdOfSource && !outputStale && !hereRun ? handlePlayTrace : undefined}
                 />
+                {hereRun && (
+                  <Suspense fallback={null}>
+                    <TraceWorkbench
+                      sourceURI={hereRun.sourceURI}
+                      run={hereRun}
+                      onOpenFlowPage={outputStale ? undefined : () => handlePlayTrace(hereRun.outputs)}
+                    />
+                  </Suspense>
+                )}
               </div>
               {loadedScenario && !scenarioMatchesOutput && (
                 <p className="score-panel__stale-note">
@@ -1918,6 +1954,12 @@ title;`;
                 onSaveAsScenarios={moduleType === 'Decision' && sourceURI ? handleSaveAsScenarios : undefined}
               />
             )}
+
+            {fileBatchHere && runningBatchMode !== 'batch' && (
+              <Suspense fallback={null}>
+                <TraceWorkbench sourceURI={fileBatchHere.sourceURI} batch={fileBatchHere} onOpenFlowPage={() => handleShowBatchFlow('batch')} />
+              </Suspense>
+            )}
           </div>
         )}
 
@@ -1962,6 +2004,12 @@ title;`;
                 onSaveRecords={decisionIdOfSource ? () => setSaveRecordsMode('casTable') : undefined}
                 onSaveAsScenarios={moduleType === 'Decision' && sourceURI ? handleSaveAsScenarios : undefined}
               />
+            )}
+
+            {casBatchHere && runningBatchMode !== 'casTable' && (
+              <Suspense fallback={null}>
+                <TraceWorkbench sourceURI={casBatchHere.sourceURI} batch={casBatchHere} onOpenFlowPage={() => handleShowBatchFlow('casTable')} />
+              </Suspense>
             )}
           </div>
         )}

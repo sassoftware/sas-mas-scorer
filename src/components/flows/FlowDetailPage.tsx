@@ -9,20 +9,16 @@ import {
 } from '../../api/restApiDefinitions';
 import { getRuleSetBundle, ruleSetBundleCacheKey, type RuleSetBundle } from '../../api/rulesets';
 import { findTraceValue, parseTrace } from '../../utils/trace/contract';
-import { isMarkerNode, isMarkerRuleSet, replayTrace, type FlowGraph } from '../../utils/trace/replay';
-import { isTraceOnlyRule } from '../../utils/trace/generator';
-import { explainReplay } from '../../utils/trace/explain';
-import { loadRuleSetRevisions } from '../../utils/trace/loadTrace';
-import { buildFrames } from '../../utils/trace/player';
+import { isMarkerNode, type FlowGraph } from '../../utils/trace/replay';
 import { readTraceBatch, readTraceRun, type TraceRun } from '../../utils/trace/playerStore';
 import { aggregateTraces } from '../../utils/trace/aggregate';
-import { getRuleSetRevisionBundle } from '../../api/rulesets';
 import TracePlayer from '../trace/TracePlayer';
-import TracePopulation, { type RecordSelection, type RuleSetCoverageInput } from '../trace/TracePopulation';
+import TracePopulation, { type RecordSelection } from '../trace/TracePopulation';
 import RecordsDialog from '../trace/RecordsDialog';
 import TraceGeneratorDialog from '../trace/TraceGeneratorDialog';
 import { TraceTableLoader } from '../trace/TraceTableLoader';
 import TraceScenarioSave from '../trace/TraceScenarioSave';
+import { useCoverageRuleSets, useTracePlayback } from '../trace/useTraceViews';
 import { subscribeRequestCache } from '../../api/requestCache';
 import { collectCustomObjectUris, collectRuleSetIds, collectSubDecisionUris, extractSteps } from '../../utils/classify';
 import { ViyaApiError } from '../../utils/apiErrors';
@@ -485,53 +481,9 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
     [batchRows, flowGraph],
   );
 
-  // Rule coverage counts rules in the rule set versions the revision uses.
-  const [coverageRuleSets, setCoverageRuleSets] = useState<RuleSetCoverageInput[]>([]);
-  // The same rule set versions' rules, for the Sankey views and the funnel.
-  const [coverageBundles, setCoverageBundles] = useState<ReadonlyMap<string, RuleSetBundle>>(new Map());
-  useEffect(() => {
-    if (!traceBatch || !graph) return;
-    let active = true;
-    // One entry per rule set version: a rule set used by several nodes is counted once.
-    const seen = new Set<string>();
-    const nodes = graph.nodes.filter((n) => {
-      const rs = n.data.nodeType === 'ruleset' && !isMarkerRuleSet(n.data.step) ? n.data.step?.ruleset : null;
-      if (!rs) return false;
-      const k = `${rs.id}|${rs.versionId ?? ''}`.toLowerCase();
-      if (seen.has(k)) return false;
-      seen.add(k);
-      return true;
-    });
-    const base: RuleSetCoverageInput[] = nodes.map((n) => ({
-      nodeId: n.id, ruleSetId: n.data.step!.ruleset!.id, label: n.data.label, rules: null,
-    }));
-    setCoverageRuleSets(base);
-    setCoverageBundles(new Map());
-    void Promise.allSettled(
-      nodes.map((n) => {
-        const rs = n.data.step!.ruleset!;
-        return rs.versionId ? getRuleSetRevisionBundle(rs.id, rs.versionId) : getRuleSetBundle(rs.id);
-      }),
-    ).then((results) => {
-      if (!active) return;
-      // Rules that only write trace rows (an entry rule) are not rules under test,
-      // and a rule set made of nothing else is a hand-made trace step.
-      setCoverageRuleSets(
-        base
-          .map((b, i) => {
-            const r = results[i];
-            if (r.status !== 'fulfilled') return b;
-            const real = r.value.rules.filter((x) => !isTraceOnlyRule(x));
-            return real.length === 0 && r.value.rules.length > 0 ? null : { ...b, rules: [...new Set(real.map((x) => x.name))] };
-          })
-          .filter((b): b is RuleSetCoverageInput => b !== null),
-      );
-      const loaded = new Map<string, RuleSetBundle>();
-      results.forEach((r, i) => { if (r.status === 'fulfilled') loaded.set(base[i].ruleSetId, r.value); });
-      setCoverageBundles(loaded);
-    });
-    return () => { active = false; };
-  }, [traceBatch, graph]);
+  // Rule coverage counts rules in the rule set versions the revision uses;
+  // the same versions' rules feed the Sankey views and the funnel.
+  const { ruleSets: coverageRuleSets, bundles: coverageBundles } = useCoverageRuleSets(flowGraph, !!traceBatch);
 
   const [recordsSelection, setRecordsSelection] = useState<RecordSelection | null>(null);
   // Records being saved as scenarios, and the list to return to.
@@ -558,29 +510,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
     return { nodeCounts, edgeCounts, total: aggregate.traced };
   }, [aggregate, playing]);
 
-  const traceRows = useMemo(() => {
-    const value = activeRun ? findTraceValue(activeRun.outputs) : null;
-    return value ? parseTrace(value).rows : null;
-  }, [activeRun]);
-
-  const replayResult = useMemo(
-    () => (traceRows && flowGraph ? replayTrace(flowGraph, traceRows) : null),
-    [traceRows, flowGraph],
-  );
-
-  // Rule set revisions the trace names, for checking rule names.
-  const [traceBundles, setTraceBundles] = useState<Map<string, RuleSetBundle>>(new Map());
-  useEffect(() => {
-    if (!replayResult) return;
-    let active = true;
-    void loadRuleSetRevisions(replayResult).then((b) => { if (active) setTraceBundles(b); });
-    return () => { active = false; };
-  }, [replayResult]);
-
-  const frames = useMemo(
-    () => (replayResult ? buildFrames(replayResult, explainReplay(replayResult, traceBundles)) : []),
-    [replayResult, traceBundles],
-  );
+  const { replayResult, frames } = useTracePlayback(activeRun?.outputs ?? null, flowGraph);
 
   const [playIndex, setPlayIndex] = useState(0);
   useEffect(() => setPlayIndex(0), [traceKey]);

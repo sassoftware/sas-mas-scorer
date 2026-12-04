@@ -51,6 +51,30 @@
   gap: var(--space-3);
 }
 
+.trace-bench {
+  margin-top: var(--space-4);
+}
+
+.trace-bench .sas-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.trace-bench__note {
+  margin: 0;
+  color: var(--sas-gray-700);
+}
+
+/* The diagram beside its finder and player, a little lower than on the flow page. */
+.trace-bench__diagram .flow-diagram__canvas {
+  height: 520px;
+}
+
+.trace-bench .trace-pop {
+  margin-bottom: 0;
+}
+
 .trace-panel__note,
 .trace-panel__status {
   margin: 0;

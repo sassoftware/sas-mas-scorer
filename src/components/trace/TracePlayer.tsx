@@ -15,7 +15,8 @@ interface TracePlayerProps {
   status: 'complete' | 'stopped';
   index: number;
   onIndex: (index: number) => void;
-  onClose: () => void;
+  /** Left out where the player cannot be closed (the views on the execution screens). */
+  onClose?: () => void;
   /** Label of the close button; "Stop playing" by default. */
   closeLabel?: string;
   /** A record of a batch: where it sits in the list it was opened from, and moving through that list. */
@@ -203,9 +204,11 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
         </details>
       )}
 
-      <Button variant="tertiary" size="small" onClick={onClose}>
-        {closeLabel ?? 'Stop playing'}
-      </Button>
+      {onClose && (
+        <Button variant="tertiary" size="small" onClick={onClose}>
+          {closeLabel ?? 'Stop playing'}
+        </Button>
+      )}
     </section>
   );
 };

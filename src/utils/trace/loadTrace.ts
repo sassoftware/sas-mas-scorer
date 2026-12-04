@@ -24,6 +24,8 @@ export interface TraceFlow {
   /** The decision revision that ran. */
   flow: DecisionFlow;
   graph: FlowGraph;
+  /** The sub-decisions read, by URI, for drawing the same graph. */
+  subDecisions: Map<string, DecisionFlow>;
   /** Sub-decision URIs that could not be read; their nodes are not expanded. */
   unavailable: string[];
 }
@@ -52,7 +54,7 @@ export async function loadTraceFlow(sourceURI: string, options?: RequestOptions)
   }
 
   const { nodes, edges } = convertFlowToGraph(flow, subDecisions, new Map(), new Map(), new Set(unavailable));
-  return { flow, graph: { nodes, edges }, unavailable };
+  return { flow, graph: { nodes, edges }, subDecisions, unavailable };
 }
 
 /**
