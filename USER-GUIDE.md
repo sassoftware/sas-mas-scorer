@@ -320,7 +320,7 @@ Every expected-versus-actual check in the app — a loaded scenario, **Run all s
 
 A decision can report what it did for each record in a DataGrid output named **`decisionTrace`**. Its rows, in the order they were written, say which rule sets ran, which rules fired (by rule name, with an optional reason and the figure it refers to), which way each branch went, and the values of watched variables. When a run returns such an output, the app:
 
-- leaves `decisionTrace` and the trace's working variables (`decisionTraceRow`, `decisionTraceKind`, `decisionTraceId`, `decisionTraceRef`, `decisionTraceReason`, `decisionTraceNum`, `decisionTraceChr`) out of the results table — the **JSON** view and **Copy** still include them;
+- leaves `decisionTrace` and the trace's working variables (`decisionTraceRow`, `decisionTraceKind`, `decisionTraceId`, `decisionTraceRef`, `decisionTraceVer`, `decisionTraceReason`, `decisionTraceNum`, `decisionTraceChr`) out of the results table — the **JSON** view and **Copy** still include them;
 - shows a **Decision trace** card under the results with the number of rows and **Path complete** or **Path stops**.
 
 The card follows the run on the decision revision the module was published from and says what happened in words, step by step — for example *Score: rule approve fired — Score at least 700 (750)* or *No case matched, so the default branch ran*. Lines marked **Note** need a look:
@@ -336,7 +336,7 @@ The card follows the run on the decision revision the module was published from 
 
 **What the trace is — and what it is not.** Everything the card says comes from the rows the decision returned and from SAS Intelligent Decisioning metadata; the app never works out what the decision would have done. A rule set or branch that writes no rows is reported as such, not guessed. The trace is only as complete as the decision's trace actions.
 
-**Play on the flow** opens the run on the flow diagram, step by step — see [Playing a Traced Run](#playing-a-traced-run).
+**Play on the flow** opens the run on the flow diagram, step by step — see [Playing a Traced Run](#playing-a-traced-run). To add the trace to a decision, see [Adding Tracing to a Decision](#adding-tracing-to-a-decision).
 
 ### Run History
 
@@ -1022,6 +1022,27 @@ Where applicable, the side panel includes deep links to open the asset directly 
 ### Code Viewer
 
 When viewing a code file node, click the code link to open a full-screen code viewer with syntax highlighting for Python, DS2, SQL, and other languages. Press **Escape** to close.
+
+### Adding Tracing to a Decision
+
+**Add tracing** at the top of a decision's flow page adds a decision trace (see [Decision Trace](#decision-trace)) to the decision in SAS Intelligent Decisioning. Nothing is written until you confirm, and nothing is published. The dialog has these parts:
+
+- **Version** — change the current version, or create a new minor or major version with the trace (the default is a new minor version).
+- **Trace level** — **Add `decisionTraceLevel` as an input** lets each call choose how much is traced (0 or empty is off). Every caller must then send that input, even empty: MAS refuses a call that leaves an input out. The scorer here sends it for you. Without the input, choose the level every call is traced at.
+- **Rules** — every rule of every rule set in the decision gets a trace action that writes a row when the rule fires. You can give each rule a **Reason** (up to 100 characters) and a variable whose value is shown with it. Rules that already have a trace action keep their reason and value unless you change them.
+- **Branch arms** — every arm of every branch gets a marker at its start, with an optional reason, so the path can be followed past the branch.
+- **Watched variables** — up to five variables of the decision get a row with their value after each step that writes them, at the Values level. Each one adds rows to every response.
+- **What will be written** — the decision version, the rule sets that get a new revision, and the shared rule set the markers use.
+
+What it writes:
+
+- a **Trace: start** node at the start of the decision, which creates `decisionTrace` and writes the decision row, and `decisionTrace` and its working variables in the decision's variables (the working variables are outputs);
+- for each rule set, a new minor revision built from the revision the decision uses, with a first rule that writes the rule set row and the trace action in each rule; the decision then uses the new revision. If the decision uses an older revision than the latest, the dialog says so: the new revision is built from the one the decision uses, without the changes made since. SAS Intelligent Decisioning locks the revision a new one is made from;
+- the markers, each an assignment node followed by **Add trace row**: a shared rule set in `/Public/MAS Module Scorer` that appends the row only when the trace level asks for it. It is created the first time, with its first revision locked; that needs write access to `/Public` (or to the folder, once it exists).
+
+Running **Add tracing** again replaces the trace: the old markers are taken out and written again, and the reasons and watched variables are kept. It does not run while the decision has rule sets that only write trace rows by hand: remove those first, or the two traces would mix. Sub-decisions and parallel processes are not traced inside; the dialog says so when the decision has them.
+
+After it has run, publish the decision as usual and score it with a trace level to see the path.
 
 ### Workflow History
 
