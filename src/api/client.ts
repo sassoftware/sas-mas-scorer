@@ -24,8 +24,8 @@ const AUTH_REQUIRED_MESSAGE = 'Authentication required. Please log in.';
 type RetryableRequestConfig = InternalAxiosRequestConfig & {
   _csrfRetry?: boolean;
   _authRetry?: boolean;
-  /** Set on the retry after the session was renewed (quietly or by signing in). */
-  _sessionRetry?: boolean;
+  /** Retries made because the session checked out as valid after a 401. */
+  _quietRetries?: number;
   /** Set once the user was asked to sign in for this request; no further prompt. */
   _sessionPrompted?: boolean;
 };
@@ -97,9 +97,22 @@ const parseErrorBody = (data: unknown): ApiError | string | undefined => {
 };
 
 /**
- * The session has ended: ask the auth provider to sign the user in again (one
- * prompt for all requests in flight), then retry this request once. Without a
- * renewal the request fails with a message that says what happened.
+ * Waits before each retry of a request turned away while the session checks
+ * out as valid. A SAS Viya service the browser session has not used yet
+ * answers 401 to the requests that reach it while it sets up its own session
+ * (one of them gets 449, "retry"), so several parallel first calls, such as
+ * the flow page loading its rule sets, all fail at once. An immediate retry
+ * can still land in that window; a few short waits let it pass.
+ */
+const QUIET_RETRY_DELAYS_MS = [300, 1000, 2500];
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * The session may have ended: ask the auth provider to check it, or to sign
+ * the user in again (one prompt for all requests in flight), then retry this
+ * request. Without a renewal the request fails with a message that says what
+ * happened.
  */
 const retryAfterSignIn = async (
   client: AxiosInstance,
@@ -107,16 +120,21 @@ const retryAfterSignIn = async (
   status: number | undefined
 ): Promise<AxiosResponse> => {
   const details = { ...requestDetails(config), status };
-  // First time: the session may only need a quiet check or token refresh.
-  // Turned away again after that: ask the user to sign in, once.
+  // While the session checks out as valid, retry after short waits. Turned
+  // away after all of them: ask the user to sign in, once.
   if (config._sessionPrompted) {
     throw failure(AUTH_REQUIRED_MESSAGE, details);
   }
-  const force = !!config._sessionRetry;
+  const quiet = config._quietRetries ?? 0;
+  const force = quiet >= QUIET_RETRY_DELAYS_MS.length;
   const renewal = await requestSessionRenewal({ force });
   if (renewal === 'renewed') {
-    config._sessionRetry = true;
-    if (force) config._sessionPrompted = true;
+    if (force) {
+      config._sessionPrompted = true;
+    } else {
+      config._quietRetries = quiet + 1;
+      await wait(QUIET_RETRY_DELAYS_MS[quiet]);
+    }
     return client(config);
   }
   throw failure(renewal === 'dismissed' ? SESSION_EXPIRED_MESSAGE : AUTH_REQUIRED_MESSAGE, details);
@@ -184,7 +202,7 @@ const addErrorInterceptor = (client: AxiosInstance): void => {
       if (
         originalRequest &&
         !originalRequest._authRetry &&
-        /retry original request/i.test(error.response?.data?.message ?? '')
+        (error.response?.status === 449 || /retry original request/i.test(error.response?.data?.message ?? ''))
       ) {
         originalRequest._authRetry = true;
         return client(originalRequest);
@@ -240,7 +258,16 @@ const addErrorInterceptor = (client: AxiosInstance): void => {
       };
 
       if (status === 403) {
-        return Promise.reject(failure('Access denied (403). This operation requires SAS Administrator privileges.', details));
+        // casProxy passes on CAS's own refusal inside a session ("HTTP/1.1 403
+        // Forbidden"). Seen when the sign-in CAS holds for this browser
+        // session has gone stale while every other service still accepts it.
+        const casRefusal = /\/casProxy\//.test(details.path ?? '') && isErrorBody && (body as { code?: unknown }).code === 'HTTP_403';
+        return Promise.reject(failure(
+          casRefusal
+            ? 'CAS refused the request (403). If CAS worked earlier in this session, sign out of SAS Viya and sign in again; otherwise ask your administrator for access to this CAS server or library.'
+            : 'Access denied (403). Your user is not allowed to do this in SAS Viya.',
+          details,
+        ));
       }
       if (status === 502 || status === 503 || status === 504) {
         return Promise.reject(failure(`SAS Viya service is temporarily unavailable (HTTP ${status}). Please retry in a moment.`, details));

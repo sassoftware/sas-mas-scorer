@@ -49,12 +49,14 @@ export function useSessionExpiryPrompt(options: SessionExpiryPromptOptions): Rea
 
   useEffect(
     () =>
-      setSessionExpiredHandler(async ({ force }) => {
+      setSessionExpiredHandler(async ({ force, prompt }) => {
         const current = optionsRef.current;
         if (!current.canPrompt()) return 'unavailable';
-        // force: the session already looked fine once and the retry was still
-        // turned away, so only a real sign-in can help
+        // force: the session looked fine on every quiet check and the retries
+        // were still turned away, so only a real sign-in can help
         if (!force && (await current.confirmSession().catch(() => false))) return 'renewed';
+        // the user closed the prompt earlier: do not reopen it
+        if (!prompt) return 'dismissed';
         return new Promise<SessionRenewal>((resolve) => {
           resolveRef.current = resolve;
           setError(null);
