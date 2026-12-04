@@ -284,8 +284,10 @@ const validateRowCells = (row: string[], r: number): CellIssue[] => {
     push('C-11', r, COL.RULE_SEQ_NO, 'error', 'Rule sequence number must be a positive integer (starting at 1).');
 
   const conditional = row[COL.CONDITIONAL].trim().toLowerCase();
-  if (!(CONDITIONALS as readonly string[]).includes(conditional))
-    push('C-12', r, COL.CONDITIONAL, 'error', 'Must be one of if, elseif, else, or.');
+  if (conditional === 'else')
+    push('C-15', r, COL.CONDITIONAL, 'error', 'The rule import does not accept else (only if, elseif and or). Use elseif with no conditions: SAS Intelligent Decisioning runs it as else. Auto-fix formatting makes the change.');
+  else if (!(CONDITIONALS as readonly string[]).includes(conditional))
+    push('C-12', r, COL.CONDITIONAL, 'error', 'Must be one of if, elseif, or.');
 
   const flag = row[COL.RECORD_RULE_FIRED_FLAG].trim().toUpperCase();
   if (!(FLAG_VALUES as readonly string[]).includes(flag))
@@ -439,7 +441,7 @@ export function validateRows(rows: string[][], groups: RuleSetGroup[] = groupRul
       if (conditionals.size === 1 && conditionals.has('else')) {
         const conditionRow = ruleRows.find((r) => rows[r][COL.EXPRESSION_TYPE].trim().toUpperCase() === 'CONDITION');
         if (conditionRow !== undefined) {
-          push('S-05', conditionRow, COL.EXPRESSION_TYPE, 'error', 'ELSE rules cannot have CONDITION rows (use ELSEIF for conditions).', group.key);
+          push('S-05', conditionRow, COL.EXPRESSION_TYPE, 'error', 'An else rule has no conditions: make it elseif to keep its conditions, or remove them.', group.key);
         }
       }
 
@@ -549,9 +551,16 @@ export function validateRows(rows: string[][], groups: RuleSetGroup[] = groupRul
  * Normalize fixable formatting: lowercase conditionals, uppercase expression
  * types and flags, canonical datatype casing, and whitespace padding in
  * name/enum/number columns. Expressions and descriptions are never touched.
+ * An else rule without conditions becomes elseif, which the import accepts
+ * and SAS Intelligent Decisioning runs as else; an else rule with
+ * conditions is left for the user (S-05).
  */
 export function autoFixNormalizable(rows: string[][]): { rows: string[][]; fixed: number } {
   let fixed = 0;
+  const ruleKey = (row: string[]) => `${ruleSetKey(row[COL.FOLDER_PATH], row[COL.RULESET_NM])}\u0000${row[COL.RULE_SEQ_NO].trim()}`;
+  const withConditions = new Set(
+    rows.filter((row) => row[COL.EXPRESSION_TYPE].trim().toUpperCase() === 'CONDITION').map(ruleKey),
+  );
   const TRIM_COLS = [
     COL.RULESET_ID, COL.RULESET_NM, COL.FOLDER_PATH, COL.RULE_ID, COL.RULE_NM,
     COL.RULE_SEQ_NO, COL.CONDITIONAL, COL.RECORD_RULE_FIRED_FLAG, COL.DATATYPE,
@@ -565,6 +574,7 @@ export function autoFixNormalizable(rows: string[][]): { rows: string[][]; fixed
       if (TRIM_COLS.includes(col)) value = value.trim();
       if (col === COL.CONDITIONAL && (CONDITIONALS as readonly string[]).includes(value.toLowerCase())) {
         value = value.toLowerCase();
+        if (value === 'else' && !withConditions.has(ruleKey(row))) value = 'elseif';
       } else if (col === COL.EXPRESSION_TYPE && (EXPRESSION_TYPES as readonly string[]).includes(value.toUpperCase())) {
         value = value.toUpperCase();
       } else if (col === COL.RECORD_RULE_FIRED_FLAG && (FLAG_VALUES as readonly string[]).includes(value.toUpperCase())) {

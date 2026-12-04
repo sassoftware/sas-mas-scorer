@@ -1543,7 +1543,7 @@ The page is a four-step wizard. Click any enabled step in the step bar to move b
 
 Every row is shown in an editable grid, and every cell is re-validated as you type:
 
-- **Errors (red)** block the import — missing required values, term names longer than 32 characters or using DS2 reserved words, invalid `conditional` / `expression_type` / data type values, non-contiguous rule sequence numbers, a first rule that is not `if`, ELSE rules with conditions, unbalanced quotes or parentheses in expressions, or one term used with two different data types within the same rule set.
+- **Errors (red)** block the import — missing required values, term names longer than 32 characters or using DS2 reserved words, invalid `conditional` / `expression_type` / data type values, an `else` rule (the rule import refuses `else`; an `elseif` rule with no conditions does the same and SAS Intelligent Decisioning runs it as `else`), non-contiguous rule sequence numbers, a first rule that is not `if`, `else` rules with conditions, unbalanced quotes or parentheses in expressions, or one term used with two different data types within the same rule set.
 - **Warnings (amber)** allow the import but deserve a look — a blank folder path, an expression longer than 4,000 characters, lowercase `expression_type`, unquoted string action values, the same rule set name under two folders, and similar.
 - **Info (blue)** notes are advisory — for example uppercase variable names inside expressions (the documentation recommends lowercase).
 
@@ -1555,7 +1555,7 @@ Tools in this step:
 - **Only rows with issues** filters the grid down to problem rows.
 - **Next error →** jumps to the next error cell, scrolls it into view, and places the cursor in it ready to type the fix.
 - **Clear ID columns** blanks `ruleset_id` and `rule_id` on every row. A CSV exported from another environment carries that environment's ids; in the target they match nothing, so the service tries to *create* a rule set whose name and folder already exist and rejects the import. Without ids the import matches by name + folder and updates in place. The button shows how many rows still carry an id, and is disabled once both columns are empty.
-- **Auto-fix formatting** normalizes what can be fixed mechanically: lowercases conditionals, uppercases expression types and flags, canonical data type casing, stray whitespace.
+- **Auto-fix formatting** normalizes what can be fixed mechanically: lowercases conditionals, turns an `else` rule with no conditions into `elseif`, uppercases expression types and flags, canonical data type casing, stray whitespace.
 - **Download corrected CSV** saves the current state of the grid — including all your edits — as a clean CSV.
 - Large files are paginated at 200 rows per page.
 
