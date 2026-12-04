@@ -28,6 +28,7 @@ All notable changes to the SAS MAS Scorer will be documented in this file.
 
 ### Fixed
 
+- **UI App run logs keep long inputs and outputs whole** — each run's row was written as SAS string literals, which cut `inputs` and `outputs` at 32,000 characters (a traced decision's output passes that quickly) and left JSON that no longer parses. The row is now loaded into CAS as CSV, with every text column typed as varchar, and appended to the table as before; existing log tables keep working
 - **Rules Import works as the page's first change** — the rule import accepts only `multipart/mixed` answers, so the service's request for a CSRF token came back as an empty 406 instead of a 403, and an import made before any other change in the browser session failed with "Request failed with status code 406". The app now takes the token from that answer too and sends the import again
 - **Rules Import no longer passes `else` rules** — the rule import refuses the `else` conditional (it accepts `if`, `elseif` and `or`), so a file with one passed every check and then failed. An `else` rule is now an error, and **Auto-fix formatting** turns an `else` rule without conditions into `elseif`, which imports and which SAS Intelligent Decisioning runs as `else`
 
