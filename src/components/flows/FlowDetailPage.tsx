@@ -10,6 +10,7 @@ import {
 import { getRuleSetBundle, ruleSetBundleCacheKey, type RuleSetBundle } from '../../api/rulesets';
 import { findTraceValue, parseTrace } from '../../utils/trace/contract';
 import { isMarkerRuleSet, replayTrace, type FlowGraph } from '../../utils/trace/replay';
+import { isTraceOnlyRule } from '../../utils/trace/generator';
 import { explainReplay } from '../../utils/trace/explain';
 import { loadRuleSetRevisions } from '../../utils/trace/loadTrace';
 import { buildFrames } from '../../utils/trace/player';
@@ -475,10 +476,18 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
       }),
     ).then((results) => {
       if (!active) return;
-      setCoverageRuleSets(base.map((b, i) => {
-        const r = results[i];
-        return r.status === 'fulfilled' ? { ...b, rules: [...new Set(r.value.rules.map((x) => x.name))] } : b;
-      }));
+      // Rules that only write trace rows (an entry rule) are not rules under test,
+      // and a rule set made of nothing else is a hand-made trace step.
+      setCoverageRuleSets(
+        base
+          .map((b, i) => {
+            const r = results[i];
+            if (r.status !== 'fulfilled') return b;
+            const real = r.value.rules.filter((x) => !isTraceOnlyRule(x));
+            return real.length === 0 && r.value.rules.length > 0 ? null : { ...b, rules: [...new Set(real.map((x) => x.name))] };
+          })
+          .filter((b): b is RuleSetCoverageInput => b !== null),
+      );
       const loaded = new Map<string, RuleSetBundle>();
       results.forEach((r, i) => { if (r.status === 'fulfilled') loaded.set(base[i].ruleSetId, r.value); });
       setCoverageBundles(loaded);

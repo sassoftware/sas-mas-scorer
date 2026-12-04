@@ -104,9 +104,16 @@ export function isMarkerAssignment(step: Step | undefined): boolean {
   return !!list && list.length > 0 && list.every((a) => isTraceVariableName(a.variableName));
 }
 
-/** A rule set step that feeds the trace helpers in: the shared rule set that appends a row. */
+/**
+ * A rule set step that feeds the trace helpers in: the shared rule set that
+ * appends a row. A traced rule set maps decisionTraceRow out as well, which
+ * does not make it a marker.
+ */
 export function isMarkerRuleSet(step: Step | undefined): boolean {
-  return !!step?.ruleset && !!step.mappings?.some((m) => isTraceHelperName(m.stepTermName));
+  return (
+    !!step?.ruleset &&
+    !!step.mappings?.some((m) => isTraceHelperName(m.stepTermName) && m.stepTermName.toLowerCase() !== 'decisiontracerow')
+  );
 }
 
 /** True for a node the trace markers added. */
@@ -115,6 +122,24 @@ export function isMarkerNode(data: SidNodeData): boolean {
   if (data.nodeType === 'ruleset') return isMarkerRuleSet(data.step);
   return false;
 }
+
+/**
+ * The branch row an arm's marker writes: the constants of the marker
+ * assignment that starts the arm. SAS Intelligent Decisioning gives a new
+ * revision (locking one for publishing makes one) new step and case IDs,
+ * but copies these constants, so they still name the arm the row was
+ * written in.
+ */
+export function branchMarkerOf(step: Step | undefined): { id: string; ref: string } | null {
+  if (!isMarkerAssignment(step)) return null;
+  const value = (name: string) => step!.assignments!.find((a) => a.variableName.toLowerCase() === name.toLowerCase())?.value ?? null;
+  if ((value('decisionTraceKind') ?? '').trim().toLowerCase() !== 'branch') return null;
+  const id = value('decisionTraceId');
+  return id ? { id, ref: value('decisionTraceRef') ?? '' } : null;
+}
+
+const rowWritesMarker = (row: TraceRow, marker: { id: string; ref: string } | null): boolean =>
+  !!marker && sameId(row.id, marker.id) && (row.ref ?? '').trim().toLowerCase() === marker.ref.trim().toLowerCase();
 
 export function replayTrace(graph: FlowGraph, rows: readonly TraceRow[]): ReplayResult {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
@@ -127,6 +152,31 @@ export function replayTrace(graph: FlowGraph, rows: readonly TraceRow[]): Replay
 
   let cursor = 0;
   const peek = (): TraceRow | undefined => rows[cursor];
+
+  const startsWithMarker = (nodeId: string, row: TraceRow): boolean => rowWritesMarker(row, branchMarkerOf(byId.get(nodeId)?.data.step));
+  /**
+   * The way out of a branching node chosen by the marker that starts an arm.
+   * A case node passes a row for a later case (or the default) on through
+   * its No edge without using it up.
+   */
+  const chooseByMarker = (nodeId: string, row: TraceRow): { edge: Edge; consume: boolean } | null => {
+    const edges = out.get(nodeId) ?? [];
+    const direct = edges.find((e) => startsWithMarker(e.target, row));
+    if (direct) return { edge: direct, consume: true };
+    const data = byId.get(nodeId)?.data;
+    if (!data?.branchStepId || !data.caseId) return null;
+    const no = edges.find((e) => e.label === 'No');
+    // Follow the chain of case nodes of the same branch to see whether a later arm has the marker.
+    for (let next = no?.target, hops = 0; next && hops < 1000; hops++) {
+      const n = byId.get(next);
+      if (!n) break;
+      if (n.data.branchStepId !== data.branchStepId || !n.data.caseId) return startsWithMarker(next, row) && no ? { edge: no, consume: false } : null;
+      const ways = out.get(next) ?? [];
+      if (ways.some((e) => startsWithMarker(e.target, row))) return no ? { edge: no, consume: false } : null;
+      next = ways.find((e) => e.label === 'No')?.target;
+    }
+    return null;
+  };
   const steps: ReplayStep[] = [];
   let decision: ReplayResult['decision'] = null;
 
@@ -195,7 +245,8 @@ export function replayTrace(graph: FlowGraph, rows: readonly TraceRow[]): Replay
     if (data.nodeType === 'code_file') {
       while (peek()?.kind === 'point') step.points.push(rows[cursor++]);
     }
-    while (peek()?.kind === 'value') step.values.push(rows[cursor++]);
+    // Value rows belong to the step that wrote the variable, never to a marker on the way to it.
+    if (!step.marker) while (peek()?.kind === 'value') step.values.push(rows[cursor++]);
 
     const edges = out.get(node.id) ?? [];
     let chosen: Edge | undefined;
@@ -211,41 +262,50 @@ export function replayTrace(graph: FlowGraph, rows: readonly TraceRow[]): Replay
     if (isCase || isBinary || isAbTest) {
       const branchId = isCase ? data.branchStepId! : data.step?.id;
       const head = peek();
-      if (!head || head.kind !== 'branch' || !sameId(head.id, branchId)) {
-        return result({ kind: 'unmarkedBranch', nodeId: node.id, label: data.label });
-      }
-      const ref = head.ref ?? '';
-      let label: string | null = null;
-
-      if (isBinary) {
-        if (/^yes$/i.test(ref)) label = 'Yes';
-        else if (/^no$/i.test(ref)) label = 'No';
-        if (label) cursor++;
-      } else if (isCase) {
-        const caseIds = data.caseIds ?? [];
-        const last = caseIds[caseIds.length - 1] === data.caseId;
-        if (sameId(ref, data.caseId)) {
-          label = 'Yes';
+      const marked = head?.kind === 'branch' ? chooseByMarker(node.id, head) : null;
+      if (marked && head) {
+        chosen = marked.edge;
+        if (marked.consume) {
           cursor++;
-        } else if (/^default$/i.test(ref) || caseIds.some((c) => sameId(c, ref))) {
-          // Not this case: pass on to the next case, or to the default arm.
-          label = 'No';
-          if (last && /^default$/i.test(ref)) cursor++;
-          else if (last) return result({ kind: 'unknownCase', nodeId: node.id, ref });
+          step.branch = { row: head, edgeLabel: String(marked.edge.label ?? '') };
         }
       } else {
-        const tc = data.step?.abTestCases?.find((c) => sameId(c.id, ref));
-        if (tc) {
-          label = abTestCaseLabel(tc);
-          cursor++;
+        if (!head || head.kind !== 'branch' || !sameId(head.id, branchId)) {
+          return result({ kind: 'unmarkedBranch', nodeId: node.id, label: data.label });
         }
-      }
+        const ref = head.ref ?? '';
+        let label: string | null = null;
 
-      if (!label) return result({ kind: 'unknownCase', nodeId: node.id, ref });
-      chosen = edges.find((e) => e.label === label);
-      // Only rows that decided a branch are recorded on the step; a case node
-      // passed over keeps the row for the case that matches.
-      if (chosen && rows[cursor - 1] === head) step.branch = { row: head, edgeLabel: label };
+        if (isBinary) {
+          if (/^yes$/i.test(ref)) label = 'Yes';
+          else if (/^no$/i.test(ref)) label = 'No';
+          if (label) cursor++;
+        } else if (isCase) {
+          const caseIds = data.caseIds ?? [];
+          const last = caseIds[caseIds.length - 1] === data.caseId;
+          if (sameId(ref, data.caseId)) {
+            label = 'Yes';
+            cursor++;
+          } else if (/^default$/i.test(ref) || caseIds.some((c) => sameId(c, ref))) {
+            // Not this case: pass on to the next case, or to the default arm.
+            label = 'No';
+            if (last && /^default$/i.test(ref)) cursor++;
+            else if (last) return result({ kind: 'unknownCase', nodeId: node.id, ref });
+          }
+        } else {
+          const tc = data.step?.abTestCases?.find((c) => sameId(c.id, ref));
+          if (tc) {
+            label = abTestCaseLabel(tc);
+            cursor++;
+          }
+        }
+
+        if (!label) return result({ kind: 'unknownCase', nodeId: node.id, ref });
+        chosen = edges.find((e) => e.label === label);
+        // Only rows that decided a branch are recorded on the step; a case node
+        // passed over keeps the row for the case that matches.
+        if (chosen && rows[cursor - 1] === head) step.branch = { row: head, edgeLabel: label };
+      }
     } else if (edges.length === 1) {
       chosen = edges[0];
     } else if (edges.length > 1) {

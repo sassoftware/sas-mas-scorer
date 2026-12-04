@@ -1,0 +1,605 @@
+// Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The trace generator's pure part: what a traced decision and its traced
+ * rule sets look like, worked out from their JSON. Nothing here calls SAS
+ * Viya; src/api/traceGenerator.ts reads the assets, asks this module for
+ * the traced form and writes it back.
+ *
+ * What a traced decision gets (the shapes were checked on MAS on
+ * 4 December 2026):
+ * - at the start, a Variable Assignment node that sets the empty grid and
+ *   the decision row's values, followed by the shared "Add trace row" rule
+ *   set, which appends the row;
+ * - in each traced rule set, a first rule that writes the rule set row
+ *   (with the revision in ver), and in each rule a complex action that
+ *   writes the rule row, both only from level 1;
+ * - at the start of every branch arm, an assignment node with the branch
+ *   row's values followed by the shared rule set (level 2);
+ * - after each node that writes a watched variable, an assignment node and
+ *   the shared rule set with the variable mapped to its num or chr term
+ *   (level 3).
+ *
+ * The shared rule set decides by its rule conditions whether the level asks
+ * for the row, so markers need no logic of their own.
+ *
+ * Running it again on a traced decision gives the same result: the old
+ * markers are taken out and written anew, and trace actions in rules are
+ * replaced, keeping their reasons and figures unless new ones are given.
+ */
+
+import type { DecisionFlow, SignatureVar, Step, StepMapping, VariableAssignment } from '../../types/sid';
+import type { BusinessRule, RuleAction, RuleSetSignatureTerm } from '../../api/rulesets';
+import { classifyStep, extractSteps } from '../classify';
+import { isMarkerAssignment, isMarkerRuleSet } from './replay';
+import { TRACE_LEVEL_INPUT, TRACE_OUTPUT } from './contract';
+
+export const ADD_ROW_RULE_SET_NAME = 'Add trace row';
+export const SHARED_FOLDER_PATH = '/Public/MAS Module Scorer';
+export const ENTRY_RULE_NAME = 'decisionTrace_entry';
+/** Reasons travel in every response, so they are kept short. */
+export const MAX_REASON_LENGTH = 100;
+/** Watching more multiplies the rows; three to five is a sensible ceiling. */
+export const MAX_WATCHED = 5;
+
+const STEP_ASSIGNMENT = 'application/vnd.sas.decision.step.variable.assignment';
+const STEP_RULESET = 'application/vnd.sas.decision.step.ruleset';
+
+const ROW = 'decisionTraceRow';
+const KIND = 'decisionTraceKind';
+const ID = 'decisionTraceId';
+const REF = 'decisionTraceRef';
+const VER = 'decisionTraceVer';
+const REASON = 'decisionTraceReason';
+const NUM = 'decisionTraceNum';
+const CHR = 'decisionTraceChr';
+
+/** The empty grid: the seven columns and no rows. */
+export const EMPTY_GRID = JSON.stringify([
+  {
+    metadata: [
+      { kind: 'string' }, { id: 'string' }, { ref: 'string' }, { ver: 'string' },
+      { num: 'decimal' }, { chr: 'string' }, { reason: 'string' },
+    ],
+  },
+  { data: [] },
+]);
+
+const lower = (s: string): string => s.toLowerCase();
+const same = (a: string | null | undefined, b: string | null | undefined): boolean =>
+  !!a && !!b && lower(a) === lower(b);
+
+/** A text constant inside a DS2 expression. */
+export const ds2String = (s: string): string => `'${s.replace(/'/g, "''")}'`;
+
+/** A reason as it may be written: one line, at most MAX_REASON_LENGTH characters. */
+export const cleanReason = (s: string | null | undefined): string =>
+  (s ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_REASON_LENGTH);
+
+/* ------------------------------------------------------------------ */
+/*  The shared "Add trace row" rule set                                */
+/* ------------------------------------------------------------------ */
+
+export const ADD_ROW_SIGNATURE: RuleSetSignatureTerm[] = [
+  { name: TRACE_OUTPUT, dataType: 'dataGrid', direction: 'inOut' },
+  { name: TRACE_LEVEL_INPUT, dataType: 'integer', direction: 'input' },
+  { name: KIND, dataType: 'string', direction: 'input' },
+  { name: ID, dataType: 'string', direction: 'input' },
+  { name: REF, dataType: 'string', direction: 'input' },
+  { name: VER, dataType: 'string', direction: 'input' },
+  { name: REASON, dataType: 'string', direction: 'input' },
+  { name: NUM, dataType: 'decimal', direction: 'input' },
+  { name: CHR, dataType: 'string', direction: 'input' },
+  { name: ROW, dataType: 'integer', direction: 'output' },
+];
+
+const ADD_ROW_ACTION = [
+  `${ROW} = DATAGRID_ADDROW(${TRACE_OUTPUT});`,
+  ...[['kind', KIND], ['id', ID], ['ref', REF], ['ver', VER], ['num', NUM], ['chr', CHR], ['reason', REASON]].map(
+    ([col, v]) => `DATAGRID_SET(${TRACE_OUTPUT}, '${col}', ${ROW}, ${v});`,
+  ),
+].join(' ');
+
+/** The rules of the shared rule set: one per row kind, each only at the level that asks for it. */
+export function addRowRules(): BusinessRule[] {
+  const rule = (name: string, conditional: string, condition: string): BusinessRule => ({
+    id: '',
+    name,
+    conditional,
+    ruleFiredTrackingEnabled: false,
+    conditions: [{ type: 'complex', expression: condition }],
+    actions: [{ type: 'complex', expression: ADD_ROW_ACTION }],
+  });
+  return [
+    rule('add_decision_row', 'if', `${KIND} = 'decision' and ${TRACE_LEVEL_INPUT} >= 1`),
+    rule('add_branch_row', 'elseif', `(${KIND} = 'branch' or ${KIND} = 'point') and ${TRACE_LEVEL_INPUT} >= 2`),
+    rule('add_value_row', 'elseif', `${KIND} = 'value' and ${TRACE_LEVEL_INPUT} >= 3`),
+  ];
+}
+
+/** Terms of the shared rule set's signature that are missing or of another type. */
+export function addRowSignatureProblems(signature: readonly RuleSetSignatureTerm[] | undefined): string[] {
+  const problems: string[] = [];
+  for (const want of ADD_ROW_SIGNATURE) {
+    const have = signature?.find((t) => same(t.name, want.name));
+    if (!have) problems.push(`${want.name} is missing`);
+    else if (lower(have.dataType) !== lower(want.dataType)) problems.push(`${want.name} is ${have.dataType}, not ${want.dataType}`);
+  }
+  return problems;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Rules                                                              */
+/* ------------------------------------------------------------------ */
+
+const TRACE_CALL = /\bDATAGRID_(?:ADDROW|CREATE)\s*\(\s*decisionTrace\s*\)?/i;
+
+/** A complex action that writes to the trace grid. */
+export const isTraceAction = (a: RuleAction | undefined): boolean =>
+  !!a && lower(a.type ?? '') === 'complex' && TRACE_CALL.test(a.expression ?? '');
+
+/** A rule that does nothing but write trace rows (an entry rule, or a hand-written trace rule). */
+export const isTraceOnlyRule = (rule: Pick<BusinessRule, 'actions'>): boolean =>
+  (rule.actions?.length ?? 0) > 0 && rule.actions!.every((a) => isTraceAction(a));
+
+/** The rule that writes the rule set row. */
+export const isEntryRule = (rule: Pick<BusinessRule, 'actions' | 'name'>): boolean =>
+  isTraceOnlyRule(rule) &&
+  (same(rule.name, ENTRY_RULE_NAME) ||
+    rule.actions!.some((a) => /DATAGRID_SET\s*\(\s*decisionTrace\s*,\s*'kind'\s*,\s*\w+\s*,\s*'ruleset'\s*\)/i.test(a.expression ?? '')));
+
+const cellOf = (expression: string, col: 'reason' | 'num' | 'chr'): string | null => {
+  const m = new RegExp(`DATAGRID_SET\\s*\\(\\s*decisionTrace\\s*,\\s*'${col}'\\s*,\\s*\\w+\\s*,\\s*('(?:[^']|'')*'|[A-Za-z_][\\w.]*)\\s*\\)`, 'i').exec(
+    expression,
+  );
+  return m ? m[1] : null;
+};
+
+/** What a rule's trace action says today: its reason and the variable its figure comes from. */
+export function ruleTraceOf(rule: BusinessRule): { reason: string | null; figure: string | null } {
+  const action = rule.actions?.find((a) => isTraceAction(a));
+  if (!action?.expression) return { reason: null, figure: null };
+  const reason = cellOf(action.expression, 'reason');
+  const figure = cellOf(action.expression, 'num') ?? cellOf(action.expression, 'chr');
+  return {
+    reason: reason?.startsWith("'") ? reason.slice(1, -1).replace(/''/g, "'") : null,
+    figure: figure && !figure.startsWith("'") ? figure : null,
+  };
+}
+
+export interface RuleTraceChoice {
+  /** The reason written with the rule row; empty for none. */
+  reason: string;
+  /** A variable whose value goes with the reason (its number, or its text when `figureIsText`). */
+  figure: string | null;
+  figureIsText?: boolean;
+}
+
+/** The complex action a traced rule gets, written only from level 1. */
+export function ruleTraceAction(ruleName: string, choice: RuleTraceChoice | undefined): string {
+  const parts = [
+    `${ROW} = DATAGRID_ADDROW(${TRACE_OUTPUT});`,
+    `DATAGRID_SET(${TRACE_OUTPUT}, 'kind', ${ROW}, 'rule');`,
+    `DATAGRID_SET(${TRACE_OUTPUT}, 'id', ${ROW}, ${ds2String(ruleName)});`,
+  ];
+  if (choice?.figure) parts.push(`DATAGRID_SET(${TRACE_OUTPUT}, '${choice.figureIsText ? 'chr' : 'num'}', ${ROW}, ${choice.figure});`);
+  const reason = cleanReason(choice?.reason);
+  if (reason) parts.push(`DATAGRID_SET(${TRACE_OUTPUT}, 'reason', ${ROW}, ${ds2String(reason)});`);
+  return `if ${TRACE_LEVEL_INPUT} >= 1 then do; ${parts.join(' ')} end;`;
+}
+
+/** The entry rule's action: the rule set row with the rule set ID and the revision that runs. */
+export function entryAction(ruleSetId: string, revisionId: string): string {
+  return [
+    `${ROW} = DATAGRID_ADDROW(${TRACE_OUTPUT});`,
+    `DATAGRID_SET(${TRACE_OUTPUT}, 'kind', ${ROW}, 'ruleset');`,
+    `DATAGRID_SET(${TRACE_OUTPUT}, 'id', ${ROW}, ${ds2String(ruleSetId)});`,
+    `DATAGRID_SET(${TRACE_OUTPUT}, 'ver', ${ROW}, ${ds2String(revisionId)});`,
+  ].join(' ');
+}
+
+export function entryRule(ruleSetId: string, revisionId: string, existing?: BusinessRule): BusinessRule {
+  return {
+    ...(existing ?? { id: '' }),
+    name: existing?.name ?? ENTRY_RULE_NAME,
+    conditional: 'if',
+    ruleFiredTrackingEnabled: false,
+    conditions: [{ type: 'complex', expression: `${TRACE_LEVEL_INPUT} >= 1` }],
+    actions: [{ ...(existing?.actions?.[0] ?? {}), type: 'complex', expression: entryAction(ruleSetId, revisionId) }],
+  };
+}
+
+export interface TracedRules {
+  /** The rules in their new order: the entry rule first. */
+  rules: BusinessRule[];
+  /** Rule IDs whose content changed (the entry rule included when it existed). */
+  changed: string[];
+  /** Trace-only rules the generator did not write; left as they are. */
+  foreign: string[];
+}
+
+/**
+ * The traced form of a rule set's rules: an entry rule first, and in every
+ * other rule its trace action (replacing an older one). Rules that only
+ * write trace rows and are not the entry rule are left alone and listed.
+ */
+export function traceRules(
+  rules: readonly BusinessRule[],
+  ruleSetId: string,
+  revisionId: string,
+  choices: ReadonlyMap<string, RuleTraceChoice>,
+): TracedRules {
+  const existingEntry = rules.find((r) => isEntryRule(r));
+  const out: BusinessRule[] = [entryRule(ruleSetId, revisionId, existingEntry)];
+  const changed: string[] = existingEntry?.id ? [existingEntry.id] : [];
+  const foreign: string[] = [];
+  for (const rule of rules) {
+    if (rule === existingEntry) continue;
+    if (isTraceOnlyRule(rule)) {
+      foreign.push(rule.name);
+      out.push(rule);
+      continue;
+    }
+    const before = ruleTraceOf(rule);
+    const choice = choices.get(lower(rule.name)) ?? { reason: before.reason ?? '', figure: before.figure };
+    const kept = (rule.actions ?? []).filter((a) => !isTraceAction(a));
+    const action = ruleTraceAction(rule.name, choice);
+    const old = (rule.actions ?? []).find((a) => isTraceAction(a));
+    const next: BusinessRule = { ...rule, actions: [...kept, { ...(old ?? {}), type: 'complex', expression: action }] };
+    if (old?.expression !== action || kept.length + 1 !== (rule.actions ?? []).length) changed.push(rule.id);
+    out.push(next);
+  }
+  return { rules: out, changed: changed.filter(Boolean), foreign };
+}
+
+/** Terms a traced rule set needs in its signature, if it lacks them. */
+export function ruleSetTermsToAdd(signature: readonly RuleSetSignatureTerm[] | undefined): RuleSetSignatureTerm[] {
+  const want: RuleSetSignatureTerm[] = [
+    { name: TRACE_OUTPUT, dataType: 'dataGrid', direction: 'inOut' },
+    { name: TRACE_LEVEL_INPUT, dataType: 'integer', direction: 'input' },
+    { name: ROW, dataType: 'integer', direction: 'output' },
+  ];
+  return want.filter((w) => !signature?.some((t) => same(t.name, w.name)));
+}
+
+/* ------------------------------------------------------------------ */
+/*  The decision                                                       */
+/* ------------------------------------------------------------------ */
+
+export interface ArmInfo {
+  /** The branching step's ID: the branch row's id. */
+  branchStepId: string;
+  /** Yes / No, a case ID, "default", or an A/B case ID: the branch row's ref. */
+  ref: string;
+  branchLabel: string;
+  armLabel: string;
+  /** The reason the arm's current marker writes, if any. */
+  reason: string | null;
+}
+
+export interface TracedRuleSetStep {
+  stepId: string;
+  ruleSetId: string;
+  name: string;
+  /** The revision the decision pins, or null when it uses the current one. */
+  versionId: string | null;
+}
+
+export interface FlowAnalysis {
+  arms: ArmInfo[];
+  /** Rule set steps the generator traces, one entry per step (not marker steps). */
+  ruleSetSteps: TracedRuleSetStep[];
+  /** Variables that can be watched: scalar, not trace variables, with the steps that write them. */
+  watchable: Array<{ name: string; dataType: string; writers: number }>;
+  /** True when the decision already has a trace start. */
+  traced: boolean;
+  /** Steps the generator leaves alone, in words (sub-decisions, parallel processes). */
+  notes: string[];
+}
+
+const SCALAR_NUMBER = new Set(['decimal', 'integer', 'date', 'datetime', 'boolean']);
+const isTraceName = (n: string): boolean => /^decisionTrace/i.test(n) || same(n, TRACE_OUTPUT);
+
+type Visit = (step: Step, parents: { arm: ArmInfo | null }) => void;
+
+function walk(steps: Step[] | undefined, visit: Visit, arm: ArmInfo | null = null): void {
+  for (const step of steps ?? []) {
+    visit(step, { arm });
+    if (step.branchCases?.length) {
+      const label = step.name ?? 'Branch';
+      for (const c of step.branchCases) walk(extractSteps(c.onTrue), visit, { branchStepId: step.id, ref: c.id, branchLabel: label, armLabel: c.label ?? c.id, reason: null });
+      walk(extractSteps(step.defaultCase), visit, { branchStepId: step.id, ref: 'default', branchLabel: label, armLabel: 'Default', reason: null });
+    } else if (step.abTestCases?.length) {
+      for (const c of step.abTestCases) walk(extractSteps(c.onTrue), visit, { branchStepId: step.id, ref: c.id, branchLabel: step.name ?? 'A/B test', armLabel: c.label ?? c.id, reason: null });
+    } else if (step.condition || step.conditionExpression) {
+      const label = classifyStep(step).label;
+      walk(extractSteps(step.onTrue), visit, { branchStepId: step.id, ref: 'Yes', branchLabel: label, armLabel: 'Yes', reason: null });
+      walk(extractSteps(step.onFalse), visit, { branchStepId: step.id, ref: 'No', branchLabel: label, armLabel: 'No', reason: null });
+    } else if (step.steps?.length) {
+      walk(step.steps, visit, arm);
+    }
+  }
+}
+
+const assignedValue = (step: Step, name: string): string | null =>
+  step.assignments?.find((a) => same(a.variableName, name))?.value ?? null;
+
+/** The arms of a step, with the arm label, in the order SAS Intelligent Decisioning keeps them. */
+function armsOf(step: Step): ArmInfo[] {
+  if (step.branchCases?.length) {
+    const label = step.name ?? 'Branch';
+    return [
+      ...step.branchCases.map((c) => ({ branchStepId: step.id, ref: c.id, branchLabel: label, armLabel: c.label ?? c.id, reason: null })),
+      { branchStepId: step.id, ref: 'default', branchLabel: label, armLabel: 'Default', reason: null },
+    ];
+  }
+  if (step.abTestCases?.length) {
+    return step.abTestCases.map((c) => ({ branchStepId: step.id, ref: c.id, branchLabel: step.name ?? 'A/B test', armLabel: c.label ?? c.id, reason: null }));
+  }
+  if (step.condition || step.conditionExpression) {
+    const label = classifyStep(step).label;
+    return ['Yes', 'No'].map((ref) => ({ branchStepId: step.id, ref, branchLabel: label, armLabel: ref, reason: null }));
+  }
+  return [];
+}
+
+/** Whether a step writes a variable: it maps it out, or assigns it. */
+function writes(step: Step, name: string): boolean {
+  if (step.assignments?.some((a) => same(a.variableName, name))) return true;
+  return !!step.mappings?.some((m) => same(m.targetDecisionTermName, name) && /out/i.test(m.direction));
+}
+
+const isMarker = (step: Step): boolean => isMarkerAssignment(step) || isMarkerRuleSet(step);
+
+/** What the generator would trace in a decision, and what it already has. */
+export function analyseFlow(decision: DecisionFlow): FlowAnalysis {
+  const arms: ArmInfo[] = [];
+  const ruleSetSteps: TracedRuleSetStep[] = [];
+  const notes: string[] = [];
+  let traced = false;
+  let subDecisions = 0;
+  let parallels = 0;
+  const existingReasons = new Map<string, string>();
+  const allSteps: Step[] = [];
+
+  walk(decision.flow?.steps, (step) => {
+    allSteps.push(step);
+    if (isMarkerAssignment(step)) {
+      if (same(assignedValue(step, KIND), 'decision')) traced = true;
+      if (same(assignedValue(step, KIND), 'branch')) {
+        const reason = cleanReason(assignedValue(step, REASON));
+        if (reason) existingReasons.set(lower(`${assignedValue(step, ID)}|${assignedValue(step, REF)}`), reason);
+      }
+      return;
+    }
+    if (isMarkerRuleSet(step)) return;
+    arms.push(...armsOf(step));
+    if (step.ruleset) {
+      ruleSetSteps.push({ stepId: step.id, ruleSetId: step.ruleset.id, name: step.ruleset.name, versionId: step.ruleset.versionId ?? null });
+    }
+    const type = classifyStep(step).nodeType;
+    if (type === 'decision') subDecisions++;
+    if (type === 'parallel') parallels++;
+  });
+
+  for (const a of arms) a.reason = existingReasons.get(lower(`${a.branchStepId}|${a.ref}`)) ?? null;
+  if (subDecisions > 0) {
+    notes.push(
+      `${subDecisions} sub-decision${subDecisions === 1 ? ' is' : 's are'} not traced inside: ${subDecisions === 1 ? 'it shows' : 'they show'} as one step on the path, and a path stops at a branch inside ${subDecisions === 1 ? 'it' : 'them'}.`,
+    );
+  }
+  if (parallels > 0) notes.push('A parallel process is not traced inside: a path stops where it starts.');
+
+  const watchable = (decision.signature ?? [])
+    .filter((v) => !isTraceName(v.name) && (SCALAR_NUMBER.has(lower(v.dataType)) || lower(v.dataType) === 'string'))
+    .map((v) => ({ name: v.name, dataType: v.dataType, writers: allSteps.filter((s) => !isMarker(s) && writes(s, v.name)).length }));
+
+  return { arms, ruleSetSteps, watchable, traced, notes };
+}
+
+export interface FlowTraceOptions {
+  /**
+   * Add `decisionTraceLevel` as an input. Callers that leave an input out are
+   * refused by MAS, so every caller must then send it (null counts as off).
+   */
+  levelInput: boolean;
+  /** Without the input: the level every call is traced at (1 to 3). */
+  fixedLevel: 1 | 2 | 3;
+  /** Arm reasons keyed by `branchStepId|ref` (lower case); a missing key keeps the current reason. */
+  armReasons: ReadonlyMap<string, string>;
+  /** Variables to write a value row for after each step that writes them. */
+  watch: readonly string[];
+}
+
+export interface FlowTraceContext {
+  /** The decision revision being written, for the decision row's ver. */
+  revisionId: string;
+  /** The shared rule set and the revision every marker uses. */
+  addRow: { id: string; name: string; versionId: string };
+  /**
+   * Rule set ID → the revision its steps use (null: the current one) and the
+   * traced revision they should use. Only steps on `from` are moved.
+   */
+  ruleSetVersions: ReadonlyMap<string, { from: string | null; to: string }>;
+}
+
+export const armKey = (branchStepId: string, ref: string): string => lower(`${branchStepId}|${ref}`);
+
+const mapping = (direction: string, stepTermName: string, targetDecisionTermName: string): StepMapping => ({
+  direction,
+  stepTermName,
+  targetDecisionTermName,
+});
+
+function assignmentStep(name: string, values: Array<[string, string, string]>): Step {
+  return {
+    id: '',
+    type: STEP_ASSIGNMENT,
+    name,
+    assignments: values.map(([variableName, dataType, value]) => ({ id: '', variableName, dataType, value }) as VariableAssignment),
+  };
+}
+
+const markerValues = (kind: string, id: string, ref = '', ver = '', reason = ''): Array<[string, string, string]> => [
+  [KIND, 'string', kind],
+  [ID, 'string', id],
+  [REF, 'string', ref],
+  [VER, 'string', ver],
+  [REASON, 'string', cleanReason(reason)],
+];
+
+function addRowStep(ctx: FlowTraceContext, value?: { name: string; isText: boolean }): Step {
+  return {
+    id: '',
+    type: STEP_RULESET,
+    ruleset: { id: ctx.addRow.id, name: ctx.addRow.name, versionId: ctx.addRow.versionId },
+    mappings: [
+      mapping('inOut', TRACE_OUTPUT, TRACE_OUTPUT),
+      mapping('input', TRACE_LEVEL_INPUT, TRACE_LEVEL_INPUT),
+      mapping('input', KIND, KIND),
+      mapping('input', ID, ID),
+      mapping('input', REF, REF),
+      mapping('input', VER, VER),
+      mapping('input', REASON, REASON),
+      mapping('input', NUM, value && !value.isText ? value.name : NUM),
+      mapping('input', CHR, value?.isText ? value.name : CHR),
+      mapping('output', ROW, ROW),
+    ],
+  };
+}
+
+/** Copy a step list without trace markers, at every depth. */
+function stripMarkers(steps: Step[]): Step[] {
+  const out: Step[] = [];
+  for (const step of steps) {
+    if (isMarker(step)) continue;
+    const s: Step = { ...step };
+    const block = (b: Step['onTrue']): Step['onTrue'] => {
+      if (!b) return b;
+      if (Array.isArray(b)) return stripMarkers(b);
+      if ('steps' in b && Array.isArray(b.steps)) return { ...b, steps: stripMarkers(b.steps) };
+      return isMarker(b as Step) ? { steps: [] } : b;
+    };
+    if (s.branchCases) s.branchCases = s.branchCases.map((c) => ({ ...c, onTrue: block(c.onTrue) }));
+    if (s.defaultCase) s.defaultCase = block(s.defaultCase) as Step['defaultCase'];
+    if (s.abTestCases) s.abTestCases = s.abTestCases.map((c) => ({ ...c, onTrue: block(c.onTrue) }));
+    if (s.onTrue) s.onTrue = block(s.onTrue);
+    if (s.onFalse) s.onFalse = block(s.onFalse);
+    if (s.steps) s.steps = stripMarkers(s.steps);
+    out.push(s);
+  }
+  return out;
+}
+
+/** Put steps at the front of an arm, whatever shape the arm has (none, a block, a list, one step). */
+function prepend(arm: Step['onTrue'] | undefined, add: Step[]): Step['onTrue'] {
+  if (!arm) return { steps: add };
+  if (Array.isArray(arm)) return { steps: [...add, ...arm] };
+  if ('steps' in arm && Array.isArray(arm.steps)) return { ...arm, steps: [...add, ...arm.steps] };
+  return { steps: [...add, arm as Step] };
+}
+
+/**
+ * The decision with its trace: signature terms, start, rule set mappings,
+ * arm markers and value markers. The input is not changed.
+ */
+export function traceFlow(decision: DecisionFlow, options: FlowTraceOptions, ctx: FlowTraceContext): DecisionFlow {
+  const signature = traceSignature(decision.signature ?? [], options.levelInput);
+  const typeOf = new Map(signature.map((v) => [lower(v.name), lower(v.dataType)]));
+  const watch = options.watch.filter((w) => typeOf.has(lower(w)));
+  const existingReasons = new Map(analyseFlow(decision).arms.map((a) => [armKey(a.branchStepId, a.ref), a.reason ?? '']));
+
+  const marker = (arm: ArmInfo): Step[] => {
+    const key = armKey(arm.branchStepId, arm.ref);
+    const reason = options.armReasons.get(key) ?? existingReasons.get(key) ?? '';
+    return [assignmentStep(`Trace: ${arm.branchLabel} › ${arm.armLabel}`, markerValues('branch', arm.branchStepId, arm.ref, '', reason)), addRowStep(ctx)];
+  };
+
+  const instrument = (steps: Step[]): Step[] => {
+    const out: Step[] = [];
+    for (const original of steps) {
+      const step: Step = { ...original };
+      const move = step.ruleset ? ctx.ruleSetVersions.get(step.ruleset.id) : undefined;
+      if (step.ruleset && move && (step.ruleset.versionId ?? null) === move.from) {
+        step.ruleset = { ...step.ruleset, versionId: move.to };
+        const maps = [...(step.mappings ?? [])];
+        const need: StepMapping[] = [
+          mapping('inOut', TRACE_OUTPUT, TRACE_OUTPUT),
+          mapping('input', TRACE_LEVEL_INPUT, TRACE_LEVEL_INPUT),
+          mapping('output', ROW, ROW),
+        ];
+        for (const m of need) if (!maps.some((x) => same(x.stepTermName, m.stepTermName))) maps.push(m);
+        step.mappings = maps;
+      }
+      const arms = armsOf(step);
+      if (step.branchCases?.length) {
+        step.branchCases = step.branchCases.map((c, i) => ({ ...c, onTrue: prepend(instrumentBlock(c.onTrue), marker(arms[i])) }));
+        step.defaultCase = prepend(instrumentBlock(step.defaultCase), marker(arms[arms.length - 1])) as Step['defaultCase'];
+      } else if (step.abTestCases?.length) {
+        step.abTestCases = step.abTestCases.map((c, i) => ({ ...c, onTrue: prepend(instrumentBlock(c.onTrue), marker(arms[i])) }));
+      } else if (step.condition || step.conditionExpression) {
+        step.onTrue = prepend(instrumentBlock(step.onTrue), marker(arms[0]));
+        step.onFalse = prepend(instrumentBlock(step.onFalse), marker(arms[1]));
+      } else if (step.steps?.length) {
+        step.steps = instrument(step.steps);
+      }
+      out.push(step);
+      // A value row after each step that writes a watched variable (branching steps write none).
+      if (!arms.length) {
+        for (const w of watch) {
+          if (!writes(step, w)) continue;
+          const isText = typeOf.get(lower(w)) === 'string';
+          const name = signature.find((v) => same(v.name, w))!.name;
+          out.push(assignmentStep(`Trace: value ${name}`, markerValues('value', name)), addRowStep(ctx, { name, isText }));
+        }
+      }
+    }
+    return out;
+  };
+  const instrumentBlock = (b: Step['onTrue'] | undefined): Step['onTrue'] | undefined => {
+    if (!b) return b;
+    if (Array.isArray(b)) return instrument(b);
+    if ('steps' in b && Array.isArray(b.steps)) return { ...b, steps: instrument(b.steps) };
+    return { steps: instrument([b as Step]) };
+  };
+
+  const start: Array<[string, string, string]> = [
+    [TRACE_OUTPUT, 'dataGrid', EMPTY_GRID],
+    ...markerValues('decision', decision.id, '', ctx.revisionId),
+  ];
+  if (!options.levelInput) start.push([TRACE_LEVEL_INPUT, 'integer', String(options.fixedLevel)]);
+
+  const steps = instrument(stripMarkers(decision.flow?.steps ?? []));
+  return {
+    ...decision,
+    signature,
+    flow: { ...decision.flow, steps: [assignmentStep('Trace: start', start), addRowStep(ctx), ...steps] },
+  };
+}
+
+/** The decision signature with the trace terms: the grid, the level and the helpers as outputs. */
+export function traceSignature(signature: readonly SignatureVar[], levelInput: boolean): SignatureVar[] {
+  const want: Array<Pick<SignatureVar, 'name' | 'dataType' | 'direction'>> = [
+    { name: TRACE_OUTPUT, dataType: 'dataGrid', direction: 'output' },
+    { name: TRACE_LEVEL_INPUT, dataType: 'integer', direction: levelInput ? 'input' : 'none' },
+    { name: KIND, dataType: 'string', direction: 'output' },
+    { name: ID, dataType: 'string', direction: 'output' },
+    { name: REF, dataType: 'string', direction: 'output' },
+    { name: VER, dataType: 'string', direction: 'output' },
+    { name: REASON, dataType: 'string', direction: 'output' },
+    { name: NUM, dataType: 'decimal', direction: 'output' },
+    { name: CHR, dataType: 'string', direction: 'output' },
+    { name: ROW, dataType: 'integer', direction: 'output' },
+  ];
+  const out = signature.map((v): SignatureVar => {
+    const w = want.find((x) => same(x.name, v.name));
+    if (!w) return v;
+    // The grid stays an output (or in/out); the level follows the choice.
+    if (same(w.name, TRACE_LEVEL_INPUT)) return { ...v, dataType: 'integer', direction: w.direction };
+    if (same(w.name, TRACE_OUTPUT)) return { ...v, dataType: 'dataGrid', direction: v.direction === 'inOut' ? 'inOut' : 'output' };
+    return v;
+  });
+  for (const w of want) if (!out.some((v) => same(v.name, w.name))) out.push({ id: '', ...w } as SignatureVar);
+  return out;
+}

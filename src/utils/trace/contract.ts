@@ -41,6 +41,7 @@ export const TRACE_HELPER_VARIABLES = [
   'decisionTraceKind',
   'decisionTraceId',
   'decisionTraceRef',
+  'decisionTraceVer',
   'decisionTraceReason',
   'decisionTraceNum',
   'decisionTraceChr',
