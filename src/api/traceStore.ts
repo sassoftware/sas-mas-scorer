@@ -31,6 +31,13 @@ export interface PairTarget {
   server?: string;
 }
 
+/**
+ * The caslib as the DATA step names it. CAS Management lists the personal
+ * caslib as CASUSER(<user>); in a session it is CASUSER, which is always the
+ * signed-in user's own.
+ */
+export const casLibRef = (caslib: string): string => (/^CASUSER\(.*\)$/i.test(caslib) ? 'CASUSER' : caslib);
+
 /** The longest base name: base + _SETTINGS must still be a SAS name (32 characters). */
 export const MAX_BASE_LENGTH = 32 - SETTINGS_SUFFIX.length;
 

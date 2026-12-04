@@ -88,7 +88,10 @@ export interface TraceBatch {
   key: string;
   sourceURI: string;
   decisionId: string;
+  /** The module that scored the batch; for records read from a table, the table. */
   moduleName: string;
+  /** Records read from a CAS table (Load traces from a table), not scored here. */
+  fromTable?: boolean;
   /** The module and step that scored the batch, for saving records as scenarios. */
   moduleId?: string;
   stepId?: string;

@@ -731,8 +731,13 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
 
       {traceBatch && (
         <p className="flow-detail__loading-hint" role="note">
-          Showing revision {flow.majorRevision}.{flow.minorRevision}, the one the module {traceBatch.moduleName} was
-          published from, with {traceBatch.source}.{' '}
+          Showing revision {flow.majorRevision}.{flow.minorRevision}
+          {!traceBatch.fromTable
+            ? `, the one the module ${traceBatch.moduleName} was published from`
+            : traceBatch.sourceURI.includes('/revisions/')
+              ? ', the one the records name'
+              : ''}
+          , with {traceBatch.source}.{' '}
           <button type="button" className="trace-pop__link" onClick={closeBatch}>Close the batch</button>
         </p>
       )}

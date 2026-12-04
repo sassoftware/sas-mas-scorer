@@ -186,8 +186,9 @@ export async function maskTraceRows(
         }
       }
     }
-    if (policy.reasons === 'omit' && next.reason !== null) {
-      next = { ...next, reason: null };
+    // A rule's reason and its figure (num/chr) can quote any value, masked or not.
+    if (policy.reasons === 'omit' && next.kind !== 'value' && (next.reason !== null || next.num !== null || next.chr !== null)) {
+      next = { ...next, reason: null, num: null, chr: null };
       changed.add('reason');
     }
     out.push(next);

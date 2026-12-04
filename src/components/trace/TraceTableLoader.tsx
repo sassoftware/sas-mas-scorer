@@ -16,6 +16,7 @@ import { Button } from '../common/Button';
 import { Alert } from '../common/Alert';
 import { useCasCatalog } from '../../hooks/useCasCatalog';
 import { getCasTables, type CasTableInfo } from '../../api/cas';
+import { getDecisionRevisionLabels } from '../../api/decisions';
 import { countValues, fetchTableRows, readTableColumns, type TableRef, type ValueCount } from '../../api/traceTable';
 import { detectLayout, mappedColumns, rowToRecord, type ColumnMapping, type TableColumn, type TableLayout } from '../../utils/trace/tableLayout';
 import { saveTraceBatch, type TraceBatchRecord } from '../../utils/trace/playerStore';
@@ -58,10 +59,28 @@ export const TraceTableLoader: React.FC<TraceTableLoaderProps> = ({ decisionId, 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const [revisionLabels, setRevisionLabels] = useState<Map<string, string>>(new Map());
+
+  useEffect(() => {
+    let active = true;
+    getDecisionRevisionLabels(decisionId)
+      .then((m) => active && setRevisionLabels(m))
+      .catch(() => undefined); // the IDs are shown instead
+    return () => { active = false; };
+  }, [decisionId]);
+  const versionText = (v: string): string =>
+    !v ? '(none)' : revisionLabels.has(v) ? `revision ${revisionLabels.get(v)}` : `${v} (not a revision of this decision)`;
 
   useEffect(() => {
     if (!server && servers.length > 0) setServer(servers[0].name);
   }, [servers, server]);
+
+  // The personal caslib first, where Save scored records puts tables by default.
+  useEffect(() => {
+    if (caslib || caslibs.length === 0) return;
+    const own = caslibs.find((c) => /^CASUSER(\(.*\))?$/i.test(c.name));
+    if (own) setCaslib(own.name);
+  }, [caslibs, caslib]);
 
   const ref: TableRef | null = useMemo(() => (caslib && table ? { server: server || undefined, caslib, name: table } : null), [server, caslib, table]);
 
@@ -167,6 +186,7 @@ export const TraceTableLoader: React.FC<TraceTableLoaderProps> = ({ decisionId, 
         sourceURI: version ? `/decisions/flows/${decisionId}/revisions/${version}` : `/decisions/flows/${decisionId}`,
         decisionId,
         moduleName: table,
+        fromTable: true,
         at: Date.now(),
         source,
         records,
@@ -280,7 +300,7 @@ export const TraceTableLoader: React.FC<TraceTableLoaderProps> = ({ decisionId, 
                 <label className="cas-upload-dialog__label" htmlFor="ttl-ver">Decision version</label>
                 <select id="ttl-ver" className="sas-input" value={version} onChange={(e) => setVersion(e.target.value)} disabled={busy}>
                   {versions.map((v) => (
-                    <option key={v.value} value={v.value}>{v.value || '(none)'}: {v.count.toLocaleString()} record{v.count === 1 ? '' : 's'}</option>
+                    <option key={v.value} value={v.value}>{versionText(v.value)}: {v.count.toLocaleString()} record{v.count === 1 ? '' : 's'}</option>
                   ))}
                 </select>
                 <span className="cas-upload-dialog__hint">

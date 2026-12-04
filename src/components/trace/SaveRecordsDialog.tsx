@@ -18,6 +18,7 @@ import {
   checkTarget,
   ColumnMismatchError,
   MAX_BASE_LENGTH,
+  casLibRef,
   purgeOlder,
   readPolicy,
   writeStoredPair,
@@ -61,8 +62,10 @@ interface Variable {
   where: string;
 }
 
-const defaultBase = (moduleName: string): string =>
-  `${moduleName.replace(/[^A-Za-z0-9_]/g, '_').replace(/^[^A-Za-z_]+/, '')}_REC`.slice(0, MAX_BASE_LENGTH).toUpperCase() || 'SCORED_REC';
+const defaultBase = (moduleName: string): string => {
+  const stem = moduleName.replace(/[^A-Za-z0-9_]/g, '_').replace(/^[^A-Za-z_]+/, '').slice(0, MAX_BASE_LENGTH - 4).replace(/_+$/, '');
+  return stem ? `${stem}_REC`.toUpperCase() : 'SCORED_REC';
+};
 
 type Existing = { state: 'idle' | 'checking' } | { state: 'found'; policy: RecordPolicy } | { state: 'none' } | { state: 'error'; message: string };
 
@@ -88,7 +91,7 @@ export const SaveRecordsDialog: React.FC<SaveRecordsDialogProps> = ({ records, s
     setCaslib(caslibs.find((c) => c.name.toUpperCase() === 'CASUSER')?.name ?? caslibs[0].name);
   }, [caslibs, caslib]);
 
-  const target: PairTarget = useMemo(() => ({ server: server || undefined, caslib, base }), [server, caslib, base]);
+  const target: PairTarget = useMemo(() => ({ server: server || undefined, caslib: casLibRef(caslib), base }), [server, caslib, base]);
   const targetProblem = caslib ? checkTarget(target) : null;
 
   // A table that exists brings its rules.
@@ -371,8 +374,13 @@ export const SaveRecordsDialog: React.FC<SaveRecordsDialogProps> = ({ records, s
             </div>
             <label className="cas-upload-dialog__checkbox-label">
               <input type="checkbox" checked={policy.reasons === 'omit'} onChange={(e) => setPolicy({ ...policy, reasons: e.target.checked ? 'omit' : 'keep' })} disabled={busy} />
-              <span>Leave out the reasons (a reason can quote a value)</span>
+              <span>Leave out the reasons and the figures of rules and branches</span>
             </label>
+            {policy.reasons === 'keep' && Object.values(policy.masks).some((m) => m.kind !== 'keep') && (
+              <p className="cas-upload-dialog__hint">
+                Reasons and figures are kept as written: a rule whose reason or figure quotes a masked variable stores that value as it is.
+              </p>
+            )}
           </fieldset>
 
           <fieldset className="save-records__group">
