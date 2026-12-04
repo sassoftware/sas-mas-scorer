@@ -34,6 +34,8 @@ interface BatchResultsProps {
   onClear: () => void;
   onDownload: () => void;
   onUploadToCas?: () => void;
+  /** Saves the traced records to the stored records pair in CAS; shown when rows carry a trace. */
+  onSaveRecords?: () => void;
   onSaveAsScenarios?: (selectedIndices: number[]) => void;
   /** Re-runs only the failed rows; the button shows when there are any. */
   onRetryFailed?: () => void;
@@ -198,6 +200,7 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
   onClear,
   onDownload,
   onUploadToCas,
+  onSaveRecords,
   onSaveAsScenarios,
   onRetryFailed,
   retryDisabled = false,
@@ -528,6 +531,16 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
                 title="Open the decision with every traced row drawn on it: how the records moved, their paths and the rules that fired"
               >
                 Flow of records
+              </Button>
+            )}
+            {traced && onSaveRecords && (
+              <Button
+                variant="secondary"
+                size="small"
+                onClick={onSaveRecords}
+                title="Store the records and their traces in CAS, with masks, drop rules and a keep-for period"
+              >
+                Save scored records
               </Button>
             )}
             {onUploadToCas && (

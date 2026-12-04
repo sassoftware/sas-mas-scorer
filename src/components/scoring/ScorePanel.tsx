@@ -31,6 +31,7 @@ import {
   sleep,
 } from './batchRunner';
 import { CasUploadDialog } from './CasUploadDialog';
+import { SaveRecordsDialog } from '../trace/SaveRecordsDialog';
 import { SaveScenarioDialog } from './SaveScenarioDialog';
 import { SaveBatchScenariosDialog } from './SaveBatchScenariosDialog';
 import { SaveTestDialog } from './SaveTestDialog';
@@ -171,6 +172,7 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
   // Parallel requests of each mode's last run, reused by "Retry failed rows"
   const lastConcurrencyRef = useRef<Record<BatchMode, number>>({ batch: 2, casTable: 2 });
   const [showCasUpload, setShowCasUpload] = useState(false);
+  const [saveRecordsMode, setSaveRecordsMode] = useState<BatchMode | null>(null);
   const [showSaveScenario, setShowSaveScenario] = useState(false);
   const [showLoadScenario, setShowLoadScenario] = useState(false);
   const [showBatchScenarios, setShowBatchScenarios] = useState(false);
@@ -1912,6 +1914,7 @@ title;`;
                 onClear={handleClearBatchResults}
                 onDownload={handleDownloadResults}
                 onUploadToCas={() => setShowCasUpload(true)}
+                onSaveRecords={decisionIdOfSource ? () => setSaveRecordsMode('batch') : undefined}
                 onSaveAsScenarios={moduleType === 'Decision' && sourceURI ? handleSaveAsScenarios : undefined}
               />
             )}
@@ -1956,6 +1959,7 @@ title;`;
                 onClear={handleClearBatchResults}
                 onDownload={handleDownloadResults}
                 onUploadToCas={() => setShowCasUpload(true)}
+                onSaveRecords={decisionIdOfSource ? () => setSaveRecordsMode('casTable') : undefined}
                 onSaveAsScenarios={moduleType === 'Decision' && sourceURI ? handleSaveAsScenarios : undefined}
               />
             )}
@@ -1970,6 +1974,24 @@ title;`;
           rowCount={batchResults.length}
           defaultTableName={`${module.name}_${step.id}_results`.replace(/[^a-zA-Z0-9_]/g, '_')}
           onClose={() => setShowCasUpload(false)}
+        />
+      )}
+
+      {saveRecordsMode && sourceURI && (
+        <SaveRecordsDialog
+          records={batchRuns[saveRecordsMode].results.map(r => ({
+            row: r.rowIndex + 1,
+            inputs: r.input,
+            outputs: r.output?.outputs ?? null,
+            error: r.error,
+            expected: r.expected,
+            runtimeMs: r.executionTime,
+          }))}
+          sourceURI={sourceURI}
+          moduleName={module.name}
+          inputs={step.inputs ?? []}
+          outputs={step.outputs ?? []}
+          onClose={() => setSaveRecordsMode(null)}
         />
       )}
 

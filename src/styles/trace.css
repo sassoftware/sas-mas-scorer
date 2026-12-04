@@ -1223,3 +1223,59 @@
   margin: 0;
   font-weight: var(--font-weight-semibold);
 }
+
+/* Save scored records */
+.save-records__target {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-3);
+}
+
+.save-records__group {
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.save-records__group legend {
+  font-weight: var(--font-weight-bold);
+  padding: 0 var(--space-1);
+}
+
+.save-records__masks {
+  max-height: 16rem;
+  overflow: auto;
+}
+
+.save-records__rule,
+.save-records__band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.save-records__band {
+  margin-top: var(--space-1);
+}
+
+.save-records__inline {
+  width: auto;
+  min-width: 9rem;
+}
+
+.save-records__number {
+  width: 6rem;
+}
+
+.save-records__facts {
+  margin: var(--space-3) 0 0;
+  padding-left: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}

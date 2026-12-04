@@ -21,6 +21,7 @@ import TracePlayer from '../trace/TracePlayer';
 import TracePopulation, { type RecordSelection, type RuleSetCoverageInput } from '../trace/TracePopulation';
 import RecordsDialog from '../trace/RecordsDialog';
 import TraceGeneratorDialog from '../trace/TraceGeneratorDialog';
+import { TraceTableLoader } from '../trace/TraceTableLoader';
 import TraceScenarioSave from '../trace/TraceScenarioSave';
 import { subscribeRequestCache } from '../../api/requestCache';
 import { collectCustomObjectUris, collectRuleSetIds, collectSubDecisionUris, extractSteps } from '../../utils/classify';
@@ -156,6 +157,8 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
   const [showWorkflowHistory, setShowWorkflowHistory] = useState(false);
   // The trace generator
   const [showTraceGenerator, setShowTraceGenerator] = useState(false);
+  // Traces stored in a CAS table
+  const [showTraceLoader, setShowTraceLoader] = useState(false);
   // Nodes decision tracing added are left out of the drawing unless asked for.
   const [showTraceSteps, setShowTraceSteps] = useState(() => {
     try {
@@ -689,6 +692,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
         ruleSetCache={ruleSetCache}
         onShowWorkflowHistory={() => setShowWorkflowHistory(true)}
         onAddTracing={ranSource ? undefined : () => setShowTraceGenerator(true)}
+        onLoadTraces={traceKey ? undefined : () => setShowTraceLoader(true)}
         tracedVariable={tracedVariable}
         onTraceVariable={handleTraceVariable}
       />
@@ -889,6 +893,23 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
           onClose={() => setShowWorkflowHistory(false)}
         />
       )}
+      {showTraceLoader && flow && (
+        <TraceTableLoader
+          decisionId={id}
+          shownRevisionLabel={`${flow.majorRevision}.${flow.minorRevision}`}
+          onClose={() => setShowTraceLoader(false)}
+          onLoaded={(key) => {
+            setShowTraceLoader(false);
+            setSearchParams((prev) => {
+              const next = new URLSearchParams(prev);
+              next.delete('trace');
+              next.set('batch', key);
+              return next;
+            });
+          }}
+        />
+      )}
+
       {showTraceGenerator && flow && (
         <TraceGeneratorDialog
           decisionId={flow.id}
