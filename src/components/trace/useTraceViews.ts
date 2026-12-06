@@ -12,7 +12,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { getRuleSetBundle, getRuleSetRevisionBundle, type RuleSetBundle } from '../../api/rulesets';
 import { findTraceValue, parseTrace } from '../../utils/trace/contract';
 import { isMarkerRuleSet, replayTrace, type FlowGraph, type ReplayResult } from '../../utils/trace/replay';
-import { isTraceOnlyRule } from '../../utils/trace/generator';
+import { isOrRule, isTraceOnlyRule } from '../../utils/trace/generator';
 import { explainReplay } from '../../utils/trace/explain';
 import { loadRuleSetRevisions } from '../../utils/trace/loadTrace';
 import { buildFrames, type PlayFrame } from '../../utils/trace/player';
@@ -56,7 +56,8 @@ export function traceSourceOf(outputs: ReadonlyArray<{ name: string; value: unkn
  * for rule coverage, and the same versions' bundles for the Sankey views and
  * the funnel. A rule set used by several nodes is counted once; rules that
  * only write trace rows are not rules under test, and a rule set made of
- * nothing else is a hand-made trace step.
+ * nothing else is a hand-made trace step. An OR rule is counted as the rule
+ * above it, whose actions its matches run.
  */
 export function useCoverageRuleSets(
   graph: FlowGraph | null,
@@ -93,7 +94,7 @@ export function useCoverageRuleSets(
           .map((b, i) => {
             const r = results[i];
             if (r.status !== 'fulfilled') return b;
-            const real = r.value.rules.filter((x) => !isTraceOnlyRule(x));
+            const real = r.value.rules.filter((x) => !isTraceOnlyRule(x) && !isOrRule(x));
             return real.length === 0 && r.value.rules.length > 0 ? null : { ...b, rules: [...new Set(real.map((x) => x.name))] };
           })
           .filter((b): b is RuleSetCoverageInput => b !== null),

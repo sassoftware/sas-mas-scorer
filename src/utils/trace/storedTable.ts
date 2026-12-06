@@ -177,7 +177,7 @@ function placeRows(replay: ReplayResult): Map<number, { nodeId: string; nodeName
       at(s.ruleset.row, s.label);
       for (const r of s.ruleset.rules) at(r, r.id);
     }
-    if (s.branch) at(s.branch.row, s.label);
+    if (s.branch && !s.branch.inferred) at(s.branch.row, s.label);
     for (const v of s.values) at(v, v.id);
     for (const p of s.points) at(p, p.id);
   }

@@ -45,8 +45,6 @@ interface LoadScenarioDialogProps {
   signature: DecisionSignatureVariable[];
   /** Fill the form with a scenario (replacing it); `run` also executes it. */
   onLoad: (scenario: ScenarioSelection, options?: { run?: boolean }) => void;
-  /** The decision's trace level input and the level picked: sent with every scenario of "Run all". */
-  traceLevel?: { name: string; level: number } | null;
   /** Open the runs on the flow, when they return a decision trace. */
   onShowFlow?: (records: TraceBatchRecord[], source: string) => void;
   onClose: () => void;
@@ -90,7 +88,6 @@ export const LoadScenarioDialog: React.FC<LoadScenarioDialogProps> = ({
   step,
   signature,
   onLoad,
-  traceLevel = null,
   onShowFlow,
   onClose,
 }) => {
@@ -180,8 +177,7 @@ export const LoadScenarioDialog: React.FC<LoadScenarioDialogProps> = ({
       // Scoring without some of its inputs is not the run the scenario describes
       const mismatch = scenarioMismatch(loaded, step.id);
       if (mismatch) return { scenario, status: 'error', loaded, error: `Not run. ${mismatch}` };
-      // The trace level picked on the Execute page applies to these runs too.
-      const sent = traceLevel ? { ...loaded.values, [traceLevel.name]: traceLevel.level } : loaded.values;
+      const sent = loaded.values;
       const output = await executeStep(moduleId, step.id, buildStepInput(step, sent), { signal });
       const checks = checkOutputs(output.outputs, loaded.expected);
       const status: RunStatus = checks.failed > 0 ? 'fail' : checks.passed > 0 ? 'pass' : 'none';
@@ -195,7 +191,7 @@ export const LoadScenarioDialog: React.FC<LoadScenarioDialogProps> = ({
         error: err instanceof Error ? err.message : 'Failed to run the scenario',
       };
     }
-  }, [loadScenario, moduleId, step, traceLevel]);
+  }, [loadScenario, moduleId, step]);
 
   const handleRunAll = useCallback(async () => {
     const list = shown;

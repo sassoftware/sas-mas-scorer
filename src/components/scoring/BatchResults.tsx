@@ -50,6 +50,11 @@ interface BatchResultsProps {
   trace?: BatchTrace | null;
   onShowFlow?: () => void;
   onReplayRow?: (index: number) => void;
+  /**
+   * The traced rows as a Sankey, with records played through it: shown in
+   * place of the table when the Sankey view is picked.
+   */
+  sankey?: React.ReactNode;
 }
 
 // Rows rendered per page. `results` stays whole (CSV export, upload and
@@ -60,6 +65,9 @@ const DEFAULT_PAGE_SIZE = 100;
 
 // Error groups listed before "Show all"
 const ERROR_GROUPS_SHOWN = 5;
+
+/** Text longer than this is cut to a few lines in the table. */
+const LONG_TEXT = 120;
 
 type StatusFilter = 'all' | 'succeeded' | 'failed' | 'mismatched';
 type SortDir = 'asc' | 'desc';
@@ -208,8 +216,11 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
   trace,
   onShowFlow,
   onReplayRow,
+  sankey,
 }) => {
   const traced = !!trace?.traced;
+  const [shownAs, setShownAs] = useState<'table' | 'sankey'>('table');
+  const showSankey = shownAs === 'sankey' && !!sankey;
   const uid = useId();
   const rowButtonId = (index: number) => `${uid}-row-${index}`;
 
@@ -469,8 +480,9 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
         .map(v => (typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v)))
         .join(', ');
     }
-    if (typeof value === 'object') return JSON.stringify(value);
-    return String(value);
+    const text = typeof value === 'object' ? JSON.stringify(value) : String(value);
+    // Long text is cut to a few lines; the row's details show it all.
+    return text.length > LONG_TEXT ? <span className="batch-results__long" title={text}>{text}</span> : text;
   };
 
   const activeGroup = groupFilter !== null ? errorGroups.find(g => g.key === groupFilter) : undefined;
@@ -715,6 +727,24 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
           </div>
         )}
 
+        {sankey && (
+          <div className="batch-results__views" role="group" aria-label="Show the results as">
+            {([['table', 'Table'], ['sankey', 'Sankey']] as const).map(([id, text]) => (
+              <button
+                key={id}
+                type="button"
+                className={`batch-results__chip${shownAs === id ? ' batch-results__chip--active' : ''}`}
+                aria-pressed={shownAs === id}
+                onClick={() => setShownAs(id)}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {showSankey ? sankey : (
+        <>
         {/* Filter by status */}
         <div className="batch-results__toolbar">
           <div className="batch-results__chips" role="group" aria-label="Show rows by status">
@@ -971,6 +1001,8 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
               setPage(1);
             }}
           />
+        )}
+        </>
         )}
       </CardBody>
       {gridModal && (

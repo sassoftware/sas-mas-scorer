@@ -13,11 +13,47 @@ export interface SankeySelection {
   nodeId: string | null;
 }
 
+/** A record played through the diagram. */
+export interface SankeyHighlight {
+  record: number;
+  /** Flow nodes the player has passed, up to and including the current one. */
+  visited: ReadonlySet<string>;
+  /** The player is at the end of the path: all of it shows as reached. */
+  done: boolean;
+}
+
 interface SankeyDiagramProps {
   model: SankeyModel;
   /** What the diagram shows, for screen readers. */
   label: string;
   onSelect: (selection: SankeySelection) => void;
+  highlight?: SankeyHighlight | null;
+}
+
+/**
+ * The record's way through the diagram: the nodes and links it passed, the
+ * ones the player has reached, and the node it is at. A node stands for flow
+ * nodes (none for an outcome or a rule); it is reached once the player has
+ * passed one of them, or a node after it. Views whose nodes stand for no flow
+ * node show the whole way as reached.
+ */
+export function highlightPath(model: SankeyModel, h: SankeyHighlight) {
+  const path = model.nodes.filter((n) => n.records.includes(h.record)).sort((a, b) => a.column - b.column);
+  const mapped = path.some((n) => n.flowNodeIds.length > 0);
+  let upTo = path.length - 1;
+  if (!h.done && mapped) {
+    upTo = 0;
+    path.forEach((n, i) => {
+      if (n.flowNodeIds.some((id) => h.visited.has(id))) upTo = i;
+    });
+  }
+  const reached = new Set(path.slice(0, upTo + 1).map((n) => n.id));
+  return {
+    onPath: new Set(path.map((n) => n.id)),
+    reached,
+    current: path[upTo]?.id ?? null,
+    links: new Set(model.links.filter((l) => l.records.includes(h.record)).map((l) => l.id)),
+  };
 }
 
 const NODE_W = 12;
@@ -108,7 +144,7 @@ const clip = (text: string, room: number): string => {
  * links as wide. Every node and link can be focused and opens its records;
  * the same figures are also available as a table.
  */
-export const SankeyDiagram: React.FC<SankeyDiagramProps> = ({ model, label, onSelect }) => {
+export const SankeyDiagram: React.FC<SankeyDiagramProps> = ({ model, label, onSelect, highlight }) => {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(900);
   const [asTable, setAsTable] = useState(false);
@@ -125,6 +161,7 @@ export const SankeyDiagram: React.FC<SankeyDiagramProps> = ({ model, label, onSe
   const lay = useMemo(() => layout(model, width), [model, width]);
   const byId = useMemo(() => new Map(lay.nodes.map((n) => [n.id, n])), [lay]);
   const total = model.total;
+  const lit = useMemo(() => (highlight ? highlightPath(model, highlight) : null), [model, highlight]);
 
   const nodeText = (n: SankeyNode) => `${n.label}: ${n.records.length.toLocaleString()} record${n.records.length === 1 ? '' : 's'}, ${pct(n.records.length, total)}`;
   const linkText = (l: SankeyLink) =>
@@ -205,12 +242,19 @@ export const SankeyDiagram: React.FC<SankeyDiagramProps> = ({ model, label, onSe
               {lay.links.map((l) => {
                 const mid = (l.x0 + l.x1) / 2;
                 const active = hover?.id === l.id || hover?.id === l.source || hover?.id === l.target;
+                const play = !lit
+                  ? ''
+                  : !lit.links.has(l.id)
+                    ? ' trace-sankey__link--off'
+                    : lit.reached.has(l.target)
+                      ? ' trace-sankey__link--reached'
+                      : ' trace-sankey__link--ahead';
                 return (
                   <path
                     key={l.id}
                     d={`M${l.x0},${l.y0} C${mid},${l.y0} ${mid},${l.y1} ${l.x1},${l.y1}`}
                     strokeWidth={l.w}
-                    className={`trace-sankey__link${active ? ' trace-sankey__link--active' : ''}`}
+                    className={`trace-sankey__link${active ? ' trace-sankey__link--active' : ''}${play}`}
                     tabIndex={0}
                     role="button"
                     aria-label={`${linkText(l)}. Show records.`}
@@ -226,23 +270,28 @@ export const SankeyDiagram: React.FC<SankeyDiagramProps> = ({ model, label, onSe
             <g>
               {lay.nodes.map((n) => {
                 const room = n.column === lay.columns - 1 ? LABEL_ROOM - 8 : lay.span - NODE_W - 10;
+                const isNow = lit?.current === n.id;
+                const play = !lit ? '' : !lit.onPath.has(n.id) ? ' trace-sankey__node--off' : isNow ? ' trace-sankey__node--now' : '';
                 return (
                   <g
                     key={n.id}
-                    className={`trace-sankey__node trace-sankey__node--${n.tone}`}
+                    className={`trace-sankey__node trace-sankey__node--${n.tone}${play}`}
                     tabIndex={0}
                     role="button"
-                    aria-label={`${nodeText(n)}. Show records.`}
+                    aria-current={isNow ? 'step' : undefined}
+                    aria-label={`${isNow ? 'Now: ' : ''}${nodeText(n)}. Show records.`}
                     onClick={() => selectNode(n)}
                     onKeyDown={(e) => onKey(e, () => selectNode(n))}
                     onMouseMove={(e) => show(e, n.id, nodeText(n))}
                     onFocus={(e) => show(e, n.id, nodeText(n))}
                     onBlur={() => setHover(null)}
                   >
+                    {isNow && <rect className="trace-sankey__now" x={n.x - 4} y={n.y - 4} width={NODE_W + 8} height={n.h + 8} rx={4} />}
                     <rect x={n.x} y={n.y} width={NODE_W} height={n.h} rx={2} fill={nodeColour(n)} />
                     <rect className="trace-sankey__hit" x={n.x - 4} y={n.y - 4} width={NODE_W + 8 + Math.min(room, n.label.length * CHAR_W + 70)} height={Math.max(n.h, 14) + 8} />
                     <text x={n.x + NODE_W + 6} y={n.y + n.h / 2} dominantBaseline="middle" className="trace-sankey__label">
-                      <tspan>{clip(n.label, room - 64)}</tspan>
+                      {isNow && <tspan className="trace-sankey__now-tag">Now · </tspan>}
+                      <tspan>{clip(n.label, room - (isNow ? 104 : 64))}</tspan>
                       <tspan className="trace-sankey__count"> {n.records.length.toLocaleString()} · {pct(n.records.length, total)}</tspan>
                     </text>
                   </g>

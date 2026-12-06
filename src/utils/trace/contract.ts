@@ -29,7 +29,11 @@ import { isDatagrid, parseDatagrid } from '../datagrid';
 
 /** The output that carries the trace. */
 export const TRACE_OUTPUT = 'decisionTrace';
-/** The optional integer input that sets how much is traced. */
+/**
+ * The variable that holds how much is traced. A decision keeps it at the
+ * level chosen when tracing was added; decisions traced by earlier builds
+ * take it as an input.
+ */
 export const TRACE_LEVEL_INPUT = 'decisionTraceLevel';
 
 /**
@@ -52,15 +56,6 @@ export type TraceColumn = (typeof TRACE_COLUMNS)[number];
 
 export const TRACE_ROW_KINDS = ['decision', 'ruleset', 'rule', 'branch', 'value', 'point'] as const;
 export type TraceRowKind = (typeof TRACE_ROW_KINDS)[number];
-
-/** Trace levels, as the optional level input takes them. */
-export const TRACE_LEVELS = [
-  { value: 0, label: 'Off', detail: 'No rows' },
-  { value: 1, label: 'Rules', detail: 'Rule sets and the rules that fired' },
-  { value: 2, label: 'Branches', detail: 'Rules, plus the branch each record took' },
-  { value: 3, label: 'Full', detail: 'Branches, plus watched values' },
-] as const;
-export const DEFAULT_TRACE_LEVEL = 3;
 
 export interface TraceRow {
   /** Position in the grid, from 0. */
@@ -93,7 +88,7 @@ const lower = (s: string): string => s.toLowerCase();
 /** True for a name that is the trace output, in any case. */
 export const isTraceOutputName = (name: string): boolean => lower(name) === lower(TRACE_OUTPUT);
 
-/** True for the optional trace level input, in any case. */
+/** True for the trace level variable, in any case. */
 export const isTraceLevelInputName = (name: string): boolean => lower(name) === lower(TRACE_LEVEL_INPUT);
 
 const HELPERS = new Set(TRACE_HELPER_VARIABLES.map(lower));

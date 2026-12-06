@@ -11,7 +11,7 @@
 import { getSasViyaUrl } from '../../config';
 import { registerViewCache } from '../viewCaches';
 import { ruleFireKey, type TraceAggregate } from './aggregate';
-import { isMarkerNode, type FlowGraph } from './replay';
+import { isMarkerNode, traceNodeLabel, type FlowGraph } from './replay';
 
 export interface RuleSetCoverageSource {
   nodeId: string;
@@ -62,7 +62,7 @@ export function coverageReport(graph: FlowGraph, agg: TraceAggregate, ruleSets: 
     return { ...rs, fired, never };
   });
 
-  const labelOf = new Map(graph.nodes.map((n) => [n.id, n.data.label]));
+  const labelOf = new Map(graph.nodes.map((n) => [n.id, traceNodeLabel(n.data)]));
   // A walk that stops leaves what came after it unknown, not untaken.
   const someStop = agg.paths.some((p) => p.status === 'stopped');
   const branches: BranchCoverage[] = graph.nodes
@@ -76,7 +76,7 @@ export function coverageReport(graph: FlowGraph, agg: TraceAggregate, ruleSets: 
       }));
       const reached = agg.nodeRecords.get(n.id)?.length ?? 0;
       const traced = reached > 0 ? arms.some((a) => a.records > 0) : !someStop;
-      return { nodeId: n.id, label: n.data.label, reached, traced, arms };
+      return { nodeId: n.id, label: traceNodeLabel(n.data), reached, traced, arms };
     })
     .filter((b) => b.arms.length > 1);
 

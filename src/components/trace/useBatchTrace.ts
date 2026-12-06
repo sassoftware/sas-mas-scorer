@@ -15,6 +15,8 @@ export interface BatchTrace {
   /** True when at least one row returned a decision trace. */
   traced: boolean;
   aggregate: TraceAggregate | null;
+  /** The decision revision's graph the paths were replayed on. */
+  graph: FlowGraph | null;
   loading: boolean;
   /** The decision revision could not be read; paths are not available. */
   error: string | null;
@@ -57,5 +59,6 @@ export function useBatchTrace(sourceURI: string | null, results: readonly Scored
     [traced, graph, sourceURI, rows],
   );
 
-  return { traced, aggregate, loading, error };
+  const shownGraph = graph && graph.source === sourceURI ? graph.graph : null;
+  return { traced, aggregate, graph: shownGraph, loading, error };
 }

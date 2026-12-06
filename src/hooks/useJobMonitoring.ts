@@ -1,6 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { nameContains } from '../utils/searchFilter';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   getRunningJobs,
@@ -317,9 +318,10 @@ const buildCompletedFilter = (
   search: string,
   stateFilter: CompletedStateFilter
 ): string | undefined => {
-  const escapedSearch = search.trim().replace(/'/g, "''");
   const clauses: string[] = [];
-  if (escapedSearch) clauses.push(`contains(name,'${escapedSearch}')`);
+  // Job Execution compares text with case: the common spellings are asked for.
+  const byName = nameContains(search);
+  if (byName) clauses.push(byName);
   if (stateFilter !== 'all') clauses.push(`eq(state,'${stateFilter}')`);
   if (clauses.length === 0) return undefined;
   if (clauses.length === 1) return clauses[0];

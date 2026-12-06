@@ -45,15 +45,14 @@ import { DataGridParamInfo } from './DataGridInputModal';
 import { coerceDatagridValue } from '../../utils/datagrid';
 import { saveTextFile } from '../../utils/download';
 import { checkRow, formatCheckValue, hasExpectation } from '../../utils/expectedValues';
-import { findTraceValue, isTraceLevelInputName, isTraceOutputName, isTraceHelperName } from '../../utils/trace/contract';
-import { readTraceLevel, writeTraceLevel } from '../../utils/trace/levelPreference';
-import { TraceLevelPicker } from '../trace/TraceLevelPicker';
+import { findTraceValue, isTraceOutputName, isTraceHelperName } from '../../utils/trace/contract';
 import { TracePanel } from '../trace/TracePanel';
 import { saveTraceBatch, saveTraceRun, type TraceBatch, type TraceBatchRecord, type TraceRun } from '../../utils/trace/playerStore';
 import { useBatchTrace } from '../trace/useBatchTrace';
 
 // The trace views under the results; they bring the diagram library, so they load when first shown.
 const TraceWorkbench = lazy(() => import('../trace/TraceWorkbench'));
+const BatchSankey = lazy(() => import('../trace/BatchSankey'));
 
 interface ScorePanelProps {
   module: Module;
@@ -113,22 +112,7 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
   // step's run history (both in this browser tab only; see scoringSession.ts)
   const sessionKey = useMemo(() => scoringSessionKey(module.id, step.id), [module.id, step.id]);
   const inputNames = useMemo(() => (step.inputs ?? []).map(p => p.name), [step.inputs]);
-  // A traced decision's level input is set by the trace picker, not the form,
-  // and sent with every Single Execution run.
-  const traceLevelParam = useMemo(
-    () => (step.inputs ?? []).find(p => isTraceLevelInputName(p.name)) ?? null,
-    [step.inputs]
-  );
-  const formParameters = useMemo(
-    () => (step.inputs ?? []).filter(p => p !== traceLevelParam),
-    [step.inputs, traceLevelParam]
-  );
-  const [traceLevel, setTraceLevel] = useState(() => readTraceLevel(module.id));
-  useEffect(() => setTraceLevel(readTraceLevel(module.id)), [module.id]);
-  const handleTraceLevel = useCallback((level: number) => {
-    setTraceLevel(level);
-    writeTraceLevel(module.id, level);
-  }, [module.id]);
+  const formParameters = useMemo(() => step.inputs ?? [], [step.inputs]);
   const {
     values: inputValues,
     setValues: setInputValues,
@@ -341,7 +325,7 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
   // history (under the step it ran on, even if the user has moved on)
   const runValues = useCallback(async (values: Record<string, unknown>) => {
     const runKey = sessionKey;
-    const sent = traceLevelParam ? { ...values, [traceLevelParam.name]: traceLevel } : { ...values };
+    const sent = { ...values };
     const at = Date.now();
     const start = performance.now();
     try {
@@ -364,7 +348,7 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
         error: err instanceof Error ? err.message : 'Execution failed',
       }, runKey);
     }
-  }, [sessionKey, step, executeWithValues, recordRun, traceLevelParam, traceLevel]);
+  }, [sessionKey, step, executeWithValues, recordRun]);
 
   const handleExecute = useCallback(() => runValues(inputValues), [runValues, inputValues]);
 
@@ -600,10 +584,7 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
     onRetry?: () => void,
     expected?: Record<string, unknown>
   ): Promise<BatchResult | undefined> => {
-    // The trace level comes from the picker, not the file or table: it is not mapped.
-    const input = normalizeDatagridInputs(
-      traceLevelParam ? { ...rawInput, [traceLevelParam.name]: traceLevel } : rawInput
-    );
+    const input = normalizeDatagridInputs(rawInput);
     let retries = 0;
 
     for (;;) {
@@ -647,7 +628,7 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
         };
       }
     }
-  }, [module.id, step, normalizeDatagridInputs, traceLevelParam, traceLevel]);
+  }, [module.id, step, normalizeDatagridInputs]);
 
   // The worker pool shared by a fresh run and "Retry failed rows". Scores
   // `inputs` with `concurrency` workers and returns one slot per input
@@ -1703,11 +1684,6 @@ title;`;
         </Card>
       )}
 
-      {/* One trace level for every mode: single runs and batches alike */}
-      {traceLevelParam && (
-        <TraceLevelPicker value={traceLevel} onChange={handleTraceLevel} disabled={executing || batchExecuting} />
-      )}
-
       {/* Mode tabs (WAI-ARIA tabs: arrow keys, Home and End move between them) */}
       <div
         className="score-panel__tabs"
@@ -1942,6 +1918,11 @@ title;`;
                 trace={fileTrace}
                 onShowFlow={decisionIdOfSource ? () => handleShowBatchFlow('batch') : undefined}
                 onReplayRow={decisionIdOfSource ? (i) => handleReplayBatchRow('batch', i) : undefined}
+                sankey={fileBatchHere && fileTrace.aggregate && fileTrace.graph ? (
+                  <Suspense fallback={null}>
+                    <BatchSankey batch={fileBatchHere} aggregate={fileTrace.aggregate} graph={fileTrace.graph} />
+                  </Suspense>
+                ) : undefined}
                 parameters={step.outputs ?? []}
                 stats={batchRuns.batch.stats}
                 retryOutcome={batchRuns.batch.retry}
@@ -1993,6 +1974,11 @@ title;`;
                 trace={casTrace}
                 onShowFlow={decisionIdOfSource ? () => handleShowBatchFlow('casTable') : undefined}
                 onReplayRow={decisionIdOfSource ? (i) => handleReplayBatchRow('casTable', i) : undefined}
+                sankey={casBatchHere && casTrace.aggregate && casTrace.graph ? (
+                  <Suspense fallback={null}>
+                    <BatchSankey batch={casBatchHere} aggregate={casTrace.aggregate} graph={casTrace.graph} />
+                  </Suspense>
+                ) : undefined}
                 parameters={step.outputs ?? []}
                 stats={batchRuns.casTable.stats}
                 retryOutcome={batchRuns.casTable.retry}
@@ -2050,7 +2036,6 @@ title;`;
           step={step}
           signature={decisionSignature}
           onLoad={handleLoadScenario}
-          traceLevel={traceLevelParam ? { name: traceLevelParam.name, level: traceLevel } : null}
           onShowFlow={decisionIdOfSource ? (records, source) => openBatchFlow(records, `the runs of ${source}`) : undefined}
           onClose={() => setShowLoadScenario(false)}
         />

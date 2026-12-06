@@ -41,6 +41,7 @@ import {
   entryRule,
   importedEntryRule,
   withRuleTrace,
+  isOrRule,
   ruleSetTermsToAdd,
   ruleTraceOf,
   traceFlow,
@@ -227,7 +228,8 @@ export interface RuleSetPlan {
   fromRevision: string;
   /** The rule set's latest revision, when the decision uses an older one. */
   latestRevision: string | null;
-  rules: Array<{ name: string; reason: string | null; figure: string | null; traceOnly: boolean }>;
+  /** orRule: an OR rule, traced as the rule above it (see isOrRule). */
+  rules: Array<{ name: string; reason: string | null; figure: string | null; traceOnly: boolean; orRule: boolean }>;
   /** Scalar variables of the rule set, for a figure to go with a reason. */
   variables: Array<{ name: string; dataType: string }>;
 }
@@ -241,7 +243,6 @@ export interface TracePreparation {
   /** Steps that write trace rows by hand; the generator does not run while they are there. */
   blockers: string[];
   shared: SharedRuleSetState;
-  hasLevelInput: boolean;
 }
 
 /** Everything the generator dialog shows before anything is written. */
@@ -290,7 +291,7 @@ export async function prepareTrace(decisionId: string): Promise<TracePreparation
           latestRevision: latest && latest.id !== from.id ? label(latest) : null,
           rules: body.rules
             .filter((r) => !isEntryRule(r))
-            .map((r) => ({ name: r.name, ...ruleTraceOf(r), traceOnly: isTraceOnlyRule(r) })),
+            .map((r) => ({ name: r.name, ...ruleTraceOf(r), traceOnly: isTraceOnlyRule(r), orRule: isOrRule(r) })),
           variables: (body.signature ?? [])
             .filter((t) => !/^decisionTrace/i.test(t.name) && /^(decimal|integer|string|date|datetime|boolean)$/i.test(t.dataType))
             .map((t) => ({ name: t.name, dataType: t.dataType })),
@@ -306,8 +307,7 @@ export async function prepareTrace(decisionId: string): Promise<TracePreparation
   if (shared.found && shared.problems.length) {
     blockers.push(`"${ADD_ROW_RULE_SET_NAME}" in ${SHARED_FOLDER_PATH} does not have the expected variables: ${shared.problems.join('; ')}.`);
   }
-  const hasLevelInput = !!decision.signature?.some((v) => /^decisionTraceLevel$/i.test(v.name) && /input/i.test(v.direction));
-  return { decision, analysis, ruleSets, skipped, blockers, shared, hasLevelInput };
+  return { decision, analysis, ruleSets, skipped, blockers, shared };
 }
 
 /* ------------------------------------------------------------------ */
@@ -335,6 +335,22 @@ export interface GenerateResult {
 }
 
 export async function generateTrace(req: GenerateRequest): Promise<GenerateResult> {
+  // What was written before a failure, so the message can say it.
+  const written: string[] = [];
+  try {
+    return await writeTrace(req, written);
+  } catch (err) {
+    if (written.length === 0) throw err;
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `${message} Already written: ${written.join('; ')}. Nothing was published. ` +
+        'Run Add tracing again with "Change the current version" to finish.',
+      { cause: err },
+    );
+  }
+}
+
+async function writeTrace(req: GenerateRequest, written: string[]): Promise<GenerateResult> {
   const say = req.onProgress ?? (() => {});
   const url = decisionUri(req.decisionId);
 
@@ -344,9 +360,10 @@ export async function generateTrace(req: GenerateRequest): Promise<GenerateResul
   if (req.mode !== 'current') {
     say(`Creating a new ${req.mode} revision of the decision`);
     const now = (await sasViyaClient.get<DecisionFlow>(url, { headers: { Accept: DECISION } })).data;
-    await sasViyaClient
-      .post(`${url}/revisions?revisionType=${req.mode}`, forWrite(now), { headers: { 'Content-Type': DECISION, Accept: DECISION } })
+    const made = await sasViyaClient
+      .post<DecisionFlow>(`${url}/revisions?revisionType=${req.mode}`, forWrite(now), { headers: { 'Content-Type': DECISION, Accept: DECISION } })
       .catch(writeAccess('this decision'));
+    written.push(`version ${made.data.majorRevision}.${made.data.minorRevision} of the decision, without tracing yet`);
   }
 
   const versions = new Map<string, { from: string | null; to: string }>();
@@ -370,6 +387,7 @@ export async function generateTrace(req: GenerateRequest): Promise<GenerateResul
         headers: { 'Content-Type': RULE, Accept: RULE, ...etagOf(current.headers) },
       });
     }
+    written.push(`revision ${made.revision} of ${plan.name}`);
     versions.set(plan.ruleSetId, { from: plan.stepVersionId, to: made.id });
     done.push({ name: plan.name, from: plan.fromRevision, to: made.revision, foreign });
   }

@@ -7,8 +7,11 @@
  * The walk starts at Start and follows edges. It consumes rows in order and
  * never decides a branch itself: at a branching step it takes the case the
  * branch row names, and when there is no branch row it stops and says so
- * (tracing at level 1 writes none). Nothing here evaluates a condition or
- * runs decision logic; the rows are what the runtime wrote.
+ * (tracing at level 1 writes none). One case is read from what is missing:
+ * the generator leaves one arm of a branch without a marker, and a marked
+ * arm writes its row before anything else, so a branch whose next row is not
+ * its own took the arm without a marker. Nothing here evaluates a condition
+ * or runs decision logic; the rows are what the runtime wrote.
  *
  * Rows written by the trace markers:
  * - decision: at the start of the decision, and of a traced sub-decision;
@@ -43,6 +46,15 @@ export interface ReplayRuleSet {
   pinned: string | null;
 }
 
+/**
+ * A node's name in a path, the player and coverage. A multi-way branch case
+ * is drawn with its condition; here it is named as its author named the arm
+ * ("690 and above"), when it has a label.
+ */
+export function traceNodeLabel(data: SidNodeData): string {
+  return data.branchStepId && data.step?.name ? data.step.name : data.label;
+}
+
 export interface ReplayStep {
   nodeId: string;
   /** The SID step behind the node, when there is one. */
@@ -53,8 +65,12 @@ export interface ReplayStep {
   marker: boolean;
   /** The edge the walk left the node by; null at End or where the walk stopped. */
   edgeId: string | null;
-  /** At a branching node: the branch row that chose the edge. */
-  branch: { row: TraceRow; edgeLabel: string } | null;
+  /**
+   * At a branching node: the branch row that chose the edge. For the arm
+   * without a marker, which writes no row, the row is made up from the arm
+   * (index -1) and `inferred` is set.
+   */
+  branch: { row: TraceRow; edgeLabel: string; inferred?: boolean } | null;
   ruleset: ReplayRuleSet | null;
   /** A sub-decision or decision row consumed at this node. */
   decisionRow: TraceRow | null;
@@ -177,6 +193,46 @@ export function replayTrace(graph: FlowGraph, rows: readonly TraceRow[]): Replay
     }
     return null;
   };
+  /**
+   * The arms of a branch: for a branch's chain of case nodes each case's Yes
+   * target and the default (the last No target); otherwise every way out.
+   */
+  const armsOf = (node: Node<SidNodeData>): Array<{ edge: Edge; ref: string; caseNode: string }> => {
+    const d = node.data;
+    if (d.branchStepId && d.caseId) {
+      const chain = graph.nodes.filter((n) => n.data.branchStepId === d.branchStepId && n.data.caseId);
+      const inChain = new Set(chain.map((n) => n.id));
+      const arms: Array<{ edge: Edge; ref: string; caseNode: string }> = [];
+      for (const c of chain) {
+        for (const e of out.get(c.id) ?? []) {
+          if (e.label === 'Yes') arms.push({ edge: e, ref: c.data.caseId!, caseNode: c.id });
+          else if (e.label === 'No' && !inChain.has(e.target)) arms.push({ edge: e, ref: 'default', caseNode: c.id });
+        }
+      }
+      return arms;
+    }
+    return (out.get(node.id) ?? []).map((e) => {
+      const tc = d.nodeType === 'abtest' ? d.step?.abTestCases?.find((c) => abTestCaseLabel(c) === e.label) : undefined;
+      return { edge: e, ref: tc?.id ?? String(e.label ?? ''), caseNode: node.id };
+    });
+  };
+  /** The one arm of a branch without a marker, when all the others have one, and the IDs its markers write. */
+  const unmarkedArmCache = new Map<string, { arm: { edge: Edge; ref: string; caseNode: string } | null; ids: Set<string> }>();
+  const unmarkedArm = (node: Node<SidNodeData>, branchId: string | undefined) => {
+    const key = node.data.branchStepId ?? node.id;
+    let known = unmarkedArmCache.get(key);
+    if (!known) {
+      const arms = armsOf(node);
+      const markers = arms.map((a) => branchMarkerOf(byId.get(a.edge.target)?.data.step));
+      const bare = arms.filter((_, i) => !markers[i]);
+      const ids = new Set(markers.flatMap((m) => (m ? [m.id.toLowerCase()] : [])));
+      if (branchId) ids.add(branchId.toLowerCase());
+      known = { arm: arms.length > 1 && bare.length === 1 ? bare[0] : null, ids };
+      unmarkedArmCache.set(key, known);
+    }
+    return known;
+  };
+
   const steps: ReplayStep[] = [];
   let decision: ReplayResult['decision'] = null;
 
@@ -209,7 +265,7 @@ export function replayTrace(graph: FlowGraph, rows: readonly TraceRow[]): Replay
       nodeId: node.id,
       stepId: data.step?.id ?? null,
       nodeType: data.nodeType,
-      label: data.label,
+      label: traceNodeLabel(data),
       marker: isMarkerNode(data),
       edgeId: null,
       branch: null,
@@ -263,7 +319,23 @@ export function replayTrace(graph: FlowGraph, rows: readonly TraceRow[]): Replay
       const branchId = isCase ? data.branchStepId! : data.step?.id;
       const head = peek();
       const marked = head?.kind === 'branch' ? chooseByMarker(node.id, head) : null;
-      if (marked && head) {
+      const lone = unmarkedArm(node, branchId);
+      const ownRow = head?.kind === 'branch' && lone.ids.has(head.id.toLowerCase());
+      if (!marked && !ownRow && lone.arm) {
+        // No row of this branch comes next: it took the arm without a marker.
+        const arm = lone.arm;
+        if (!isCase || arm.caseNode === node.id) {
+          chosen = arm.edge;
+          step.branch = {
+            row: { index: -1, kind: 'branch', id: branchId ?? '', ref: arm.ref, ver: null, num: null, chr: null, reason: null },
+            edgeLabel: String(arm.edge.label ?? ''),
+            inferred: true,
+          };
+        } else {
+          // A case node before the one whose arm it is: pass on down the chain.
+          chosen = edges.find((e) => e.label === 'No');
+        }
+      } else if (marked && head) {
         chosen = marked.edge;
         if (marked.consume) {
           cursor++;
@@ -271,7 +343,7 @@ export function replayTrace(graph: FlowGraph, rows: readonly TraceRow[]): Replay
         }
       } else {
         if (!head || head.kind !== 'branch' || !sameId(head.id, branchId)) {
-          return result({ kind: 'unmarkedBranch', nodeId: node.id, label: data.label });
+          return result({ kind: 'unmarkedBranch', nodeId: node.id, label: step.label });
         }
         const ref = head.ref ?? '';
         let label: string | null = null;

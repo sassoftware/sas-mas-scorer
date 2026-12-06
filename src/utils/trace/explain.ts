@@ -114,8 +114,10 @@ export function explainReplay(result: ReplayResult, bundles: ReadonlyMap<string,
       }
     }
     if (step.branch) {
-      if (/^default$/i.test(step.branch.row.ref ?? '')) say(step, 'No case matched, so the default branch ran.');
-      else say(step, `${step.label}: ${step.branch.edgeLabel}.`);
+      // The arm without a marker writes no row: say it is read from the row that is missing.
+      const read = step.branch.inferred ? ' (read from the trace: the other arms write a row, and none came)' : '';
+      if (/^default$/i.test(step.branch.row.ref ?? '')) say(step, `No case matched, so the default branch ran${read}.`);
+      else say(step, `${step.label}: ${step.branch.edgeLabel}${read}.`);
     }
     for (const v of step.values) say(step, valueText(v));
     for (const p of step.points) say(step, `${step.label}: ${p.id}${reasonText(p) ? ` — ${reasonText(p)}` : ''}.`);

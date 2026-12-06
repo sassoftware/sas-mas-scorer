@@ -16,7 +16,7 @@
 import type { TraceAggregate } from './aggregate';
 import { assignedConstant, deciderOf, firingLabel, writersOf, type Firing, type RuleLookup } from './decider';
 import { graphRanks } from './sankey';
-import type { FlowGraph } from './replay';
+import { traceNodeLabel, type FlowGraph } from './replay';
 
 export interface FunnelStep {
   /** `<rule set ID>|<rule name>` in lower case, or "unknown". */
@@ -56,7 +56,7 @@ export function buildFunnel(
   ruleIndex: (ruleSetId: string, rule: string) => number = () => 0,
 ): FunnelModel {
   const ranks = graphRanks(graph);
-  const labelOf = new Map(graph.nodes.map((n) => [n.id, n.data.label]));
+  const labelOf = new Map(graph.nodes.map((n) => [n.id, traceNodeLabel(n.data)]));
   const steps = new Map<string, FunnelStep & { order: [number, number]; reasons: Map<string, number> }>();
   const passed: number[] = [];
   const unexplained: number[] = [];

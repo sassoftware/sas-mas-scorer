@@ -1,34 +1,7 @@
 /* Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved. */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* Decision tracing: the level picker on the input form and the Trace card. */
-
-.trace-level {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-  padding: var(--space-3);
-  margin-bottom: var(--space-4);
-  background-color: var(--sas-blue-lighter);
-  border: 1px solid var(--sas-blue-light);
-  border-radius: var(--radius-md);
-}
-
-.trace-level__label {
-  font-weight: var(--font-weight-medium);
-  color: var(--sas-gray-700);
-}
-
-.trace-level__select {
-  width: auto;
-  min-height: var(--target-min);
-}
-
-.trace-level__hint {
-  font-size: var(--font-size-sm);
-  color: var(--sas-text-muted);
-}
+/* Decision tracing: the Trace card and the trace views. */
 
 .trace-panel {
   margin-top: var(--space-2);
@@ -606,8 +579,17 @@
   font-size: var(--font-size-sm);
   /* Short codes stay whole; only long values wrap, at word breaks first. */
   min-width: 7ch;
-  max-width: 24ch;
+  max-width: 28ch;
   overflow-wrap: break-word;
+}
+
+/* Text past four lines is cut short; the full value is in the hover title. */
+.trace-records__long {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
 }
 
 .trace-records__path {
@@ -742,6 +724,37 @@
   outline: none;
   stroke-opacity: 0.75;
   stroke: var(--sas-blue-dark);
+}
+
+/* A record played through the Sankey: its way is drawn strong up to where
+   the player is and lighter ahead; the rest recedes. The current node gets a
+   ring and a "Now" tag (words, not colour alone). */
+.trace-sankey__link--reached {
+  stroke: var(--sas-blue-dark);
+  stroke-opacity: 0.7;
+}
+
+.trace-sankey__link--ahead {
+  stroke-opacity: 0.35;
+}
+
+.trace-sankey__link--off {
+  stroke-opacity: 0.07;
+}
+
+.trace-sankey__node--off {
+  opacity: 0.3;
+}
+
+.trace-sankey__now {
+  fill: none;
+  stroke: var(--sas-blue-dark);
+  stroke-width: 3;
+}
+
+.trace-sankey__now-tag {
+  font-weight: var(--font-weight-semibold);
+  fill: var(--sas-blue-dark);
 }
 
 .trace-sankey__node {
@@ -1302,4 +1315,41 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+}
+
+/* ---- A batch as a Sankey on the batch results ----
+   With a record playing, the player sits beside the Sankey as it does beside
+   the flow diagram; on narrow screens it goes above. */
+.batch-sankey {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.batch-sankey--playing {
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 320px);
+}
+
+.batch-sankey__main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.batch-sankey__player {
+  position: sticky;
+  top: var(--space-4);
+}
+
+@media (max-width: 1100px) {
+  .batch-sankey--playing {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .batch-sankey__player {
+    position: static;
+    order: -1;
+  }
 }

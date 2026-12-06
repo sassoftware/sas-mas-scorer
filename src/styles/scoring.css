@@ -1032,6 +1032,20 @@
 .batch-results__value {
   font-family: var(--font-family-mono);
   font-size: var(--font-size-sm);
+  /* Long text wraps instead of stretching the row: short codes stay whole,
+     long values break at words first. */
+  min-width: 6ch;
+  max-width: 36ch;
+  overflow-wrap: break-word;
+}
+
+/* Text past four lines is cut short; Show details has all of it. */
+.batch-results__long {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
 }
 
 .batch-results__expanded-row td {
@@ -1054,6 +1068,8 @@
 
 .batch-results__detail-section pre {
   margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   padding: var(--space-3);
   background-color: var(--sas-gray-900);
   color: var(--sas-gray-100);
@@ -1884,6 +1900,12 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
+}
+
+.batch-results__views {
+  display: inline-flex;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
 }
 
 .batch-results__toolbar {

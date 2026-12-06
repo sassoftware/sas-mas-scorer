@@ -13,7 +13,7 @@ import {
 } from '../../utils/trace/sankey';
 import { saveTextFile, safeFilename } from '../../utils/download';
 import { Button } from '../common';
-import SankeyDiagram, { type SankeySelection } from './SankeyDiagram';
+import SankeyDiagram, { type SankeyHighlight, type SankeySelection } from './SankeyDiagram';
 import { outcomeValue, type RuleSetCoverageInput } from './TracePopulation';
 
 type View = 'rulesets' | 'inside' | 'reasons' | 'paths' | 'journey';
@@ -35,10 +35,12 @@ interface TraceSankeyProps {
   /** Outputs the records can be counted by. */
   outcomes: string[];
   onSelect: (selection: SankeySelection) => void;
+  /** A record being played: its way through the view is drawn. */
+  highlight?: SankeyHighlight | null;
 }
 
 /** The Sankey views of a traced batch, with the choices each one needs. */
-export const TraceSankey: React.FC<TraceSankeyProps> = ({ batch, aggregate, graph, bundles, ruleSets, outcomes, onSelect }) => {
+export const TraceSankey: React.FC<TraceSankeyProps> = ({ batch, aggregate, graph, bundles, ruleSets, outcomes, onSelect, highlight }) => {
   const id = useId();
   const [view, setView] = useState<View>('rulesets');
   const [outcome, setOutcome] = useState<string | null>(null);
@@ -171,7 +173,7 @@ export const TraceSankey: React.FC<TraceSankeyProps> = ({ batch, aggregate, grap
         <p className="trace-pop__muted">{needs}</p>
       ) : model ? (
         <>
-          <SankeyDiagram model={model} label={VIEWS.find((v) => v.id === view)!.label} onSelect={onSelect} />
+          <SankeyDiagram model={model} label={VIEWS.find((v) => v.id === view)!.label} onSelect={onSelect} highlight={highlight} />
           {model.links.length > 0 && (
             <div className="trace-view__exports">
               <Button

@@ -7,7 +7,7 @@ import { NODE_TYPE_LABELS } from '../../flow/constants';
 import type { TraceAggregate } from '../../utils/trace/aggregate';
 import type { TraceBatch } from '../../utils/trace/playerStore';
 import { findTraceValue, isTraceVariableName, parseTrace } from '../../utils/trace/contract';
-import { replayTrace, type FlowGraph } from '../../utils/trace/replay';
+import { replayTrace, traceNodeLabel, type FlowGraph } from '../../utils/trace/replay';
 import { reasonText } from '../../utils/trace/explain';
 import { saveTextFile, safeFilename } from '../../utils/download';
 import { toCsv } from '../../utils/scrInputs';
@@ -40,7 +40,7 @@ export function resolveSelection(
   agg: TraceAggregate,
   graph: FlowGraph,
 ): { title: string; records: number[]; nodeId: string | null } {
-  const label = (id: string) => graph.nodes.find((n) => n.id === id)?.data.label ?? id;
+  const label = (id: string) => { const n = graph.nodes.find((x) => x.id === id); return n ? traceNodeLabel(n.data) : id; };
   switch (sel.kind) {
     case 'node':
       return { title: label(sel.nodeId), records: agg.nodeRecords.get(sel.nodeId) ?? [], nodeId: sel.nodeId };
@@ -57,7 +57,7 @@ export function resolveSelection(
     case 'rule': {
       const f = agg.ruleFires.get(sel.key);
       const node = graph.nodes.find((n) => n.data.step?.ruleset?.id.toLowerCase() === f?.ruleSetId.toLowerCase());
-      return { title: `Rule ${f?.rule ?? ''}${node ? ` in ${node.data.label}` : ''}`, records: f?.records ?? [], nodeId: node?.id ?? null };
+      return { title: `Rule ${f?.rule ?? ''}${node ? ` in ${traceNodeLabel(node.data)}` : ''}`, records: f?.records ?? [], nodeId: node?.id ?? null };
     }
     case 'outcome':
       return {
@@ -116,7 +116,8 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
       .filter((e) => e.source === nodeId)
       .map((e) => {
         const on = new Set(aggregate.edgeRecords.get(e.id) ?? []);
-        const target = graph.nodes.find((n) => n.id === e.target)?.data.label ?? e.target;
+        const tn = graph.nodes.find((n) => n.id === e.target);
+        const target = tn ? traceNodeLabel(tn.data) : e.target;
         return { id: e.id, label: e.label ? String(e.label) : target, records: records.filter((r) => on.has(r)) };
       })
       .filter((s) => s.records.length > 0);
@@ -412,7 +413,10 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
                         {here.size > 0 && <td className="sas-table__td">{here.get(i) ?? ''}</td>}
                         {outputNames.map((n) => (
                           <td key={n} className="sas-table__td trace-records__value">
-                            {outText(i, n)}
+                            {(() => {
+                              const text = outText(i, n);
+                              return text.length > 120 ? <span className="trace-records__long" title={text}>{text}</span> : text;
+                            })()}
                           </td>
                         ))}
                         <td className="sas-table__td trace-records__path">{pathText(i)}</td>

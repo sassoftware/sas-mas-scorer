@@ -16,7 +16,11 @@ import {
   MAX_WATCHED,
   SHARED_FOLDER_PATH,
   armKey,
+  traceStepCount,
+  unmarkedArmIndex,
+  type ArmInfo,
   type RuleTraceChoice,
+  type TraceLevel,
 } from '../../utils/trace/generator';
 
 interface TraceGeneratorDialogProps {
@@ -30,10 +34,10 @@ interface TraceGeneratorDialogProps {
 type Mode = 'current' | 'minor' | 'major';
 type Phase = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready' } | { kind: 'writing'; step: string } | { kind: 'done'; result: GenerateResult };
 
-const LEVELS: Array<{ value: 1 | 2 | 3; label: string }> = [
-  { value: 1, label: 'Rules' },
-  { value: 2, label: 'Branches' },
-  { value: 3, label: 'Values' },
+const LEVELS: Array<{ value: TraceLevel; label: string; detail: string }> = [
+  { value: 1, label: 'Rules', detail: 'the rule sets and the rules that fired. The path cannot be followed past the first branch.' },
+  { value: 2, label: 'Branches', detail: 'adds the arm each record took at every branch, so the whole path can be followed.' },
+  { value: 3, label: 'Values', detail: 'adds the value of up to five watched variables after each step that writes them.' },
 ];
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -49,8 +53,7 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [prep, setPrep] = useState<TracePreparation | null>(null);
   const [mode, setMode] = useState<Mode>('minor');
-  const [levelInput, setLevelInput] = useState(true);
-  const [fixedLevel, setFixedLevel] = useState<1 | 2 | 3>(2);
+  const [level, setLevel] = useState<TraceLevel>(2);
   const [ruleChoices, setRuleChoices] = useState<Map<string, Map<string, RuleTraceChoice>>>(new Map());
   const [armReasons, setArmReasons] = useState<Map<string, string>>(new Map());
   const [watch, setWatch] = useState<string[]>([]);
@@ -61,12 +64,12 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
       .then((p) => {
         if (!active) return;
         setPrep(p);
-        setLevelInput(p.hasLevelInput || !p.analysis.traced);
+        setLevel(p.analysis.level ?? 2);
         setRuleChoices(
           new Map(
             p.ruleSets.map((rs) => [
               rs.ruleSetId,
-              new Map(rs.rules.filter((r) => !r.traceOnly).map((r) => [r.name.toLowerCase(), { reason: r.reason ?? '', figure: r.figure }])),
+              new Map(rs.rules.filter((r) => !r.traceOnly && !r.orRule).map((r) => [r.name.toLowerCase(), { reason: r.reason ?? '', figure: r.figure }])),
             ]),
           ),
         );
@@ -87,6 +90,18 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
     !decision ? '' : mode === 'current' ? now : mode === 'minor' ? `${decision.majorRevision}.${decision.minorRevision + 1}` : `${decision.majorRevision + 1}.0`;
   const watchable = useMemo(() => prep?.analysis.watchable.filter((w) => w.writers > 0) ?? [], [prep]);
   const blocked = !!prep && prep.blockers.length > 0;
+  // The arm of each branch left without a marker, with the reasons as they stand.
+  const unmarked = useMemo(() => {
+    const out = new Set<string>();
+    if (!prep) return out;
+    const branches = new Map<string, ArmInfo[]>();
+    for (const a of prep.analysis.arms) (branches.get(a.branchStepId) ?? branches.set(a.branchStepId, []).get(a.branchStepId)!).push(a);
+    for (const arms of branches.values()) {
+      const i = unmarkedArmIndex(arms, (a) => armReasons.get(armKey(a.branchStepId, a.ref)) ?? a.reason ?? '');
+      if (i >= 0) out.add(armKey(arms[i].branchStepId, arms[i].ref));
+    }
+    return out;
+  }, [prep, armReasons]);
   const writing = phase.kind === 'writing';
 
   const setRule = (rs: RuleSetPlan, rule: string, change: Partial<RuleTraceChoice>) =>
@@ -105,7 +120,7 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
       const result = await generateTrace({
         decisionId,
         mode,
-        options: { levelInput, fixedLevel, armReasons, watch },
+        options: { level, armReasons, watch },
         armOrder: prep.analysis.arms.map((a) => armKey(a.branchStepId, a.ref)),
         ruleChoices,
         ruleSets: prep.ruleSets,
@@ -181,29 +196,21 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
 
           <fieldset className="trace-gen__section">
             <legend>Trace level</legend>
-            <label className="trace-gen__choice">
-              <input type="checkbox" checked={levelInput} onChange={(e) => setLevelInput(e.target.checked)} />
-              Add <code>decisionTraceLevel</code> as an input
-            </label>
-            {levelInput ? (
-              <p className="trace-pop__muted">
-                Each call chooses: 0 or empty is off, 1 rules, 2 adds branches, 3 adds values. Every caller must then send
-                the input (it may be empty): MAS refuses a call that leaves an input out.
-              </p>
-            ) : (
-              <label className="trace-pop__field" htmlFor={`${uid}-level`}>
-                <span>Trace every call at</span>
-                <select id={`${uid}-level`} className="sas-input" value={fixedLevel} onChange={(e) => setFixedLevel(Number(e.target.value) as 1 | 2 | 3)}>
-                  {LEVELS.map((l) => (
-                    <option key={l.value} value={l.value}>
-                      {l.value} – {l.label}
-                    </option>
-                  ))}
-                </select>
+            {LEVELS.map((l) => (
+              <label key={l.value} className="trace-gen__choice">
+                <input type="radio" name={`${uid}-level`} value={l.value} checked={level === l.value} onChange={() => setLevel(l.value)} />
+                <span>
+                  <strong>{l.label}</strong>: {l.detail}
+                </span>
               </label>
-            )}
-            {!levelInput && fixedLevel < 2 && (
-              <p className="trace-pop__muted">At the Rules level the path cannot be followed past the first branch.</p>
+            ))}
+            <p className="trace-pop__muted">
+              Every call is traced at this level; callers send nothing for it. To change it, run Add tracing again.
+            </p>
+            {prep.analysis.traced && prep.analysis.level !== level && (
+              <p className="trace-pop__muted">
+                The decision is traced at the {LEVELS.find((l) => l.value === prep.analysis.level)?.label} level today.
+              </p>
             )}
           </fieldset>
 
@@ -223,7 +230,7 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
             {prep.ruleSets.map((rs) => (
               <details key={rs.ruleSetId} className="trace-gen__ruleset" open={prep.ruleSets.length <= 3}>
                 <summary>
-                  {rs.name} <span className="trace-pop__muted">revision {rs.fromRevision}, {rs.rules.filter((r) => !r.traceOnly).length} rules</span>
+                  {rs.name} <span className="trace-pop__muted">revision {rs.fromRevision}, {rs.rules.filter((r) => !r.traceOnly && !r.orRule).length} rules</span>
                 </summary>
                 {rs.latestRevision && (
                   <p className="trace-gen__note">
@@ -248,6 +255,16 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
                             <th scope="row">{r.name}</th>
                             <td colSpan={2} className="trace-pop__muted">
                               Only writes trace rows; left as it is.
+                            </td>
+                          </tr>
+                        );
+                      }
+                      if (r.orRule) {
+                        return (
+                          <tr key={r.name}>
+                            <th scope="row">{r.name}</th>
+                            <td colSpan={2} className="trace-pop__muted">
+                              OR rule: a match runs the actions of the rule above, so it is traced as that rule.
                             </td>
                           </tr>
                         );
@@ -295,9 +312,15 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
             <legend>Branch arms ({prep.analysis.arms.length})</legend>
             {prep.analysis.arms.length === 0 ? (
               <p className="trace-pop__muted">The decision has no branches.</p>
+            ) : level < 2 ? (
+              <p className="trace-pop__muted">At the Rules level the arms get no markers.</p>
             ) : (
               <>
-                <p className="trace-pop__muted">Each arm gets a marker at its start. A reason is optional.</p>
+                <p className="trace-pop__muted">
+                  Each arm gets a marker at its start, but one per branch: the last arm without a reason needs none, as
+                  the path is read from the others (when no row of the branch comes, that arm was taken). A reason is
+                  optional; giving one to every arm of a branch marks them all.
+                </p>
                 <table className="trace-gen__table">
                   <thead>
                     <tr>
@@ -312,6 +335,7 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
                         <tr key={key}>
                           <th scope="row">
                             {a.branchLabel} › {a.armLabel}
+                            {unmarked.has(key) && <span className="trace-pop__muted"> (no marker)</span>}
                           </th>
                           <td>
                             <input
@@ -335,11 +359,13 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
             <legend>Watched variables ({watch.length} of at most {MAX_WATCHED})</legend>
             {watchable.length === 0 ? (
               <p className="trace-pop__muted">No variable of the decision is written by a step.</p>
+            ) : level < 3 ? (
+              <p className="trace-pop__muted">Values are watched at the Values level only.</p>
             ) : (
               <>
                 <p className="trace-pop__muted">
-                  At the Values level, a row with the value after each step that writes it. Each one adds rows to every
-                  response.
+                  A row with the value after each step that writes it. Each one adds rows to every response and two
+                  steps to the decision for every step that writes it.
                 </p>
                 <div className="trace-gen__watch">
                   {watchable.map((w) => {
@@ -368,6 +394,12 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
                 {mode === 'current' ? `The current version ${now} of ${decisionName} is changed.` : `A new ${mode} version ${target} of ${decisionName}, with tracing.`}
               </li>
               {prep.ruleSets.length > 0 && <li>A new revision of {prep.ruleSets.map((r) => r.name).join(', ')}.</li>}
+              <li>
+                {(() => {
+                  const n = traceStepCount(prep.analysis, level, watch, armReasons);
+                  return `${n} trace step${n === 1 ? '' : 's'} in the decision, hidden on the diagram unless Show trace steps is ticked.`;
+                })()}
+              </li>
               <li>
                 {prep.shared.found
                   ? `The markers use "${ADD_ROW_RULE_SET_NAME}" revision ${prep.shared.found.revision} in ${SHARED_FOLDER_PATH}.`
@@ -403,8 +435,8 @@ const GeneratedSummary: React.FC<{ result: GenerateResult }> = ({ result }) => (
       </li>
     </ul>
     <p>
-      Publish the decision to MAS or SCR as usual, then score it with a trace level to see the path. Scoring here sends
-      the level for you.
+      Publish the decision to MAS or SCR as usual, then score it to see the path: every call is traced at the level
+      chosen here.
     </p>
   </div>
 );
