@@ -10,6 +10,7 @@ import { Loading } from '../common/Loading';
 import { Alert } from '../common/Alert';
 import { DataTable, Column } from '../common/DataTable';
 import { PageHeader } from '../layout/Layout';
+import { ClampedText } from '../common/ClampedText';
 import { getSasViyaUrl } from '../../config';
 import { listUIDefinitions } from '../../storage/uiStorage';
 import { UIDefinitionSummary } from '../../types/uiBuilder';
@@ -80,22 +81,6 @@ export const ModuleDetails: React.FC<ModuleDetailsProps> = ({
 
   // Decision source info state
   const [decisionInfo, setDecisionInfo] = useState<DecisionSourceInfo | null>(null);
-
-  // The decision description is cut to three lines; Show more opens it, when it is longer.
-  const descriptionRef = useRef<HTMLElement>(null);
-  const [descriptionOpen, setDescriptionOpen] = useState(false);
-  const [descriptionClipped, setDescriptionClipped] = useState(false);
-  useEffect(() => {
-    setDescriptionOpen(false);
-  }, [decisionInfo?.description]);
-  useEffect(() => {
-    const el = descriptionRef.current;
-    if (!el || descriptionOpen) return;
-    const measure = () => setDescriptionClipped(el.scrollHeight > el.clientHeight + 1);
-    measure();
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, [decisionInfo?.description, descriptionOpen]);
 
   // Published model info state
   const [modelInfo, setModelInfo] = useState<PublishedModelInfo | null>(null);
@@ -370,25 +355,8 @@ export const ModuleDetails: React.FC<ModuleDetailsProps> = ({
               {moduleType === 'Decision' && decisionInfo?.description && (
                 <div className="module-details__info-item module-details__info-item--full">
                   <dt>Description</dt>
-                  <dd>
-                    <span
-                      ref={descriptionRef}
-                      id="module-details-description"
-                      className={descriptionOpen ? undefined : 'module-details__description-text'}
-                    >
-                      {decisionInfo.description}
-                    </span>
-                    {(descriptionClipped || descriptionOpen) && (
-                      <button
-                        type="button"
-                        className="module-details__description-toggle"
-                        aria-expanded={descriptionOpen}
-                        aria-controls="module-details-description"
-                        onClick={() => setDescriptionOpen((v) => !v)}
-                      >
-                        {descriptionOpen ? 'Show less' : 'Show more'}
-                      </button>
-                    )}
+                  <dd className="module-details__description-text">
+                    <ClampedText text={decisionInfo.description} lines={3} label="the decision description" />
                   </dd>
                 </div>
               )}

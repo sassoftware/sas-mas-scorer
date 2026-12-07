@@ -378,3 +378,43 @@
     margin-left: 0;
   }
 }
+
+/* Text cut to a few lines, with Show more / Show less (ClampedText). */
+.clamped-text__body {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: break-word;
+}
+
+.clamped-text__body--2 {
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.clamped-text__body--3 {
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.clamped-text__toggle {
+  display: block;
+  margin-top: var(--space-1);
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  color: var(--sas-blue-primary);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.clamped-text__toggle:focus-visible {
+  outline: 2px solid var(--sas-blue-primary);
+  outline-offset: 2px;
+}
+
+.list-clamp-text {
+  color: var(--sas-gray-700);
+}

@@ -7,7 +7,7 @@ import { listAllSegmentationTrees, type SegmentationTreeSummary } from '../../ap
 import { formatTimestamp } from '../../utils/formatters';
 import { parsePageParam, useDebouncedUrlText, useListUrlParams } from '../../utils/listUrlState';
 import { registerViewCache } from '../../utils/viewCaches';
-import { Alert, Button, Pagination } from '../common';
+import { Alert, Button, ClampedText, Pagination } from '../common';
 import {
   ListChip, ListColumn, ListSort, ListTable, ListToolbar,
   activeColumnFilters, filterOptions, formatSortParam, parseSortParam, sortRows, timeValue,
@@ -50,7 +50,7 @@ const BASE_COLUMNS: ListColumn<SegmentationTreeSummary>[] = [
     key: 'description',
     label: 'Description',
     sortValue: (t) => t.description,
-    render: (t) => <span className="list-clamp">{t.description}</span>,
+    render: (t) => (t.description ? <ClampedText className="list-clamp-text" text={t.description} lines={2} label={`the description of ${t.name}`} /> : null),
   },
   {
     key: 'createdBy',

@@ -108,12 +108,12 @@ function VarTable({ title, vars, badgeDirection, tracedVariable, onTraceVariable
         <tbody>
           {vars.map((v) => (
             <tr key={v.id} className="sas-table__row">
-              <td className="sas-table__td flow-var-table__col-name" title={onTraceVariable ? undefined : v.name}>
+              <td className="sas-table__td flow-var-table__col-name">
                 {onTraceVariable
                   ? <TraceVariableButton name={v.name} traced={tracedVariable} onTrace={onTraceVariable} />
                   : v.name}
               </td>
-              <td className="sas-table__td flow-var-table__col-desc" title={v.description ?? ''}>{v.description ?? ''}</td>
+              <td className="sas-table__td flow-var-table__col-desc">{v.description ?? ''}</td>
               <td className="sas-table__td">
                 <span className={directionBadgeClass(v.direction)}>
                   {directionLabel(v.direction)}

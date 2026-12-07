@@ -8,7 +8,7 @@ import type { DecisionFlow } from '../../types/sid';
 import { formatTimestamp } from '../../utils/formatters';
 import { parsePageParam, useDebouncedUrlText, useListUrlParams } from '../../utils/listUrlState';
 import { registerViewCache } from '../../utils/viewCaches';
-import { Alert, Badge, Button, Pagination } from '../common';
+import { Alert, Badge, Button, ClampedText, Pagination } from '../common';
 import {
   ListChip, ListColumn, ListSort, ListTable, ListToolbar,
   activeColumnFilters, filterOptions, formatSortParam, parseSortParam, sortRows, timeValue,
@@ -138,9 +138,7 @@ export default function FlowListPage() {
       label: 'Description',
       sortValue: (d) => d.description,
       render: (d) => (
-        <span className="list-clamp" title={d.description && d.description.length > 80 ? d.description : undefined}>
-          {d.description}
-        </span>
+        d.description ? <ClampedText className="list-clamp-text" text={d.description} lines={2} label={`the description of ${d.name}`} /> : null
       ),
     },
     {

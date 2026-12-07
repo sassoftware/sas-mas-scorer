@@ -218,18 +218,26 @@
   color: var(--sas-gray-700);
 }
 
+/* Names are shown whole: a long one breaks instead of being cut. */
 .flow-var-table__col-name {
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
+/* The description is shown whole: it wraps instead of being cut. */
 .flow-var-table__col-desc {
-  max-width: 300px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+/* A variable's description under its name in the side panel's tables. */
+.flow-sp-var-desc {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--font-size-xs);
+  color: var(--sas-gray-600);
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 /* ─── Workflow ─── */
@@ -1106,9 +1114,7 @@ pre.flow-code-modal__code {
   text-decoration: underline;
   text-decoration-style: dotted;
   text-underline-offset: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   vertical-align: bottom;
   background: none;
   border: 0;
