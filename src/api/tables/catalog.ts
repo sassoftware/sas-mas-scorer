@@ -1,0 +1,441 @@
+// Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * SAS Information Catalog for the Tables page: what the catalog holds about a
+ * table and its columns (profile, terms, tags, contacts, notes, review
+ * status), and the edits it allows, made as the signed-in user under their
+ * own catalog permissions. Every write path here was tried on a scratch table
+ * and undone (spike 7, 2026-12-07).
+ *
+ * Catalog facts the code relies on:
+ * - relationship collections leave out the endpoint ids unless asked for the
+ *   relationship item type (Accept-Item);
+ * - a relationship POST takes one Accept type (a list is refused, 406);
+ * - a tag is deleted by the catalog when its last member is removed, and
+ *   tags cannot be filtered by member, so all tags are read (one call) and
+ *   matched here;
+ * - instance patches take json-patch `add` / `remove` only; review status is
+ *   none, approved or warning;
+ * - a note entity needs a resourceId of its own.
+ */
+
+import { sasViyaClient } from '../client';
+import type { TableRef } from '../../utils/tables/tableKey';
+import { registerViewCache } from '../../utils/viewCaches';
+
+const REL_TYPE = 'application/vnd.sas.metadata.instance.relationship+json';
+const ENTITY_TYPE = 'application/vnd.sas.metadata.instance.entity+json';
+const TAG_TYPE = 'application/vnd.sas.metadata.tag+json';
+
+export interface CatalogInstance {
+  id: string;
+  name: string;
+  type: string;
+  description?: string;
+  resourceId?: string;
+  createdBy?: string;
+  creationTimeStamp?: string;
+  modifiedBy?: string;
+  modifiedTimeStamp?: string;
+  attributes?: Record<string, unknown>;
+}
+
+interface Relationship {
+  id: string;
+  type?: string;
+  definition?: string;
+  endpoint1Id: string;
+  endpoint2Id: string;
+  createdBy?: string;
+  creationTimeStamp?: string;
+}
+
+const q = (v: string) => `'${v.replace(/'/g, "\\'")}'`;
+
+/** The catalog's resource id of a table. */
+export function resourceUri(t: TableRef): string {
+  return t.provider === 'cas'
+    ? `/dataTables/dataSources/cas~fs~${t.server}~fs~${t.caslib}/tables/${t.name}`
+    : `/dataTables/dataSources/Compute~fs~${t.contextId}~fs~${t.libref}/tables/${t.name}`;
+}
+
+async function instances(filter: string, limit = 1000): Promise<CatalogInstance[]> {
+  const r = await sasViyaClient.get('/catalog/instances', { params: { filter, limit }, headers: { Accept: 'application/json' } });
+  return (r.data?.items ?? []) as CatalogInstance[];
+}
+
+async function relationships(filter: string, limit = 1000): Promise<Relationship[]> {
+  const r = await sasViyaClient.get('/catalog/instances', {
+    params: { filter, limit },
+    headers: { Accept: 'application/vnd.sas.collection+json', 'Accept-Item': REL_TYPE },
+  });
+  return (r.data?.items ?? []) as Relationship[];
+}
+
+/** in(field, ids) filters, a hundred ids at a time. */
+async function inChunks<T>(ids: readonly string[], run: (inList: string) => Promise<T[]>): Promise<T[]> {
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const chunk = ids.slice(i, i + 100);
+    if (chunk.length) out.push(...(await run(chunk.map(q).join(','))));
+  }
+  return out;
+}
+
+// --- Reading ---
+
+export interface TermRef {
+  /** The relationship (to remove it). */
+  relId: string;
+  termId: string;
+  name: string;
+  description?: string;
+  status?: string;
+  assignedBy?: string;
+  assignedAt?: string;
+}
+
+export interface NoteRef {
+  relId: string;
+  noteId: string;
+  contents: string;
+  createdBy?: string;
+  createdAt?: string;
+}
+
+export interface ContactRef {
+  relId: string;
+  principalId: string;
+  name: string;
+  principalType?: string;
+  addedBy?: string;
+  addedAt?: string;
+}
+
+export interface CatalogColumn {
+  instance: CatalogInstance;
+  terms: TermRef[];
+  notes: NoteRef[];
+}
+
+export interface TagRef {
+  id: string;
+  name: string;
+}
+
+export interface Governance {
+  table: CatalogInstance | null;
+  /** The record came from another compute context than the one in use. */
+  fromOtherContext?: string;
+  columns: CatalogColumn[];
+  tableTerms: TermRef[];
+  tableNotes: NoteRef[];
+  contacts: ContactRef[];
+  tags: TagRef[];
+  /** When the table changed after its profile was made. */
+  stale: boolean;
+}
+
+async function findTable(t: TableRef): Promise<{ table: CatalogInstance | null; fromOtherContext?: string }> {
+  const [hit] = await instances(`eq(resourceId,${q(resourceUri(t))})`, 1);
+  if (hit) return { table: hit };
+  if (t.provider !== 'compute') return { table: null };
+  // A Compute table is recorded once per context it was scanned in.
+  const others = await instances(`and(eq(type,'sasTable'),eq(name,${q(t.name)}))`, 50);
+  const same = others.find((o) => (o.resourceId ?? '').toUpperCase().includes(`~FS~${t.libref.toUpperCase()}/TABLES/`));
+  return same ? { table: same, fromOtherContext: (same.resourceId ?? '').split('~fs~')[1] } : { table: null };
+}
+
+async function termsFor(assetIds: string[]): Promise<Map<string, TermRef[]>> {
+  const rels = await inChunks(assetIds, (l) => relationships(`and(eq(definition,'glossaryTermAsset'),in(endpoint2Id,${l}))`));
+  const termIds = [...new Set(rels.map((r) => r.endpoint1Id))];
+  const terms = new Map((await inChunks(termIds, (l) => instances(`in(id,${l})`))).map((t) => [t.id, t]));
+  const out = new Map<string, TermRef[]>();
+  for (const r of rels) {
+    const term = terms.get(r.endpoint1Id);
+    const list = out.get(r.endpoint2Id) ?? [];
+    list.push({
+      relId: r.id, termId: r.endpoint1Id, name: term?.name ?? r.endpoint1Id, description: term?.description,
+      status: term?.attributes?.status as string | undefined, assignedBy: r.createdBy, assignedAt: r.creationTimeStamp,
+    });
+    out.set(r.endpoint2Id, list);
+  }
+  return out;
+}
+
+async function notesFor(assetIds: string[]): Promise<Map<string, NoteRef[]>> {
+  const rels = await inChunks(assetIds, (l) => relationships(`and(eq(definition,'assetNote'),in(endpoint1Id,${l}))`));
+  const notes = new Map((await inChunks([...new Set(rels.map((r) => r.endpoint2Id))], (l) => instances(`in(id,${l})`))).map((n) => [n.id, n]));
+  const out = new Map<string, NoteRef[]>();
+  for (const r of rels) {
+    const n = notes.get(r.endpoint2Id);
+    const list = out.get(r.endpoint1Id) ?? [];
+    list.push({
+      relId: r.id, noteId: r.endpoint2Id, contents: String(n?.attributes?.contents ?? ''),
+      createdBy: n?.createdBy, createdAt: n?.creationTimeStamp,
+    });
+    out.set(r.endpoint1Id, list);
+  }
+  return out;
+}
+
+async function contactsFor(tableId: string): Promise<ContactRef[]> {
+  const rels = await relationships(`and(eq(definition,'assetContacts'),eq(endpoint1Id,${q(tableId)}))`);
+  const ps = new Map((await inChunks(rels.map((r) => r.endpoint2Id), (l) => instances(`in(id,${l})`))).map((p) => [p.id, p]));
+  return rels.map((r) => ({
+    relId: r.id, principalId: r.endpoint2Id, name: ps.get(r.endpoint2Id)?.name ?? r.endpoint2Id,
+    principalType: ps.get(r.endpoint2Id)?.attributes?.principalType as string | undefined,
+    addedBy: r.createdBy, addedAt: r.creationTimeStamp,
+  }));
+}
+
+// All tags with their members, read in one call and kept for a minute.
+interface FullTag {
+  id: string;
+  name: string;
+  members?: { type?: string; template?: string; resources?: string[] };
+}
+let tagCache: { at: number; tags: Promise<FullTag[]> } | null = null;
+
+export function allTags(fresh = false): Promise<FullTag[]> {
+  if (!fresh && tagCache && Date.now() - tagCache.at < 60_000) return tagCache.tags;
+  const tags = sasViyaClient
+    .get('/catalog/tags', { params: { limit: 2000 }, headers: { Accept: 'application/vnd.sas.collection+json', 'Accept-Item': TAG_TYPE } })
+    .then((r) => (r.data?.items ?? []) as FullTag[]);
+  tagCache = { at: Date.now(), tags };
+  tags.catch(() => {
+    tagCache = null;
+  });
+  return tags;
+}
+
+registerViewCache('tablesCatalogTags', () => {
+  tagCache = null;
+});
+
+/** Everything the catalog holds about a table, in a handful of calls. */
+export async function readGovernance(t: TableRef): Promise<Governance> {
+  const { table, fromOtherContext } = await findTable(t);
+  if (!table) return { table: null, columns: [], tableTerms: [], tableNotes: [], contacts: [], tags: [], stale: false };
+  const colRels = await relationships(`and(eq(definition,'dataSetDataFields'),eq(endpoint1Id,${q(table.id)}))`);
+  const colIds = colRels.map((r) => r.endpoint2Id);
+  const [cols, terms, notes, contacts, tags] = await Promise.all([
+    inChunks(colIds, (l) => instances(`in(id,${l})`)),
+    termsFor([table.id, ...colIds]),
+    notesFor([table.id, ...colIds]),
+    contactsFor(table.id),
+    allTags(),
+  ]);
+  const a = table.attributes ?? {};
+  const analysed = Date.parse(String(a.analysisTimeStamp ?? ''));
+  const modified = Date.parse(String(a.dateModified ?? ''));
+  return {
+    table,
+    fromOtherContext,
+    columns: cols.map((c) => ({ instance: c, terms: terms.get(c.id) ?? [], notes: notes.get(c.id) ?? [] })),
+    tableTerms: terms.get(table.id) ?? [],
+    tableNotes: notes.get(table.id) ?? [],
+    contacts,
+    tags: tags.filter((g) => g.members?.resources?.includes(table.id)).map((g) => ({ id: g.id, name: g.name })),
+    stale: Number.isFinite(analysed) && Number.isFinite(modified) && modified > analysed + 60_000,
+  };
+}
+
+// --- Searching for things to add ---
+
+export async function searchTerms(text: string): Promise<CatalogInstance[]> {
+  const t = text.trim();
+  if (!t) return [];
+  return instances(`and(eq(type,'glossaryTerm'),contains(name,${q(t)}))`, 25);
+}
+
+export interface Identity {
+  id: string;
+  name: string;
+  kind: 'user' | 'group';
+}
+
+export async function searchIdentities(text: string): Promise<Identity[]> {
+  const t = text.trim();
+  if (!t) return [];
+  const filter = `or(contains(name,${q(t)}),contains(id,${q(t)}))`;
+  const [users, groups] = await Promise.all([
+    sasViyaClient.get('/identities/users', { params: { filter, limit: 10 }, headers: { Accept: 'application/json' } }).catch(() => null),
+    sasViyaClient.get('/identities/groups', { params: { filter, limit: 10 }, headers: { Accept: 'application/json' } }).catch(() => null),
+  ]);
+  const list = (r: { data?: { items?: Array<{ id: string; name?: string }> } } | null, kind: Identity['kind']) =>
+    (r?.data?.items ?? []).map((i) => ({ id: i.id, name: i.name || i.id, kind }));
+  return [...list(users, 'user'), ...list(groups, 'group')];
+}
+
+// --- Writing ---
+
+async function createRelationship(definition: string, endpoint1Id: string, endpoint2Id: string): Promise<string> {
+  const r = await sasViyaClient.post(
+    '/catalog/instances',
+    { instanceType: 'relationship', definition, type: definition, endpoint1Id, endpoint2Id },
+    { headers: { 'Content-Type': REL_TYPE, Accept: REL_TYPE } },
+  );
+  return r.data.id as string;
+}
+
+async function deleteInstance(id: string): Promise<void> {
+  await sasViyaClient.delete(`/catalog/instances/${encodeURIComponent(id)}`);
+}
+
+export const assignTerm = (termId: string, assetId: string) => createRelationship('glossaryTermAsset', termId, assetId);
+export const removeRelationship = (relId: string) => deleteInstance(relId);
+
+/** The principal record of a user or group, created when the catalog has none yet. */
+async function principalFor(who: Identity): Promise<string> {
+  const resourceId = `/identities/${who.kind === 'user' ? 'users' : 'groups'}/${who.id}`;
+  const [hit] = await instances(`and(eq(type,'principal'),eq(resourceId,${q(resourceId)}))`, 1);
+  if (hit) return hit.id;
+  const r = await sasViyaClient.post(
+    '/catalog/instances',
+    { instanceType: 'entity', definition: 'principal', type: 'principal', name: who.id, resourceId, attributes: { principalType: who.kind } },
+    { params: { onConflict: 'lookup' }, headers: { 'Content-Type': ENTITY_TYPE, Accept: ENTITY_TYPE } },
+  );
+  return r.data.id as string;
+}
+
+export async function addContact(tableId: string, who: Identity): Promise<void> {
+  await createRelationship('assetContacts', tableId, await principalFor(who));
+}
+
+export async function addNote(assetId: string, contents: string): Promise<void> {
+  const r = await sasViyaClient.post(
+    '/catalog/instances',
+    {
+      instanceType: 'entity', definition: 'note', type: 'note', name: 'Note',
+      resourceId: `/catalog/notes/${crypto.randomUUID()}`, attributes: { contents },
+    },
+    { headers: { 'Content-Type': ENTITY_TYPE, Accept: ENTITY_TYPE } },
+  );
+  const noteId = r.data.id as string;
+  try {
+    await createRelationship('assetNote', assetId, noteId);
+  } catch (e) {
+    await deleteInstance(noteId).catch(() => undefined);
+    throw e;
+  }
+}
+
+export async function deleteNote(note: NoteRef): Promise<void> {
+  await deleteInstance(note.relId).catch(() => undefined);
+  await deleteInstance(note.noteId);
+}
+
+export type ReviewStatus = 'none' | 'approved' | 'warning';
+
+/** Sets an attribute of an instance (json-patch `add` sets an existing value). */
+export async function setAttribute(instanceId: string, name: string, value: string): Promise<void> {
+  const head = await sasViyaClient.get(`/catalog/instances/${encodeURIComponent(instanceId)}`, { headers: { Accept: ENTITY_TYPE } });
+  const etag = head.headers?.etag ?? head.headers?.ETag;
+  await sasViyaClient.patch(`/catalog/updates/instances/${encodeURIComponent(instanceId)}`, [{ op: 'add', path: `/attributes/${name}`, value }], {
+    headers: { 'Content-Type': 'application/json-patch+json', Accept: ENTITY_TYPE, ...(etag ? { 'If-Match': etag } : {}) },
+  });
+}
+
+export const setReviewStatus = (tableId: string, status: ReviewStatus) => setAttribute(tableId, 'reviewStatus', status);
+
+/** Adds the table to a tag (made when no tag has that name). */
+export async function addTag(tableId: string, name: string): Promise<void> {
+  const tags = await allTags(true);
+  const tag = tags.find((g) => g.name.toLowerCase() === name.trim().toLowerCase());
+  if (!tag) {
+    await sasViyaClient.post(
+      '/catalog/tags',
+      { name: name.trim(), members: { type: 'id', template: '/catalog/instances/{id}', resources: [tableId] } },
+      { headers: { 'Content-Type': TAG_TYPE, Accept: TAG_TYPE } },
+    );
+  } else {
+    await putMembers(tag.id, (m) => (m.includes(tableId) ? m : [...m, tableId]));
+  }
+  tagCache = null;
+}
+
+/** Takes the table out of a tag. The catalog deletes a tag left with no member. */
+export async function removeTag(tableId: string, tagId: string): Promise<void> {
+  await putMembers(tagId, (m) => m.filter((x) => x !== tableId));
+  tagCache = null;
+}
+
+/** How many tables a tag has (to warn before its last one is removed). */
+export async function tagSize(tagId: string): Promise<number> {
+  const tags = await allTags();
+  return tags.find((g) => g.id === tagId)?.members?.resources?.length ?? 0;
+}
+
+async function putMembers(tagId: string, change: (members: string[]) => string[]): Promise<void> {
+  const r = await sasViyaClient.get(`/catalog/tags/${encodeURIComponent(tagId)}`, { headers: { Accept: TAG_TYPE } });
+  const tag = r.data as FullTag;
+  const etag = r.headers?.etag ?? r.headers?.ETag;
+  await sasViyaClient.put(
+    `/catalog/tags/${encodeURIComponent(tagId)}`,
+    { id: tag.id, name: tag.name, members: { type: 'id', template: '/catalog/instances/{id}', resources: change(tag.members?.resources ?? []) } },
+    { headers: { 'Content-Type': TAG_TYPE, ...(etag ? { 'If-Match': etag } : {}) } },
+  );
+}
+
+// --- Analysis ---
+
+export interface AnalysisJob {
+  id: string;
+  name: string;
+  /** Present on a single job; the list leaves it out. */
+  status?: string;
+  createdBy?: string;
+  creationTimeStamp?: string;
+  endTimeStamp?: string;
+}
+
+/** Starts the catalog's analysis (profile) of a table. */
+export async function runAnalysis(t: TableRef): Promise<AnalysisJob> {
+  const r = await sasViyaClient.post(
+    '/catalog/bots/adhocAnalysisJobs',
+    {
+      name: `${t.name} Ad Hoc Analysis Job`,
+      description: 'Started from SAS MAS Scorer Tables',
+      provider: 'TABLE-BOT',
+      resources: [{ type: t.provider === 'cas' ? 'CASMEMTable' : 'SASTable', uri: resourceUri(t) }],
+      jobParameters: {
+        analyzeSentiment: '1', getNLPSemanticID: '1', identifyLanguage: '1', maskOffensive: '1',
+        mineForKeywords: '1', ordinalColRange: '1-200', predictTopic: '0', dataLocale: '',
+      },
+    },
+    { headers: { 'Content-Type': 'application/vnd.sas.metadata.bot.adhoc+json', Accept: 'application/vnd.sas.metadata.bot.adhoc+json' } },
+  );
+  return r.data as AnalysisJob;
+}
+
+export async function analysisJob(id: string): Promise<AnalysisJob> {
+  const r = await sasViyaClient.get(`/catalog/bots/adhocAnalysisJobs/${encodeURIComponent(id)}`, {
+    headers: { Accept: 'application/vnd.sas.metadata.bot.adhoc+json' },
+  });
+  return r.data as AnalysisJob;
+}
+
+/** Earlier analysis jobs for a table of this name (the jobs keep only the table name). */
+export async function analysisJobs(tableName: string): Promise<AnalysisJob[]> {
+  const r = await sasViyaClient.get('/catalog/bots/adhocAnalysisJobs', {
+    params: { filter: `eq(name,${q(`${tableName} Ad Hoc Analysis Job`)})`, sortBy: 'creationTimeStamp:descending', limit: 50 },
+    headers: { Accept: 'application/json' },
+  });
+  return (r.data?.items ?? []) as AnalysisJob[];
+}
+
+/**
+ * When the table's profile was last written, or null. An analysis job's
+ * status is often empty, and the profile lands on the table a little after
+ * the job ends, so this time moving on is the sign that a new profile is in.
+ */
+export async function profileTime(t: TableRef): Promise<number | null> {
+  const { table } = await findTable(t);
+  const v = Date.parse(String(table?.attributes?.analysisTimeStamp ?? ''));
+  return Number.isFinite(v) ? v : null;
+}
+
+/** A job status that means it will not finish. */
+export const jobFailed = (status: string | undefined) => /fail|error|cancel/i.test(status ?? '');

@@ -21,6 +21,20 @@ import { formatBytes } from './format';
 import { ProviderBadge, SourceTypeIcon } from './tableIcons';
 import { TableGrid } from './TableGrid';
 import type { TableMeta } from './SourceTree';
+import { ColumnStatsPanel } from './ColumnStatsPanel';
+import { ColumnsPanel } from './ColumnsPanel';
+import { DetailsPanel } from './DetailsPanel';
+import { GovernancePanel } from './GovernancePanel';
+import { governanceOf } from './governanceCache';
+import type { Governance } from '../../api/tables/catalog';
+
+type ViewTab = 'data' | 'columns' | 'details' | 'governance';
+const VIEW_TABS: Array<{ id: ViewTab; label: string }> = [
+  { id: 'data', label: 'Data' },
+  { id: 'columns', label: 'Columns' },
+  { id: 'details', label: 'Details' },
+  { id: 'governance', label: 'Governance' },
+];
 
 interface Props {
   table: TableRef;
@@ -55,6 +69,35 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName }) => {
   const [loading, setLoading] = useState(false);
   const [download, setDownload] = useState<null | { cap: number; done: number; total: number; running: boolean; error?: string }>(null);
   const stopDownload = useRef(false);
+  const [tab, setTab] = useState<ViewTab>('data');
+  const [visited, setVisited] = useState<Set<ViewTab>>(() => new Set(['data']));
+  const [statsCol, setStatsCol] = useState<GridColumn | null>(null);
+  const [governance, setGovernance] = useState<Governance | null>(null);
+  const [govError, setGovError] = useState<string | null>(null);
+  const [govRead, setGovRead] = useState(0);
+
+  const openTab = (t: ViewTab) => {
+    setTab(t);
+    setVisited((v) => (v.has(t) ? v : new Set([...v, t])));
+  };
+
+  // The catalog record is read in the background once the rows show, so the
+  // Columns and Governance tabs open at once.
+  useEffect(() => {
+    if (!columns) return;
+    let active = true;
+    const go = () => {
+      governanceOf(table, govRead > 0)
+        .then((g) => active && (setGovernance(g), setGovError(null)))
+        .catch((e) => active && setGovError((e as Error).message));
+    };
+    const idle = (window as Window & { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback;
+    if (govRead > 0 || !idle) go();
+    else idle(go);
+    return () => {
+      active = false;
+    };
+  }, [table, columns, govRead]);
 
   // Columns, once the table can be read.
   useEffect(() => {
@@ -196,6 +239,36 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName }) => {
 
       {loaded && columns && (
         <>
+          <div role="tablist" aria-label="Table views" className="tview__tabs" onKeyDown={(e) => {
+            const i = VIEW_TABS.findIndex((v) => v.id === tab);
+            const j = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? VIEW_TABS.length - 1 : -2;
+            if (j === -2) return;
+            e.preventDefault();
+            const next = VIEW_TABS[(j + VIEW_TABS.length) % VIEW_TABS.length];
+            openTab(next.id);
+            document.getElementById(`${gridId}-vt-${next.id}`)?.focus();
+          }}>
+            {VIEW_TABS.map((v) => (
+              <button
+                key={v.id}
+                id={`${gridId}-vt-${v.id}`}
+                type="button"
+                role="tab"
+                aria-selected={tab === v.id}
+                aria-controls={`${gridId}-vp-${v.id}`}
+                tabIndex={tab === v.id ? 0 : -1}
+                className={`tview__tab${tab === v.id ? ' tview__tab--active' : ''}`}
+                onClick={() => openTab(v.id)}
+              >
+                {v.label}
+                {v.id === 'governance' && governance?.table && (governance.tableTerms.length + governance.tags.length) > 0 && (
+                  <span className="tview__tab-count">{governance.tableTerms.length + governance.tags.length}</span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          <div role="tabpanel" id={`${gridId}-vp-data`} aria-labelledby={`${gridId}-vt-data`} hidden={tab !== 'data'} className="tview__panel">
           <div className="tview__toolbar">
             <form
               className="tview__filter"
@@ -275,6 +348,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName }) => {
             </Button>
           </div>
 
+          <div className="tview__data">
           <TableGrid
             gridId={gridId}
             reader={reader}
@@ -287,11 +361,42 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName }) => {
             onStatus={setStatus}
             onSelection={(_, n) => setSelRows(n)}
             copyRequest={copyRequest}
+            onColumnStats={setStatsCol}
           />
+          {statsCol && (
+            <ColumnStatsPanel table={table} column={statsCol} where={where} onClose={() => setStatsCol(null)} onQuickFilter={onQuickFilter} />
+          )}
+          </div>
           <p className="tview__hint">
             Scroll on: rows are fetched as you go. Click a header to sort (Shift+click adds a key), right-click it for more. Select cells
             by dragging, Shift+click or Shift+arrows; Ctrl+C copies them for Excel and Teams.
           </p>
+          </div>
+
+          {visited.has('columns') && (
+            <div role="tabpanel" id={`${gridId}-vp-columns`} aria-labelledby={`${gridId}-vt-columns`} hidden={tab !== 'columns'} className="tview__panel">
+              <ColumnsPanel
+                table={table}
+                columns={columns}
+                where={where}
+                governance={governance}
+                onOpenStats={(c) => {
+                  setStatsCol(c);
+                  openTab('data');
+                }}
+              />
+            </div>
+          )}
+          {visited.has('details') && (
+            <div role="tabpanel" id={`${gridId}-vp-details`} aria-labelledby={`${gridId}-vt-details`} hidden={tab !== 'details'} className="tview__panel tview__panel--scroll">
+              <DetailsPanel table={table} />
+            </div>
+          )}
+          {visited.has('governance') && (
+            <div role="tabpanel" id={`${gridId}-vp-governance`} aria-labelledby={`${gridId}-vt-governance`} hidden={tab !== 'governance'} className="tview__panel tview__panel--scroll">
+              <GovernancePanel table={table} governance={governance} loadError={govError} onChanged={() => setGovRead((n) => n + 1)} />
+            </div>
+          )}
         </>
       )}
 

@@ -331,6 +331,23 @@ function viewFor(libref: string, table: string, where: string, sort: readonly So
   return v;
 }
 
+/** Runs SAS code in the session (after the calls queued before it). */
+export function runCode(code: string): Promise<void> {
+  return run((sid) => submit(sid, code));
+}
+
+/** Rows of a table as text, formatted or raw. */
+export function readRows(libref: string, table: string, start: number, limit: number, format: boolean): Promise<string[][]> {
+  return run(async (sid) => {
+    const r = await sasViyaClient.get(`${dataPath(sid, libref, table)}/rows`, {
+      params: { start, limit, format },
+      headers: { Accept: 'application/json' },
+    });
+    const items = (r.data?.items ?? []) as Array<{ cells: unknown[] }>;
+    return items.map((i) => i.cells.map((v) => (v === null || v === undefined ? '' : String(v).trim())));
+  });
+}
+
 /** Rows the filter leaves. */
 export async function computeCount(libref: string, table: string, where: string, sort: readonly SortKey[]): Promise<number> {
   if (!where && sort.length === 0) {

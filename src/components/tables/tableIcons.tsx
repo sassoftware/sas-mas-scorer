@@ -130,3 +130,10 @@ export const ProviderBadge: React.FC<{ provider: TableProvider; compact?: boolea
     {compact ? <span className="sr-only">{provider === 'cas' ? 'CAS' : 'Compute'}</span> : <span>{provider === 'cas' ? 'CAS' : 'Compute'}</span>}
   </span>
 );
+
+/** The × of a close or remove button (sized by IconButton). */
+export const CloseIcon: React.FC = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+    <path d="M6 18L18 6M6 6l12 12" />
+  </svg>
+);

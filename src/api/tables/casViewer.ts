@@ -146,6 +146,24 @@ export function casAction(server: string, name: string, params: Record<string, u
   return next;
 }
 
+/**
+ * Loads text into the viewer session with table.upload (the file is the body
+ * and the action's parameters travel in the JSON-Parameters header).
+ */
+export function casUpload(server: string, file: string, params: Record<string, unknown>): Promise<void> {
+  const s = sessionFor(server);
+  const go = async () => {
+    const id = await s.id;
+    const r = await sasViyaClient.put(`${base(server)}/sessions/${id}/actions/table.upload`, file, {
+      headers: { 'Content-Type': 'binary/octet-stream', Accept: 'application/json', 'JSON-Parameters': JSON.stringify(params) },
+    });
+    if (r.data?.disposition?.severity === 'Error') throw errorOf('table.upload', r.data);
+  };
+  const next = s.queue.then(go, go);
+  s.queue = next.catch(() => undefined);
+  return next;
+}
+
 /** Ends every viewer session (sign-out, connection switch, page close). */
 export function endCasViewerSessions(): void {
   for (const [server, s] of sessions) {

@@ -53,6 +53,8 @@ interface Props {
   onSelection?: (sel: Selection | null, rowCount: number) => void;
   /** Bumped by the toolbar's Copy button. */
   copyRequest?: number;
+  /** Opens the statistics of a column. */
+  onColumnStats?: (c: GridColumn) => void;
 }
 
 const colWidth = (c: GridColumn, showLabel: boolean) => {
@@ -62,7 +64,7 @@ const colWidth = (c: GridColumn, showLabel: boolean) => {
 };
 
 export const TableGrid: React.FC<Props> = ({
-  gridId, reader, columns, query, total, showLabels, onSort, onQuickFilter, onStatus, onSelection, copyRequest,
+  gridId, reader, columns, query, total, showLabels, onSort, onQuickFilter, onStatus, onSelection, copyRequest, onColumnStats,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -341,6 +343,7 @@ export const TableGrid: React.FC<Props> = ({
   };
 
   const headerMenu = (c: GridColumn): MenuItem[] => [
+    ...(onColumnStats ? [{ id: 'stats', label: 'Column statistics', description: 'On the rows the filter keeps', onSelect: () => onColumnStats(c) }] : []),
     { id: 'asc', label: 'Sort ascending', onSelect: () => onSort([{ column: c.name, descending: false }]) },
     { id: 'desc', label: 'Sort descending', onSelect: () => onSort([{ column: c.name, descending: true }]) },
     { id: 'add', label: 'Add as next sort key', description: 'Up to 3 keys', onSelect: () => onSort(nextSort(query.sort, c.name, true)), disabled: query.sort.length >= 3 && !sortOf(c.name) },
