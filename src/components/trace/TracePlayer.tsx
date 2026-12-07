@@ -7,6 +7,8 @@ import type { PlayFrame } from '../../utils/trace/player';
 import type { TraceRun } from '../../utils/trace/playerStore';
 import { isTraceVariableName } from '../../utils/trace/contract';
 import { rowValueText } from '../../utils/trace/explain';
+import type { TraceRow } from '../../utils/trace/contract';
+import { copyText } from '../../utils/apiErrors';
 
 interface TracePlayerProps {
   run: TraceRun;
@@ -31,6 +33,25 @@ interface TracePlayerProps {
 const PLAY_INTERVAL_MS = 1200;
 
 const MAX_VALUE_CHARS = 80;
+
+/** A value as copied: whole, unquoted, a list or DataGrid as JSON. */
+function copyValue(v: unknown): string {
+  if (v === null || v === undefined) return '';
+  return typeof v === 'object' ? JSON.stringify(v) : String(v);
+}
+
+/** A watched value as copied: its number or text, empty when missing. */
+function copyRowValue(row: TraceRow): string {
+  return row.num !== null ? String(row.num) : row.chr ?? '';
+}
+
+/**
+ * Name and value pairs as tab-separated lines, so they paste into a
+ * spreadsheet as two columns; tabs and line breaks in a value become spaces.
+ */
+function toLines(pairs: Array<[string, string]>): string {
+  return pairs.map(([name, value]) => `${name}\t${value.replace(/[\t\r\n]+/g, ' ')}`).join('\n');
+}
 
 /** Where a key is typed into, or moves something of its own: the player leaves it alone. */
 const OWN_KEYS = 'input, textarea, select, [contenteditable="true"], [role="slider"], [role="tab"]';
@@ -74,6 +95,16 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
   const frame = frames[Math.min(index, last)];
   const listRef = useRef<HTMLOListElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
+  // What the last copy did, said in a live region and cleared after a while.
+  const [copyNote, setCopyNote] = useState('');
+  useEffect(() => {
+    if (!copyNote) return;
+    const timer = window.setTimeout(() => setCopyNote(''), 2500);
+    return () => window.clearTimeout(timer);
+  }, [copyNote]);
+  const copy = async (text: string, what: string) => {
+    setCopyNote((await copyText(text)) ? `Copied ${what}.` : `Could not copy ${what}: the clipboard is blocked here.`);
+  };
   const atEndNow = index >= last;
 
   // Keyboard: ← → step, Home / End first and last step, Space or K play and
@@ -141,7 +172,28 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
   if (!frame) return null;
 
   const results = run.outputs.filter((o) => !isTraceVariableName(o.name));
+  const inputs = run.inputs ? Object.entries(run.inputs).filter(([name]) => !isTraceVariableName(name)) : [];
   const atEnd = index >= last;
+  const watched = [...frame.values.values()];
+
+  const copyWatched = () => copy(toLines(watched.map((v) => [v.id, copyRowValue(v)])), 'the watched values');
+  const copyInputs = () => copy(toLines(inputs.map(([name, value]) => [name, copyValue(value)])), 'the inputs');
+  const copyOutputs = () => copy(toLines(results.map((o) => [o.name, copyValue(o.value)])), 'the outputs');
+  // The whole run as text: the path with what the trace says at each step,
+  // then the watched values at the end, the inputs and the outputs.
+  const copyAll = () => {
+    const end = frames[last];
+    const parts = [
+      `${run.moduleName} · ${status === 'complete' ? 'path complete' : 'path stops'}`,
+      '',
+      'Path',
+      ...frames.flatMap((f, i) => [`${i + 1}. ${f.label}`, ...f.lines.map((l) => `   ${l.tone === 'warn' ? 'Note: ' : ''}${l.text}`)]),
+    ];
+    if (end.values.size > 0) parts.push('', 'Watched values at the end', toLines([...end.values.values()].map((v) => [v.id, copyRowValue(v)])));
+    if (inputs.length > 0) parts.push('', 'Inputs', toLines(inputs.map(([name, value]) => [name, copyValue(value)])));
+    if (results.length > 0) parts.push('', 'Outputs', toLines(results.map((o) => [o.name, copyValue(o.value)])));
+    void copy(parts.join('\n'), 'the path and values');
+  };
 
   return (
     <section className="trace-player" aria-label="Decision trace player" ref={sectionRef}>
@@ -163,6 +215,18 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
           </Button>
         </div>
       )}
+
+      <div className="trace-player__copy">
+        <Button
+          variant="tertiary"
+          size="small"
+          onClick={copyAll}
+          title="Copy the path, what the trace says at each step, the watched values, the inputs and the outputs as text"
+        >
+          Copy path and values
+        </Button>
+        <span className="trace-player__copy-note" role="status" aria-live="polite">{copyNote}</span>
+      </div>
 
       <div className="trace-player__now" aria-live="polite">
         <span className="sr-only">
@@ -241,11 +305,16 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
         ))}
       </ol>
 
-      {frame.values.size > 0 && (
+      {watched.length > 0 && (
         <div>
-          <h3 className="trace-player__section-title">Watched values so far</h3>
+          <div className="trace-player__section-head">
+            <h3 className="trace-player__section-title">Watched values so far</h3>
+            <Button variant="tertiary" size="small" onClick={copyWatched} aria-label="Copy the watched values so far" title="Copy as name and value, one per line (pastes into a spreadsheet as two columns)">
+              Copy
+            </Button>
+          </div>
           <dl className="trace-player__vars">
-            {[...frame.values.values()].map((v) => (
+            {watched.map((v) => (
               <React.Fragment key={v.id}>
                 <dt>{v.id}</dt>
                 <dd>{rowValueText(v)}</dd>
@@ -255,18 +324,19 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
         </div>
       )}
 
-      {run.inputs && Object.keys(run.inputs).length > 0 && (
+      {inputs.length > 0 && (
         <details>
           <summary className="trace-player__section-title">Inputs of the run</summary>
+          <Button variant="tertiary" size="small" onClick={copyInputs} aria-label="Copy the inputs of the run" title="Copy as name and value, one per line (pastes into a spreadsheet as two columns)">
+            Copy
+          </Button>
           <dl className="trace-player__vars">
-            {Object.entries(run.inputs)
-              .filter(([name]) => !isTraceVariableName(name))
-              .map(([name, value]) => (
-                <React.Fragment key={name}>
-                  <dt>{name}</dt>
-                  <dd>{shortValue(value)}</dd>
-                </React.Fragment>
-              ))}
+            {inputs.map(([name, value]) => (
+              <React.Fragment key={name}>
+                <dt>{name}</dt>
+                <dd>{shortValue(value)}</dd>
+              </React.Fragment>
+            ))}
           </dl>
         </details>
       )}
@@ -274,6 +344,9 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
       {results.length > 0 && (
         <details open={atEnd}>
           <summary className="trace-player__section-title">Outputs of the run</summary>
+          <Button variant="tertiary" size="small" onClick={copyOutputs} aria-label="Copy the outputs of the run" title="Copy as name and value, one per line (pastes into a spreadsheet as two columns)">
+            Copy
+          </Button>
           <dl className="trace-player__vars">
             {results.map((o) => (
               <React.Fragment key={o.name}>

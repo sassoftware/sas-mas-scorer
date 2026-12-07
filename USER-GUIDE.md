@@ -966,6 +966,7 @@ On the diagram, the nodes the run passed are ringed, the current step is ringed 
 - the list of steps — select one to go there; the diagram brings the node into view;
 - **Watched values so far**, when the trace has value rows;
 - the run's **Inputs** and **Outputs** (the outputs open at the last step).
+- **Copy path and values** copies the whole run as text: each step with what the trace says there, the watched values at the end, the inputs and the outputs. **Copy** beside **Watched values so far**, **Inputs** and **Outputs** copies just that section, one name and value per line separated by a tab, so it pastes into a spreadsheet as two columns. Values are copied whole (not shortened as on screen), a list or DataGrid as JSON.
 
 Trace marker nodes — assignments to the trace variables, and the rule set that adds a trace row — get no step of their own. **Stop playing** returns to the current version of the decision. Played runs are kept in the browser tab they were run in, until it closes; a link to a run that is no longer there says so and offers the current flow. **Where Is This Variable Used** still works while a run is played and takes over the diagram's highlighting until it is cleared.
 
