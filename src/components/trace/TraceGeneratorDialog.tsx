@@ -16,11 +16,14 @@ import {
   MAX_WATCHED,
   SHARED_FOLDER_PATH,
   armKey,
+  eligibleValuePlans,
+  ruleSetValuePlans,
   traceStepCount,
   unmarkedArmIndex,
   type ArmInfo,
   type RuleTraceChoice,
   type TraceLevel,
+  VALUES_RULE_NAME,
 } from '../../utils/trace/generator';
 
 interface TraceGeneratorDialogProps {
@@ -90,6 +93,22 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
     !decision ? '' : mode === 'current' ? now : mode === 'minor' ? `${decision.majorRevision}.${decision.minorRevision + 1}` : `${decision.majorRevision + 1}.0`;
   const watchable = useMemo(() => prep?.analysis.watchable.filter((w) => w.writers > 0) ?? [], [prep]);
   const blocked = !!prep && prep.blockers.length > 0;
+  // Watched variables the traced rule sets write themselves, in a last rule.
+  const inside = useMemo(
+    () => (prep && level >= 3 && watch.length > 0 ? eligibleValuePlans(ruleSetValuePlans(prep.decision, watch), prep.ruleSets) : new Map()),
+    [prep, level, watch],
+  );
+  // Per variable, how many of its writers would be traced rule sets writing it themselves
+  // if it were watched (counted as if alone, so unticked boxes say it too).
+  const insideWriters = useMemo(() => {
+    const out = new Map<string, number>();
+    if (!prep) return out;
+    for (const w of watchable) {
+      const plans = eligibleValuePlans(ruleSetValuePlans(prep.decision, [w.name]), prep.ruleSets);
+      out.set(w.name, w.ruleSetWriters.filter((id) => plans.has(id)).length);
+    }
+    return out;
+  }, [prep, watchable]);
   // The arm of each branch left without a marker, with the reasons as they stand.
   const unmarked = useMemo(() => {
     const out = new Set<string>();
@@ -364,8 +383,9 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
             ) : (
               <>
                 <p className="trace-pop__muted">
-                  A row with the value after each step that writes it. Each one adds rows to every response and two
-                  steps to the decision for every step that writes it.
+                  A row with the value after each step that writes it. A traced rule set writes the rows itself, in a
+                  last rule; any other step that writes it gets two trace steps in the decision. Each one adds rows to
+                  every response.
                 </p>
                 <div className="trace-gen__watch">
                   {watchable.map((w) => {
@@ -378,7 +398,14 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
                           disabled={!on && watch.length >= MAX_WATCHED}
                           onChange={(e) => setWatch((prev) => (e.target.checked ? [...prev, w.name] : prev.filter((x) => x !== w.name)))}
                         />
-                        {w.name} <span className="trace-pop__muted">({w.writers} step{w.writers === 1 ? '' : 's'})</span>
+                        {w.name}{' '}
+                        <span className="trace-pop__muted">
+                          ({w.writers} step{w.writers === 1 ? '' : 's'}
+                          {(insideWriters.get(w.name) ?? 0) > 0
+                            ? `, ${insideWriters.get(w.name) === w.writers ? (w.writers === 1 ? 'a traced rule set' : 'all traced rule sets') : `${insideWriters.get(w.name)} of them traced rule sets`}`
+                            : ''}
+                          )
+                        </span>
                       </label>
                     );
                   })}
@@ -394,9 +421,18 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
                 {mode === 'current' ? `The current version ${now} of ${decisionName} is changed.` : `A new ${mode} version ${target} of ${decisionName}, with tracing.`}
               </li>
               {prep.ruleSets.length > 0 && <li>A new revision of {prep.ruleSets.map((r) => r.name).join(', ')}.</li>}
+              {inside.size > 0 && (
+                <li>
+                  {prep.ruleSets
+                    .filter((r) => inside.has(r.ruleSetId))
+                    .map((r) => `${r.name} (${inside.get(r.ruleSetId)!.map((v: { variable: string }) => v.variable).join(', ')})`)
+                    .join('; ')}{' '}
+                  {inside.size === 1 ? 'writes its' : 'write their'} watched values in a last rule, {VALUES_RULE_NAME}.
+                </li>
+              )}
               <li>
                 {(() => {
-                  const n = traceStepCount(prep.analysis, level, watch, armReasons);
+                  const n = traceStepCount(prep.analysis, level, watch, armReasons, inside);
                   return `${n} trace step${n === 1 ? '' : 's'} in the decision, hidden on the diagram unless Show trace steps is ticked.`;
                 })()}
               </li>

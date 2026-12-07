@@ -21,9 +21,11 @@
  *   last one without a reason: the default, No, or the last A/B case) needs
  *   none: a marked arm writes its row first, so when no row of the branch
  *   comes next, the replay knows that arm was taken;
- * - at level 3, after each node that writes a watched variable, an
- *   assignment node and the shared rule set with the variable mapped to its
- *   num or chr term.
+ * - at level 3, the value of each watched variable after each node that
+ *   writes it. A traced rule set writes the rows itself, in a last rule
+ *   (decisionTrace_values) that reads its own output terms, so its steps
+ *   need no markers; any other node gets an assignment node and the shared
+ *   rule set after it, with the variable mapped to its num or chr term.
  *
  * Only the markers the level needs are added. The shared rule set still
  * checks the level in its rule conditions, so decisions traced by earlier
@@ -43,6 +45,8 @@ import { TRACE_LEVEL_INPUT, TRACE_OUTPUT } from './contract';
 export const ADD_ROW_RULE_SET_NAME = 'Add trace row';
 export const SHARED_FOLDER_PATH = '/Public/MAS Module Scorer';
 export const ENTRY_RULE_NAME = 'decisionTrace_entry';
+/** The last rule of a traced rule set at the Values level: one value row per watched output. */
+export const VALUES_RULE_NAME = 'decisionTrace_values';
 /** Reasons travel in every response, so they are kept short. */
 export const MAX_REASON_LENGTH = 100;
 /** Watching more multiplies the rows; three to five is a sensible ceiling. */
@@ -239,6 +243,52 @@ export function entryRule(ruleSetId: string, revisionId: string, existing?: Busi
   };
 }
 
+/** A watched variable a traced rule set writes itself: its own term, and the decision variable it is mapped to. */
+export interface RuleSetValue {
+  term: string;
+  variable: string;
+  isText: boolean;
+}
+
+const WRITES_VALUE_KIND = /DATAGRID_SET\s*\(\s*decisionTrace\s*,\s*'kind'\s*,\s*\w+\s*,\s*'value'\s*\)/i;
+
+/** The rule that writes the watched values at the end of a traced rule set. */
+export const isValuesRule = (rule: Pick<BusinessRule, 'actions' | 'name'>): boolean =>
+  isTraceOnlyRule(rule) && (same(rule.name, VALUES_RULE_NAME) || rule.actions!.some((a) => WRITES_VALUE_KIND.test(a.expression ?? '')));
+
+/**
+ * The values rule: from level 3, one value row per watched variable, with
+ * the value the rule set's term has after its other rules ran. It is an
+ * `if` rule of its own, so it runs whichever rule above fired.
+ */
+export function valuesRule(values: readonly RuleSetValue[], existing?: BusinessRule): BusinessRule {
+  const parts = values.flatMap((v) => [
+    `${ROW} = DATAGRID_ADDROW(${TRACE_OUTPUT});`,
+    `DATAGRID_SET(${TRACE_OUTPUT}, 'kind', ${ROW}, 'value');`,
+    `DATAGRID_SET(${TRACE_OUTPUT}, 'id', ${ROW}, ${ds2String(v.variable)});`,
+    `DATAGRID_SET(${TRACE_OUTPUT}, '${v.isText ? 'chr' : 'num'}', ${ROW}, ${v.term});`,
+  ]);
+  const base = existing?.actions?.find((a) => lower(a.type ?? '') === 'complex') ?? {};
+  return {
+    ...(existing ?? { id: '' }),
+    name: VALUES_RULE_NAME,
+    conditional: 'if',
+    ruleFiredTrackingEnabled: false,
+    conditions: [{ type: 'complex', expression: `${TRACE_LEVEL_INPUT} >= 3` }],
+    actions: [{ ...base, type: 'complex', expression: parts.join(' ') }],
+  };
+}
+
+/** The decision variables a values rule writes. */
+export function valuesRuleVariables(rule: Pick<BusinessRule, 'actions'>): string[] {
+  const out: string[] = [];
+  for (const a of rule.actions ?? []) {
+    const re = /DATAGRID_SET\s*\(\s*decisionTrace\s*,\s*'id'\s*,\s*\w+\s*,\s*'((?:[^']|'')*)'\s*\)/gi;
+    for (let m = re.exec(a.expression ?? ''); m; m = re.exec(a.expression ?? '')) out.push(m[1].replace(/''/g, "'"));
+  }
+  return out;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Rules Import                                                       */
 /* ------------------------------------------------------------------ */
@@ -308,23 +358,27 @@ export interface TracedRules {
 }
 
 /**
- * The traced form of a rule set's rules: an entry rule first, and in every
- * other rule its trace action (replacing an older one). Rules that only
- * write trace rows and are not the entry rule are left alone and listed;
- * OR rules are left alone (see isOrRule).
+ * The traced form of a rule set's rules: an entry rule first, in every
+ * other rule its trace action (replacing an older one), and last, when the
+ * rule set writes watched variables, the values rule (replacing an older
+ * one; none when `values` is empty). Rules that only write trace rows and
+ * are neither are left alone and listed; OR rules are left alone (see
+ * isOrRule).
  */
 export function traceRules(
   rules: readonly BusinessRule[],
   ruleSetId: string,
   revisionId: string,
   choices: ReadonlyMap<string, RuleTraceChoice>,
+  values: readonly RuleSetValue[] = [],
 ): TracedRules {
   const existingEntry = rules.find((r) => isEntryRule(r));
+  const existingValues = rules.find((r) => r !== existingEntry && isValuesRule(r));
   const out: BusinessRule[] = [entryRule(ruleSetId, revisionId, existingEntry)];
   const changed: string[] = existingEntry?.id ? [existingEntry.id] : [];
   const foreign: string[] = [];
   for (const rule of rules) {
-    if (rule === existingEntry) continue;
+    if (rule === existingEntry || rule === existingValues) continue;
     if (isTraceOnlyRule(rule)) {
       foreign.push(rule.name);
       out.push(rule);
@@ -343,6 +397,13 @@ export function traceRules(
     const next: BusinessRule = { ...rule, actions: [...kept, { ...(old ?? {}), type: 'complex', expression: action }] };
     if (old?.expression !== action || kept.length + 1 !== (rule.actions ?? []).length) changed.push(rule.id);
     out.push(next);
+  }
+  if (values.length > 0) {
+    const next = valuesRule(values, existingValues);
+    out.push(next);
+    if (existingValues && existingValues.actions?.[0]?.expression !== next.actions?.[0]?.expression) changed.push(existingValues.id);
+  } else if (existingValues) {
+    changed.push(existingValues.id);
   }
   return { rules: out, changed: changed.filter(Boolean), foreign };
 }
@@ -384,8 +445,12 @@ export interface FlowAnalysis {
   arms: ArmInfo[];
   /** Rule set steps the generator traces, one entry per step (not marker steps). */
   ruleSetSteps: TracedRuleSetStep[];
-  /** Variables that can be watched: scalar, not trace variables, with the steps that write them. */
-  watchable: Array<{ name: string; dataType: string; writers: number }>;
+  /**
+   * Variables that can be watched: scalar, not trace variables, with the
+   * number of steps that write them and, for each of those that is a rule
+   * set step, the rule set's ID.
+   */
+  watchable: Array<{ name: string; dataType: string; writers: number; ruleSetWriters: string[] }>;
   /** True when the decision already has a trace start. */
   traced: boolean;
   /** Variables the decision's value markers already watch. */
@@ -500,7 +565,10 @@ export function analyseFlow(decision: DecisionFlow): FlowAnalysis {
 
   const watchable = (decision.signature ?? [])
     .filter((v) => !isTraceName(v.name) && (SCALAR_NUMBER.has(lower(v.dataType)) || lower(v.dataType) === 'string'))
-    .map((v) => ({ name: v.name, dataType: v.dataType, writers: allSteps.filter((s) => !isMarker(s) && writes(s, v.name)).length }));
+    .map((v) => {
+      const writers = allSteps.filter((s) => !isMarker(s) && writes(s, v.name));
+      return { name: v.name, dataType: v.dataType, writers: writers.length, ruleSetWriters: writers.flatMap((s) => (s.ruleset ? [s.ruleset.id] : [])) };
+    });
 
   // A decision traced with the level as an input has every marker: its level is what its markers can show.
   const level: TraceLevel | null = !traced
@@ -518,6 +586,54 @@ export function unmarkedArmIndex(arms: readonly ArmInfo[], reasonOf: (arm: ArmIn
   return -1;
 }
 
+/**
+ * Which watched variables each rule set could write itself: for every rule
+ * set whose steps all map the same watched variables out of the same terms,
+ * those terms. A rule set whose steps differ gets no entry (its steps keep
+ * value markers), and so does a boolean variable.
+ */
+export function ruleSetValuePlans(decision: DecisionFlow, watch: readonly string[]): Map<string, RuleSetValue[]> {
+  const typeOf = new Map((decision.signature ?? []).map((v) => [lower(v.name), v]));
+  const plans = new Map<string, RuleSetValue[]>();
+  const mixed = new Set<string>();
+  walk(decision.flow?.steps, (step) => {
+    if (!step.ruleset || isMarker(step)) return;
+    const values: RuleSetValue[] = [];
+    for (const w of watch) {
+      const v = typeOf.get(lower(w));
+      if (!v || lower(v.dataType) === 'boolean') continue;
+      const m = step.mappings?.find((x) => same(x.targetDecisionTermName, w) && /out/i.test(x.direction));
+      if (m) values.push({ term: m.stepTermName, variable: v.name, isText: lower(v.dataType) === 'string' });
+    }
+    const id = step.ruleset.id;
+    const before = plans.get(id);
+    if (before && JSON.stringify(before) !== JSON.stringify(values)) mixed.add(id);
+    plans.set(id, values);
+  });
+  for (const [id, values] of plans) if (mixed.has(id) || values.length === 0) plans.delete(id);
+  return plans;
+}
+
+/**
+ * The plans the traced rule sets can carry: only rule sets being traced,
+ * and only values whose term the rule set has as an output (`outputTerms`;
+ * empty for a rule set that cannot write them, such as a filtering one).
+ */
+export function eligibleValuePlans(
+  plans: ReadonlyMap<string, readonly RuleSetValue[]>,
+  ruleSets: ReadonlyArray<{ ruleSetId: string; outputTerms: readonly string[] }>,
+): Map<string, RuleSetValue[]> {
+  const out = new Map<string, RuleSetValue[]>();
+  for (const rs of ruleSets) {
+    const values = (plans.get(rs.ruleSetId) ?? []).filter((v) => rs.outputTerms.some((t) => same(t, v.term)));
+    if (values.length > 0) out.set(rs.ruleSetId, values);
+  }
+  return out;
+}
+
+const writtenInside = (inside: ReadonlyMap<string, readonly RuleSetValue[]> | undefined, ruleSetId: string | undefined, variable: string): boolean =>
+  !!ruleSetId && !!inside?.get(ruleSetId)?.some((v) => same(v.variable, variable));
+
 /** Arm reasons as traceFlow writes them: the one given, else the current one. */
 const reasonFor = (arm: ArmInfo, given: ReadonlyMap<string, string>): string =>
   given.get(armKey(arm.branchStepId, arm.ref)) ?? arm.reason ?? '';
@@ -525,13 +641,15 @@ const reasonFor = (arm: ArmInfo, given: ReadonlyMap<string, string>): string =>
 /**
  * The steps traceFlow adds to a decision: the start, from level 2 two per
  * branch arm but one per branch whose arms do not all have a reason, and at
- * level 3 two per watched variable for each step that writes it.
+ * level 3 two per watched variable for each step that writes it, except
+ * rule set steps that write it themselves (`inside`, see eligibleValuePlans).
  */
 export function traceStepCount(
   analysis: Pick<FlowAnalysis, 'arms' | 'watchable'>,
   level: TraceLevel,
   watch: readonly string[],
   armReasons: ReadonlyMap<string, string> = new Map(),
+  inside: ReadonlyMap<string, readonly RuleSetValue[]> = new Map(),
 ): number {
   const branches = new Map<string, ArmInfo[]>();
   for (const a of analysis.arms) (branches.get(a.branchStepId) ?? branches.set(a.branchStepId, []).get(a.branchStepId)!).push(a);
@@ -539,7 +657,11 @@ export function traceStepCount(
   const arms = level >= 2 ? (analysis.arms.length - bare) * 2 : 0;
   const values =
     level >= 3
-      ? watch.reduce((n, w) => n + 2 * (analysis.watchable.find((v) => same(v.name, w))?.writers ?? 0), 0)
+      ? watch.reduce((n, w) => {
+          const v = analysis.watchable.find((x) => same(x.name, w));
+          if (!v) return n;
+          return n + 2 * (v.writers - v.ruleSetWriters.filter((id) => writtenInside(inside, id, v.name)).length);
+        }, 0)
       : 0;
   return 1 + arms + values;
 }
@@ -563,6 +685,12 @@ export interface FlowTraceContext {
    * traced revision they should use. Only steps on `from` are moved.
    */
   ruleSetVersions: ReadonlyMap<string, { from: string | null; to: string }>;
+  /**
+   * Rule set ID → the watched variables its traced revision writes itself
+   * (see eligibleValuePlans). Steps moved to that revision get no value
+   * markers for them.
+   */
+  ruleSetValues?: ReadonlyMap<string, readonly RuleSetValue[]>;
 }
 
 export const armKey = (branchStepId: string, ref: string): string => lower(`${branchStepId}|${ref}`);
@@ -668,7 +796,9 @@ export function traceFlow(decision: DecisionFlow, options: FlowTraceOptions, ctx
     for (const original of steps) {
       const step: Step = { ...original };
       const move = step.ruleset ? ctx.ruleSetVersions.get(step.ruleset.id) : undefined;
-      if (step.ruleset && move && (step.ruleset.versionId ?? null) === move.from) {
+      const moved = !!step.ruleset && !!move && (step.ruleset.versionId ?? null) === move.from;
+      const inside = moved ? step.ruleset!.id : undefined;
+      if (step.ruleset && moved) {
         step.ruleset = { ...step.ruleset, versionId: move.to };
         const maps = [...(step.mappings ?? [])];
         const need: StepMapping[] = [
@@ -692,10 +822,11 @@ export function traceFlow(decision: DecisionFlow, options: FlowTraceOptions, ctx
         step.steps = instrument(step.steps);
       }
       out.push(step);
-      // A value row after each step that writes a watched variable (branching steps write none).
+      // A value row after each step that writes a watched variable (branching steps write none),
+      // unless its traced rule set writes it.
       if (!arms.length) {
         for (const w of watch) {
-          if (!writes(step, w)) continue;
+          if (!writes(step, w) || writtenInside(ctx.ruleSetValues, inside, w)) continue;
           const isText = typeOf.get(lower(w)) === 'string';
           const name = signature.find((v) => same(v.name, w))!.name;
           out.push(assignmentStep(`Trace: value ${name}`, markerValues('value', name)), addRowStep(ctx, { name, isText }));

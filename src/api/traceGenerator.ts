@@ -38,6 +38,10 @@ import {
   armKey,
   isEntryRule,
   isTraceOnlyRule,
+  isValuesRule,
+  valuesRuleVariables,
+  ruleSetValuePlans,
+  eligibleValuePlans,
   entryRule,
   importedEntryRule,
   withRuleTrace,
@@ -232,6 +236,11 @@ export interface RuleSetPlan {
   rules: Array<{ name: string; reason: string | null; figure: string | null; traceOnly: boolean; orRule: boolean }>;
   /** Scalar variables of the rule set, for a figure to go with a reason. */
   variables: Array<{ name: string; dataType: string }>;
+  /**
+   * Scalar output terms the rule set can write watched values from, in its
+   * last rule; none for a rule set that is not an assignment rule set.
+   */
+  outputTerms: string[];
 }
 
 export interface TracePreparation {
@@ -251,6 +260,8 @@ export async function prepareTrace(decisionId: string): Promise<TracePreparation
   const analysis = analyseFlow(decision);
   const skipped: string[] = [];
   const blockers: string[] = [];
+  // Watched variables a traced rule set writes itself: they have no marker in the decision.
+  const watchedInside: string[] = [];
 
   const byRuleSet = new Map<string, { name: string; versions: Set<string | null> }>();
   for (const s of analysis.ruleSetSteps) {
@@ -277,11 +288,14 @@ export async function prepareTrace(decisionId: string): Promise<TracePreparation
           return;
         }
         const body = await readRevision(ruleSetId, from.id);
-        const traceOnly = body.rules.length > 0 && body.rules.every((r) => isTraceOnlyRule(r) && !isEntryRule(r));
+        const traceOnly = body.rules.length > 0 && body.rules.every((r) => isTraceOnlyRule(r) && !isEntryRule(r) && !isValuesRule(r));
         if (traceOnly) {
           blockers.push(`${name} only writes trace rows (a hand-made trace). Remove it from the decision first, or the two traces would mix.`);
           return;
         }
+        for (const r of body.rules) if (isValuesRule(r)) watchedInside.push(...valuesRuleVariables(r));
+        const scalar = (t: RuleSetSignatureTerm) =>
+          !/^decisionTrace/i.test(t.name) && /^(decimal|integer|string|date|datetime|boolean)$/i.test(t.dataType);
         ruleSets.push({
           ruleSetId,
           name,
@@ -290,11 +304,13 @@ export async function prepareTrace(decisionId: string): Promise<TracePreparation
           fromRevision: label(from),
           latestRevision: latest && latest.id !== from.id ? label(latest) : null,
           rules: body.rules
-            .filter((r) => !isEntryRule(r))
+            .filter((r) => !isEntryRule(r) && !isValuesRule(r))
             .map((r) => ({ name: r.name, ...ruleTraceOf(r), traceOnly: isTraceOnlyRule(r), orRule: isOrRule(r) })),
-          variables: (body.signature ?? [])
-            .filter((t) => !/^decisionTrace/i.test(t.name) && /^(decimal|integer|string|date|datetime|boolean)$/i.test(t.dataType))
-            .map((t) => ({ name: t.name, dataType: t.dataType })),
+          variables: (body.signature ?? []).filter(scalar).map((t) => ({ name: t.name, dataType: t.dataType })),
+          outputTerms:
+            (body.ruleSetType ?? 'assignment').toLowerCase() === 'assignment'
+              ? (body.signature ?? []).filter((t) => scalar(t) && /out/i.test(t.direction ?? '')).map((t) => t.name)
+              : [],
         });
       } catch (err) {
         skipped.push(`${name} could not be read (${err instanceof Error ? err.message : String(err)}), so it is not traced.`);
@@ -302,12 +318,14 @@ export async function prepareTrace(decisionId: string): Promise<TracePreparation
     }),
   );
   ruleSets.sort((a, b) => a.name.localeCompare(b.name));
+  const watched = [...analysis.watched];
+  for (const w of watchedInside) if (!watched.some((x) => x.toLowerCase() === w.toLowerCase())) watched.push(w);
 
   const shared = await sharedRuleSetState();
   if (shared.found && shared.problems.length) {
     blockers.push(`"${ADD_ROW_RULE_SET_NAME}" in ${SHARED_FOLDER_PATH} does not have the expected variables: ${shared.problems.join('; ')}.`);
   }
-  return { decision, analysis, ruleSets, skipped, blockers, shared };
+  return { decision, analysis: { ...analysis, watched }, ruleSets, skipped, blockers, shared };
 }
 
 /* ------------------------------------------------------------------ */
@@ -366,13 +384,19 @@ async function writeTrace(req: GenerateRequest, written: string[]): Promise<Gene
     written.push(`version ${made.data.majorRevision}.${made.data.minorRevision} of the decision, without tracing yet`);
   }
 
+  // Watched variables the traced rule sets write themselves (Values level).
+  const watch = req.options.level >= 3 ? req.options.watch : [];
+  const inside =
+    watch.length > 0
+      ? eligibleValuePlans(ruleSetValuePlans((await sasViyaClient.get<DecisionFlow>(url, { headers: { Accept: DECISION } })).data, watch), req.ruleSets)
+      : new Map();
   const versions = new Map<string, { from: string | null; to: string }>();
   const done: GenerateResult['ruleSets'] = [];
   for (const plan of req.ruleSets) {
     say(`Tracing rule set ${plan.name}`);
     let foreign: string[] = [];
     const made = await newRuleSetRevision(plan.ruleSetId, plan.fromId, (body) => {
-      const traced = traceRules(body.rules, plan.ruleSetId, 'pending', req.ruleChoices.get(plan.ruleSetId) ?? new Map());
+      const traced = traceRules(body.rules, plan.ruleSetId, 'pending', req.ruleChoices.get(plan.ruleSetId) ?? new Map(), inside.get(plan.ruleSetId) ?? []);
       foreign = traced.foreign;
       const signature: RuleSetSignatureTerm[] = [...(body.signature ?? []), ...ruleSetTermsToAdd(body.signature)];
       return { ...body, signature, rules: traced.rules };
@@ -413,6 +437,7 @@ async function writeTrace(req: GenerateRequest, written: string[]): Promise<Gene
     revisionId,
     addRow: { id: shared.id, name: shared.name, versionId: shared.versionId },
     ruleSetVersions: versions,
+    ruleSetValues: inside,
   });
   await sasViyaClient
     .put(url, forWrite(traced), { headers: { 'Content-Type': DECISION, Accept: DECISION, ...etagOf(current.headers) } })
