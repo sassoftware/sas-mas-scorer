@@ -65,3 +65,13 @@ export function saveTextFile(content: string, filename: string, mimeType = 'text
     );
   }
 }
+
+/**
+ * Save a binary file. A binary file cannot be offered for copying, so this
+ * returns false (and saves nothing) where downloads are known to be blocked.
+ */
+export function saveBlobFile(blob: Blob, filename: string): boolean {
+  if (downloadsBlocked() === true) return false;
+  triggerDownload(blob, safeFilename(filename));
+  return true;
+}

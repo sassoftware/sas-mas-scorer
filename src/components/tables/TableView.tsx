@@ -9,14 +9,14 @@
  */
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Loading, Modal, ProgressBar } from '../common';
+import { Alert, Button, Loading, MenuButton, Modal, ProgressBar } from '../common';
 import { readerFor, type RowQuery } from '../../api/tables/tableReader';
 import { casLoadForViewer } from '../../api/tables/casViewer';
 import type { TableRef } from '../../utils/tables/tableKey';
 import { tablePath } from '../../utils/tables/tableKey';
 import { andWhere, quickFilterTerm, searchTerm, type GridColumn, type QuickFilter, type SortKey } from '../../utils/tables/where';
 import { toCsv } from '../../utils/tables/clipboard';
-import { saveTextFile } from '../../utils/download';
+import { saveBlobFile, saveTextFile } from '../../utils/download';
 import { formatBytes } from './format';
 import { ProviderBadge, SourceTypeIcon } from './tableIcons';
 import { TableGrid } from './TableGrid';
@@ -46,6 +46,9 @@ const DOWNLOAD_CHUNK = 2000;
 /** Byte order mark, so Excel reads the CSV as UTF-8. */
 const BOM = String.fromCharCode(0xfeff);
 const DOWNLOAD_CAPS = [10_000, 100_000, 1_000_000];
+/** Excel's limit below the header row. */
+const XLSX_ROWS = 1_048_575;
+type DownloadFormat = 'csv' | 'xlsx';
 
 export const TableView: React.FC<Props> = ({ table, meta, displayName }) => {
   const gridId = useId().replace(/:/g, '');
@@ -64,10 +67,15 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName }) => {
   const [countError, setCountError] = useState<string | null>(null);
   const [status, setStatus] = useState('');
   const [copyRequest, setCopyRequest] = useState(0);
+  const [copyAs, setCopyAs] = useState<'cells' | 'csv' | 'markdown'>('cells');
+  const copy = (as: 'cells' | 'csv' | 'markdown') => {
+    setCopyAs(as);
+    setCopyRequest((n) => n + 1);
+  };
   const [selRows, setSelRows] = useState(0);
   const [askLoad, setAskLoad] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [download, setDownload] = useState<null | { cap: number; done: number; total: number; running: boolean; error?: string }>(null);
+  const [download, setDownload] = useState<null | { cap: number; format: DownloadFormat; done: number; total: number; running: boolean; error?: string }>(null);
   const stopDownload = useRef(false);
   const [tab, setTab] = useState<ViewTab>('data');
   const [visited, setVisited] = useState<Set<ViewTab>>(() => new Set(['data']));
@@ -173,11 +181,11 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName }) => {
     }
   };
 
-  const runDownload = async (cap: number) => {
+  const runDownload = async (cap: number, format: DownloadFormat) => {
     if (!columns) return;
-    const want = Math.min(cap, total ?? cap);
+    const want = Math.min(cap, total ?? cap, format === 'xlsx' ? XLSX_ROWS : Infinity);
     stopDownload.current = false;
-    setDownload({ cap, done: 0, total: want, running: true });
+    setDownload({ cap, format, done: 0, total: want, running: true });
     const rows: string[][] = [];
     try {
       for (let start = 0; start < want; start += DOWNLOAD_CHUNK) {
@@ -187,10 +195,18 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName }) => {
         setDownload((d) => d && { ...d, done: rows.length });
         if (block.length === 0) break;
       }
-      const csv = toCsv(columns.map((c) => c.name), rows);
-      saveTextFile(`${BOM}${csv}`, `${table.name}.csv`, 'text/csv;charset=utf-8');
+      const header = columns.map((c) => (showLabels && c.label ? c.label : c.name));
+      let file = `${table.name}.csv`;
+      if (format === 'xlsx') {
+        file = `${table.name}.xlsx`;
+        const { buildXlsx } = await import('../../utils/tables/xlsx');
+        const blob = buildXlsx(table.name, header, rows, columns.map((c) => c.kind === 'num'));
+        if (!saveBlobFile(blob, file)) throw new Error('Downloads are blocked where the app runs here. Download CSV instead; it can be copied.');
+      } else {
+        saveTextFile(`${BOM}${toCsv(header, rows)}`, file, 'text/csv;charset=utf-8');
+      }
       setDownload(null);
-      setStatus(`Saved ${rows.length.toLocaleString()} rows as ${table.name}.csv${stopDownload.current ? ' (stopped early)' : ''}.`);
+      setStatus(`Saved ${rows.length.toLocaleString()} rows as ${file}${stopDownload.current ? ' (stopped early)' : ''}.`);
     } catch (e) {
       setDownload((d) => d && { ...d, running: false, error: (e as Error).message });
     }
@@ -340,11 +356,21 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName }) => {
               <input type="checkbox" checked={showLabels} onChange={(e) => setShowLabels(e.target.checked)} />
               Show labels
             </label>
-            <Button size="small" variant="secondary" onClick={() => setCopyRequest((n) => n + 1)} title="Copies the selected cells (Ctrl+C in the grid)">
+            <Button size="small" variant="secondary" onClick={() => copy('cells')} title="Copies the selected cells (Ctrl+C in the grid)">
               Copy{selRows > 1 ? ` ${selRows.toLocaleString()} rows` : ''}
             </Button>
-            <Button size="small" variant="secondary" onClick={() => setDownload({ cap: 100_000, done: 0, total: 0, running: false })} disabled={total === 0}>
-              Download CSV…
+            <MenuButton
+              label="Copy as"
+              ariaLabel="Copy the selected cells as"
+              alignEnd
+              items={[
+                { id: 'cells', label: 'Cells for Excel and Teams', description: 'Ctrl+C', onSelect: () => copy('cells') },
+                { id: 'csv', label: 'CSV text', onSelect: () => copy('csv') },
+                { id: 'markdown', label: 'Markdown table', description: 'For wikis, tickets and chats', onSelect: () => copy('markdown') },
+              ]}
+            />
+            <Button size="small" variant="secondary" onClick={() => setDownload({ cap: 100_000, format: 'xlsx', done: 0, total: 0, running: false })} disabled={total === 0}>
+              Download…
             </Button>
           </div>
 
@@ -361,6 +387,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName }) => {
             onStatus={setStatus}
             onSelection={(_, n) => setSelRows(n)}
             copyRequest={copyRequest}
+            copyAs={copyAs}
             onColumnStats={setStatsCol}
           />
           {statsCol && (
@@ -425,7 +452,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName }) => {
 
       {download && (
         <Modal
-          title={`Download ${table.name} as CSV`}
+          title={`Download ${table.name}`}
           onClose={() => {
             stopDownload.current = true;
             setDownload(null);
@@ -437,7 +464,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName }) => {
             ) : (
               <>
                 <Button variant="secondary" onClick={() => setDownload(null)}>Cancel</Button>
-                <Button onClick={() => void runDownload(download.cap)}>Download</Button>
+                <Button onClick={() => void runDownload(download.cap, download.format)}>Download</Button>
               </>
             )
           }
@@ -447,13 +474,26 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName }) => {
           ) : (
             <>
               <p>
-                {filtered || sort.length ? 'The rows as filtered and sorted now' : 'All rows'}, every column, formatted as shown.
+                {filtered || sort.length ? 'The rows as filtered and sorted now' : 'All rows'}, every column, formatted as shown
+                {showLabels ? ', with column labels as headers' : ''}.
+                {download.format === 'xlsx' ? ' Plain numbers become Excel numbers; dates, currency and text stay as shown.' : ''}
                 {total !== null ? ` ${total.toLocaleString()} rows.` : ''}
               </p>
               <fieldset className="tview__caps">
+                <legend>Format</legend>
+                <label>
+                  <input type="radio" name={`${gridId}-fmt`} checked={download.format === 'xlsx'} onChange={() => setDownload({ ...download, format: 'xlsx' })} />
+                  Excel workbook (.xlsx)
+                </label>
+                <label>
+                  <input type="radio" name={`${gridId}-fmt`} checked={download.format === 'csv'} onChange={() => setDownload({ ...download, format: 'csv' })} />
+                  CSV (.csv, UTF-8)
+                </label>
+              </fieldset>
+              <fieldset className="tview__caps">
                 <legend>At most</legend>
                 {DOWNLOAD_CAPS.map((c) => (
-                  <label key={c}>
+                  <label key={c} title={download.format === 'xlsx' && c > XLSX_ROWS ? `Excel holds ${XLSX_ROWS.toLocaleString()} rows; the rest are left out` : undefined}>
                     <input type="radio" name={`${gridId}-cap`} checked={download.cap === c} onChange={() => setDownload({ ...download, cap: c })} />
                     {c.toLocaleString()} rows
                   </label>

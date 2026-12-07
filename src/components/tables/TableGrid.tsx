@@ -20,7 +20,8 @@ import { MenuButton, type MenuItem } from '../common/MenuButton';
 import type { RowQuery, TableReader } from '../../api/tables/tableReader';
 import type { GridColumn, QuickFilter, SortKey } from '../../utils/tables/where';
 import { nextSort } from '../../utils/tables/where';
-import { copyCells } from '../../utils/tables/clipboard';
+import { copyCells, toCsv, toMarkdown } from '../../utils/tables/clipboard';
+import { copyText } from '../../utils/apiErrors';
 
 export const BLOCK = 200;
 const ROW_H = 28;
@@ -53,6 +54,8 @@ interface Props {
   onSelection?: (sel: Selection | null, rowCount: number) => void;
   /** Bumped by the toolbar's Copy button. */
   copyRequest?: number;
+  /** How the next copy is written: cells for Excel and Teams (default), CSV or Markdown text. */
+  copyAs?: 'cells' | 'csv' | 'markdown';
   /** Opens the statistics of a column. */
   onColumnStats?: (c: GridColumn) => void;
 }
@@ -64,7 +67,7 @@ const colWidth = (c: GridColumn, showLabel: boolean) => {
 };
 
 export const TableGrid: React.FC<Props> = ({
-  gridId, reader, columns, query, total, showLabels, onSort, onQuickFilter, onStatus, onSelection, copyRequest, onColumnStats,
+  gridId, reader, columns, query, total, showLabels, onSort, onQuickFilter, onStatus, onSelection, copyRequest, copyAs = 'cells', onColumnStats,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -223,17 +226,22 @@ export const TableGrid: React.FC<Props> = ({
     try {
       const { rows, capped } = await selectionRows(s);
       const header = columns.slice(s.c0, s.c1 + 1).map((c) => c.name);
-      const how = await copyCells(header, rows);
+      const how =
+        copyAs === 'cells'
+          ? await copyCells(header, rows)
+          : (await copyText(copyAs === 'csv' ? toCsv(header, rows) : toMarkdown(header, rows))) ? copyAs : 'failed';
       const what = `${rows.length.toLocaleString()} row${rows.length === 1 ? '' : 's'} × ${header.length} column${header.length === 1 ? '' : 's'}`;
+      const as =
+        how === 'both' ? ' (paste into Excel, Teams, Outlook or Word as a table)' : how === 'csv' ? ' as CSV' : how === 'markdown' ? ' as a Markdown table' : ' as text';
       onStatus(
         how === 'failed'
           ? 'The clipboard refused the copy.'
-          : `Copied ${what}${how === 'both' ? ' (paste into Excel, Teams, Outlook or Word as a table)' : ' as text'}.${capped ? ` Copies stop at ${COPY_CAP.toLocaleString()} rows; use Download for more.` : ''}`,
+          : `Copied ${what}${as}.${capped ? ` Copies stop at ${COPY_CAP.toLocaleString()} rows; use Download for more.` : ''}`,
       );
     } catch (e) {
       onStatus(`The rows could not be fetched: ${(e as Error).message}`);
     }
-  }, [sel, active, columns, selectionRows, onStatus]);
+  }, [sel, active, columns, selectionRows, onStatus, copyAs]);
 
   useEffect(() => {
     if (copyRequest) void copySelection();
