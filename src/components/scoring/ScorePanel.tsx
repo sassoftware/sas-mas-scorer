@@ -413,33 +413,6 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
   const fileBatchHere = useMemo(() => (fileTrace.traced ? hereBatch('batch', fileResults) : null), [fileTrace.traced, hereBatch, fileResults]);
   const casBatchHere = useMemo(() => (casTrace.traced ? hereBatch('casTable', casResults) : null), [casTrace.traced, hereBatch, casResults]);
 
-  const handleShowBatchFlow = useCallback((mode: BatchMode) => {
-    const results = batchRuns[mode].results;
-    openBatchFlow(
-      results.map(r => ({
-        row: r.rowIndex + 1,
-        inputs: r.input,
-        outputs: r.output?.outputs ?? null,
-        error: r.error,
-      })),
-      `${mode === 'batch' ? 'the uploaded file' : 'the CAS table'}, ${results.length.toLocaleString()} row${results.length === 1 ? '' : 's'}`,
-    );
-  }, [batchRuns, openBatchFlow]);
-
-  const handleReplayBatchRow = useCallback((mode: BatchMode, index: number) => {
-    const r = batchRuns[mode].results[index];
-    if (!sourceURI || !decisionIdOfSource || !r?.output?.outputs) return;
-    const key = saveTraceRun({
-      sourceURI,
-      decisionId: decisionIdOfSource,
-      moduleName: `${module.name}, row ${r.rowIndex + 1}`,
-      at: Date.now(),
-      inputs: r.input,
-      outputs: r.output.outputs,
-    });
-    navigate(`/flows/${decisionIdOfSource}?trace=${key}`);
-  }, [sourceURI, decisionIdOfSource, module.name, batchRuns, navigate]);
-
   const handleReset = useCallback(() => {
     setInputValues({});
     setLoadedScenario(null);
@@ -1916,8 +1889,11 @@ title;`;
               <BatchResults
                 results={batchRuns.batch.results}
                 trace={fileTrace}
-                onShowFlow={decisionIdOfSource ? () => handleShowBatchFlow('batch') : undefined}
-                onReplayRow={decisionIdOfSource ? (i) => handleReplayBatchRow('batch', i) : undefined}
+                renderPaths={fileBatchHere ? (play) => (
+                  <Suspense fallback={null}>
+                    <TraceWorkbench sourceURI={fileBatchHere.sourceURI} batch={fileBatchHere} bare playRequest={play} />
+                  </Suspense>
+                ) : undefined}
                 sankey={fileBatchHere && fileTrace.aggregate && fileTrace.graph ? (
                   <Suspense fallback={null}>
                     <BatchSankey batch={fileBatchHere} aggregate={fileTrace.aggregate} graph={fileTrace.graph} />
@@ -1936,11 +1912,6 @@ title;`;
               />
             )}
 
-            {fileBatchHere && runningBatchMode !== 'batch' && (
-              <Suspense fallback={null}>
-                <TraceWorkbench sourceURI={fileBatchHere.sourceURI} batch={fileBatchHere} onOpenFlowPage={() => handleShowBatchFlow('batch')} />
-              </Suspense>
-            )}
           </div>
         )}
 
@@ -1972,8 +1943,11 @@ title;`;
               <BatchResults
                 results={batchRuns.casTable.results}
                 trace={casTrace}
-                onShowFlow={decisionIdOfSource ? () => handleShowBatchFlow('casTable') : undefined}
-                onReplayRow={decisionIdOfSource ? (i) => handleReplayBatchRow('casTable', i) : undefined}
+                renderPaths={casBatchHere ? (play) => (
+                  <Suspense fallback={null}>
+                    <TraceWorkbench sourceURI={casBatchHere.sourceURI} batch={casBatchHere} bare playRequest={play} />
+                  </Suspense>
+                ) : undefined}
                 sankey={casBatchHere && casTrace.aggregate && casTrace.graph ? (
                   <Suspense fallback={null}>
                     <BatchSankey batch={casBatchHere} aggregate={casTrace.aggregate} graph={casTrace.graph} />
@@ -1992,11 +1966,6 @@ title;`;
               />
             )}
 
-            {casBatchHere && runningBatchMode !== 'casTable' && (
-              <Suspense fallback={null}>
-                <TraceWorkbench sourceURI={casBatchHere.sourceURI} batch={casBatchHere} onOpenFlowPage={() => handleShowBatchFlow('casTable')} />
-              </Suspense>
-            )}
           </div>
         )}
       </div>

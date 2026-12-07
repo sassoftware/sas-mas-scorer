@@ -37,13 +37,20 @@ export interface TraceWorkbenchProps {
   batch?: TraceBatch;
   /** Opens the same on the flow page. */
   onOpenFlowPage?: () => void;
+  /**
+   * Shown inside another card (the batch results' "Paths on the decision"
+   * view): no card, header or Hide button of its own.
+   */
+  bare?: boolean;
+  /** A batch record to play, by position in the batch; a new seq plays it again. */
+  playRequest?: { record: number; seq: number } | null;
 }
 
 type Load = { state: 'loading' } | { state: 'done'; trace: TraceFlow } | { state: 'failed'; message: string };
 
 const NO_REFS: ReadonlySet<string> = new Set();
 
-export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, batch, onOpenFlowPage }) => {
+export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, batch, onOpenFlowPage, bare = false, playRequest = null }) => {
   const bodyId = useId();
   const [open, setOpen] = useState(true);
   const [load, setLoad] = useState<Load>({ state: 'loading' });
@@ -85,6 +92,15 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
   const [scenarioSave, setScenarioSave] = useState<{ records: number[]; from: RecordSelection } | null>(null);
   const [playing, setPlaying] = useState<{ list: number[]; pos: number; nodeId: string | null; from: RecordSelection | null } | null>(null);
   useEffect(() => { setPlaying(null); setRecordsSelection(null); setScenarioSave(null); }, [batch]);
+  // A row's Replay in the table: play it, with Previous and Next through the traced rows.
+  useEffect(() => {
+    if (!batch || !playRequest) return;
+    const list = batch.records.flatMap((r, i) => (r.outputs ? [i] : []));
+    const pos = list.indexOf(playRequest.record);
+    if (pos < 0) return;
+    setRecordsSelection(null);
+    setPlaying({ list, pos, nodeId: null, from: null });
+  }, [batch, playRequest]);
 
   const batchRun = useMemo<TraceRun | null>(() => {
     if (!batch || !playing) return null;
@@ -153,105 +169,86 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
   const playingRecord = playing && batch ? batch.records[playing.list[playing.pos]] : null;
   const revision = trace ? `${trace.flow.majorRevision}.${trace.flow.minorRevision}` : '';
 
-  return (
-    <Card className="trace-bench">
-      <CardHeader
-        actions={(
-          <>
-            {onOpenFlowPage && (
-              <Button variant="tertiary" size="small" onClick={onOpenFlowPage}>
-                Open on the flow page
-              </Button>
-            )}
-            <Button variant="tertiary" size="small" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((v) => !v)}>
-              {open ? 'Hide' : 'Show'}
-            </Button>
-          </>
-        )}
-      >
-        <div className="trace-panel__header">
-          <h3>{batch ? 'Paths on the decision' : 'Path on the decision'}</h3>
-          {trace && <Badge variant="default">Revision {revision}</Badge>}
-        </div>
-      </CardHeader>
-      <div id={bodyId} hidden={!open}>
-        <CardBody>
-          {load.state === 'loading' && <Loading message="Reading the decision revision that ran…" />}
-          {load.state === 'failed' && (
-            <Alert variant="warning" title="The decision revision that ran could not be read">
-              {load.message} The trace rows above are still shown as returned.
-            </Alert>
-          )}
-          {trace && (
-            <>
-              <p className="trace-bench__note">
-                Revision {revision} of {trace.flow.name}: the one {batch ? 'these records' : 'this run'} ran on.{' '}
-                {batch
-                  ? 'Select a node or a link to list its records; play one from the list.'
-                  : 'Step through the path with the player, or select a node on it.'}
-              </p>
-              {open && (
-                <div className="trace-bench__diagram">
-                  <FlowDiagram
-                    flow={trace.flow}
-                    subDecisionCache={trace.subDecisions}
-                    unavailableRefs={unavailableRefs}
-                    cacheVersion={1}
-                    focusRequest={focusRequest}
-                    replay={diagramReplay}
-                    population={population}
-                    onEdgeSelect={(edgeId) => setRecordsSelection({ kind: 'edge', edgeId })}
-                    hideTraceSteps={!showTraceSteps}
-                    onNodeSelect={handleNodeSelect}
-                    onGraphChange={setGraph}
-                    toolbarExtra={(
-                      <>
-                        {traceStepCount > 0 && (
-                          <label className="flow-detail__trace-steps">
-                            <input type="checkbox" checked={showTraceSteps} onChange={(e) => setShowTraceSteps(e.target.checked)} />
-                            Show trace steps <span className="flow-detail__trace-steps-count">({traceStepCount})</span>
-                          </label>
-                        )}
-                        {activeRun && replayResult && frames.length > 0 && (
-                          <TracePlayer
-                            run={activeRun}
-                            frames={frames}
-                            status={replayResult.status}
-                            index={Math.min(playIndex, frames.length - 1)}
-                            onIndex={handlePlayIndex}
-                            onClose={playing ? backToRecords : undefined}
-                            closeLabel={playing ? 'Back to the records' : undefined}
-                            strip={playing && batch && playingRecord ? {
-                              label: `Row ${playingRecord.row}${playingRecord.label ? ` (${playingRecord.label})` : ''} · ${playing.pos + 1} of ${playing.list.length}`,
-                              onPrevious: playing.pos > 0 ? () => setPlaying({ ...playing, pos: playing.pos - 1 }) : undefined,
-                              onNext: playing.pos < playing.list.length - 1 ? () => setPlaying({ ...playing, pos: playing.pos + 1 }) : undefined,
-                            } : undefined}
-                          />
-                        )}
-                      </>
+  const body = (
+    <>
+      {load.state === 'loading' && <Loading message="Reading the decision revision that ran…" />}
+      {load.state === 'failed' && (
+        <Alert variant="warning" title="The decision revision that ran could not be read">
+          {load.message} The trace rows above are still shown as returned.
+        </Alert>
+      )}
+      {trace && (
+        <>
+          <p className="trace-bench__note">
+            Revision {revision} of {trace.flow.name}: the one {batch ? 'these records' : 'this run'} ran on.{' '}
+            {batch
+              ? 'Select a node or a link to list its records; play one from the list.'
+              : 'Step through the path with the player, or select a node on it.'}
+          </p>
+          {open && (
+            <div className="trace-bench__diagram">
+              <FlowDiagram
+                flow={trace.flow}
+                subDecisionCache={trace.subDecisions}
+                unavailableRefs={unavailableRefs}
+                cacheVersion={1}
+                focusRequest={focusRequest}
+                replay={diagramReplay}
+                population={population}
+                onEdgeSelect={(edgeId) => setRecordsSelection({ kind: 'edge', edgeId })}
+                hideTraceSteps={!showTraceSteps}
+                onNodeSelect={handleNodeSelect}
+                onGraphChange={setGraph}
+                toolbarExtra={(
+                  <>
+                    {traceStepCount > 0 && (
+                      <label className="flow-detail__trace-steps">
+                        <input type="checkbox" checked={showTraceSteps} onChange={(e) => setShowTraceSteps(e.target.checked)} />
+                        Show trace steps <span className="flow-detail__trace-steps-count">({traceStepCount})</span>
+                      </label>
                     )}
-                  />
-                </div>
-              )}
-              {batch && aggregate && flowGraph && (
-                <div hidden={!!playing}>
-                  <TracePopulation
-                    batch={batch}
-                    aggregate={aggregate}
-                    graph={flowGraph}
-                    bundles={bundles}
-                    ruleSets={ruleSets}
-                    revision={revision}
-                    onShowRecords={setRecordsSelection}
-                    onJumpToNode={reveal}
-                  />
-                </div>
-              )}
-            </>
+                    {activeRun && replayResult && frames.length > 0 && (
+                      <TracePlayer
+                        run={activeRun}
+                        frames={frames}
+                        status={replayResult.status}
+                        index={Math.min(playIndex, frames.length - 1)}
+                        onIndex={handlePlayIndex}
+                        onClose={playing ? backToRecords : undefined}
+                        closeLabel={playing ? (playing.from ? 'Back to the records' : 'Stop playing') : undefined}
+                        strip={playing && batch && playingRecord ? {
+                          label: `Row ${playingRecord.row}${playingRecord.label ? ` (${playingRecord.label})` : ''} · ${playing.pos + 1} of ${playing.list.length}`,
+                          onPrevious: playing.pos > 0 ? () => setPlaying({ ...playing, pos: playing.pos - 1 }) : undefined,
+                          onNext: playing.pos < playing.list.length - 1 ? () => setPlaying({ ...playing, pos: playing.pos + 1 }) : undefined,
+                        } : undefined}
+                      />
+                    )}
+                  </>
+                )}
+              />
+            </div>
           )}
-        </CardBody>
-      </div>
+          {batch && aggregate && flowGraph && (
+            <div hidden={!!playing}>
+              <TracePopulation
+                batch={batch}
+                aggregate={aggregate}
+                graph={flowGraph}
+                bundles={bundles}
+                ruleSets={ruleSets}
+                revision={revision}
+                onShowRecords={setRecordsSelection}
+                onJumpToNode={reveal}
+              />
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
 
+  const dialogs = (
+    <>
       {batch && aggregate && flowGraph && recordsSelection && (
         <RecordsDialog
           batch={batch}
@@ -276,6 +273,46 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
           }}
         />
       )}
+    </>
+  );
+
+  if (bare) {
+    return (
+      <div className="trace-bench trace-bench--bare">
+        {body}
+        {dialogs}
+      </div>
+    );
+  }
+
+  return (
+    <Card className="trace-bench">
+      <CardHeader
+        actions={(
+          <>
+            {onOpenFlowPage && (
+              <Button variant="tertiary" size="small" onClick={onOpenFlowPage}>
+                Open on the flow page
+              </Button>
+            )}
+            <Button variant="tertiary" size="small" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((v) => !v)}>
+              {open ? 'Hide' : 'Show'}
+            </Button>
+          </>
+        )}
+      >
+        <div className="trace-panel__header">
+          <h3>{batch ? 'Paths on the decision' : 'Path on the decision'}</h3>
+          {trace && <Badge variant="default">Revision {revision}</Badge>}
+        </div>
+      </CardHeader>
+      <div id={bodyId} hidden={!open}>
+        <CardBody>
+          {body}
+        </CardBody>
+      </div>
+
+      {dialogs}
     </Card>
   );
 };

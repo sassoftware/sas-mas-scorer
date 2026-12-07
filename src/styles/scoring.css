@@ -1039,13 +1039,31 @@
   overflow-wrap: break-word;
 }
 
-/* Text past four lines is cut short; Show details has all of it. */
+/* Text past four lines is cut short; More shows all of it in the row. */
 .batch-results__long {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
   line-clamp: 4;
   overflow: hidden;
+}
+
+.batch-results__more {
+  display: block;
+  margin-top: var(--space-1);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--sas-blue-primary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.batch-results__more:focus-visible {
+  outline: 2px solid var(--sas-blue-primary);
+  outline-offset: 2px;
 }
 
 .batch-results__expanded-row td {

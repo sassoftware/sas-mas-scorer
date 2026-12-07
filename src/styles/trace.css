@@ -34,6 +34,14 @@
   gap: var(--space-4);
 }
 
+/* Inside the batch results' "Paths on the decision" view: no card of its own. */
+.trace-bench--bare {
+  margin-top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
 .trace-bench__note {
   margin: 0;
   color: var(--sas-gray-700);

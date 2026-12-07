@@ -44,18 +44,30 @@ interface BatchResultsProps {
   retryOutcome?: RetryOutcome;
   /**
    * The batch's decision trace, when its rows returned one: the trace
-   * columns leave the table for a Path column, each traced row can be
-   * replayed, and the whole batch opened as a flow of records.
+   * columns leave the table for a Path column, and each traced row can be
+   * replayed on the decision.
    */
   trace?: BatchTrace | null;
-  onShowFlow?: () => void;
-  onReplayRow?: (index: number) => void;
+  /**
+   * The traced rows drawn on the decision, with the player: shown in place
+   * of the table when "Paths on the decision" is picked. `play` asks it to
+   * play a row (by index into `results`); a new `seq` plays it again.
+   */
+  renderPaths?: (play: PlayRequest | null) => React.ReactNode;
   /**
    * The traced rows as a Sankey, with records played through it: shown in
    * place of the table when the Sankey view is picked.
    */
   sankey?: React.ReactNode;
 }
+
+/** A row to play on the decision: its index into the results. */
+export interface PlayRequest {
+  record: number;
+  seq: number;
+}
+
+type ResultsView = 'table' | 'paths' | 'sankey';
 
 // Rows rendered per page. `results` stays whole (CSV export, upload and
 // "Save as Scenarios" read the full array by absolute index); only the
@@ -214,17 +226,40 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
   retryDisabled = false,
   retryOutcome,
   trace,
-  onShowFlow,
-  onReplayRow,
+  renderPaths,
   sankey,
 }) => {
   const traced = !!trace?.traced;
-  const [shownAs, setShownAs] = useState<'table' | 'sankey'>('table');
-  const showSankey = shownAs === 'sankey' && !!sankey;
+  const [shownAs, setShownAs] = useState<ResultsView>('table');
+  const [playRequest, setPlayRequest] = useState<PlayRequest | null>(null);
+  const views: [ResultsView, string][] = [
+    ['table', 'Table'],
+    ...(traced && renderPaths ? [['paths', 'Paths on the decision'] as [ResultsView, string]] : []),
+    ...(sankey ? [['sankey', 'Sankey'] as [ResultsView, string]] : []),
+  ];
+  const shown: ResultsView = views.some(([id]) => id === shownAs) ? shownAs : 'table';
+  const showView = (view: ResultsView) => {
+    setPlayRequest(null);
+    setShownAs(view);
+  };
+  // Replay leaves the table for the paths on the decision, playing that row.
+  const replayRow = (index: number) => {
+    setPlayRequest(prev => ({ record: index, seq: (prev?.seq ?? 0) + 1 }));
+    setShownAs('paths');
+  };
   const uid = useId();
   const rowButtonId = (index: number) => `${uid}-row-${index}`;
 
   const [expandedRow, setExpandedRow] = useState<number | null>(null);
+  // Rows whose long text is shown in full in the table
+  const [fullTextRows, setFullTextRows] = useState<Set<number>>(new Set());
+  const toggleFullText = (index: number) =>
+    setFullTextRows(prev => {
+      const next = new Set(prev);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
   const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
   const [gridModal, setGridModal] = useState<{ title: string; value: unknown[] } | null>(null);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
@@ -305,6 +340,8 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
     setPage(1);
     setStatusFilter('all');
     setGroupFilter(null);
+    setFullTextRows(new Set());
+    setPlayRequest(null);
   }, [results]);
 
   // Indices that pass the filter, in row order; null means "all of them" so
@@ -459,7 +496,7 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
     setJumpTarget(index);
   };
 
-  const formatValue = (value: unknown, name: string, rowNumber: number): React.ReactNode => {
+  const formatValue = (value: unknown, name: string, rowNumber: number, index: number): React.ReactNode => {
     if (value === null || value === undefined) return 'null';
     if (isDatagrid(value)) {
       // Full datagrids get messy inline — show the shape as a link into a modal viewer
@@ -481,8 +518,26 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
         .join(', ');
     }
     const text = typeof value === 'object' ? JSON.stringify(value) : String(value);
-    // Long text is cut to a few lines; the row's details show it all.
-    return text.length > LONG_TEXT ? <span className="batch-results__long" title={text}>{text}</span> : text;
+    if (text.length <= LONG_TEXT) return text;
+    // Long text is cut to a few lines, with a button to show it all (for the
+    // whole row) and to cut it again; the row's details show it too.
+    const full = fullTextRows.has(index) || expandedRow === index;
+    return (
+      <>
+        <span className={full ? undefined : 'batch-results__long'}>{text}</span>
+        {expandedRow !== index && (
+          <button
+            type="button"
+            className="batch-results__more"
+            aria-expanded={full}
+            aria-label={`${full ? 'Shorten' : 'Show all of'} the text in row ${rowNumber}`}
+            onClick={() => toggleFullText(index)}
+          >
+            {full ? 'Less' : 'More'}
+          </button>
+        )}
+      </>
+    );
   };
 
   const activeGroup = groupFilter !== null ? errorGroups.find(g => g.key === groupFilter) : undefined;
@@ -533,16 +588,6 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
                 disabled={selectedRows.size === 0}
               >
                 Save as Scenarios ({selectedRows.size})
-              </Button>
-            )}
-            {traced && onShowFlow && (
-              <Button
-                variant="secondary"
-                size="small"
-                onClick={onShowFlow}
-                title="Open the decision with every traced row drawn on it: how the records moved, their paths and the rules that fired"
-              >
-                Flow of records
               </Button>
             )}
             {traced && onSaveRecords && (
@@ -727,15 +772,15 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
           </div>
         )}
 
-        {sankey && (
+        {views.length > 1 && (
           <div className="batch-results__views" role="group" aria-label="Show the results as">
-            {([['table', 'Table'], ['sankey', 'Sankey']] as const).map(([id, text]) => (
+            {views.map(([id, text]) => (
               <button
                 key={id}
                 type="button"
-                className={`batch-results__chip${shownAs === id ? ' batch-results__chip--active' : ''}`}
-                aria-pressed={shownAs === id}
-                onClick={() => setShownAs(id)}
+                className={`batch-results__chip${shown === id ? ' batch-results__chip--active' : ''}`}
+                aria-pressed={shown === id}
+                onClick={() => showView(id)}
               >
                 {text}
               </button>
@@ -743,7 +788,7 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
           </div>
         )}
 
-        {showSankey ? sankey : (
+        {shown === 'sankey' ? sankey : shown === 'paths' && renderPaths ? renderPaths(playRequest) : (
         <>
         {/* Filter by status */}
         <div className="batch-results__toolbar">
@@ -871,7 +916,7 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
                             key={name}
                             className={`sas-table__td batch-results__value${cellDiffers ? ' batch-results__value--differs' : ''}`}
                           >
-                            {outputByName.has(name) ? formatValue(outputByName.get(name), name, result.rowIndex + 1) : '-'}
+                            {outputByName.has(name) ? formatValue(outputByName.get(name), name, result.rowIndex + 1, index) : '-'}
                             {cellDiffers && (
                               <span className="batch-results__expected-value">
                                 expected {formatCheckValue(result.expected?.[name]) || '(missing)'}
@@ -888,12 +933,12 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
                               <span className="batch-results__path-meta">
                                 {agg.rulesFiredOf[index]} rule{agg.rulesFiredOf[index] === 1 ? '' : 's'} fired
                               </span>
-                              {onReplayRow && (
+                              {renderPaths && (
                                 <Button
                                   variant="tertiary"
                                   size="small"
-                                  onClick={() => onReplayRow(index)}
-                                  aria-label={`Replay row ${result.rowIndex + 1} on the flow`}
+                                  onClick={() => replayRow(index)}
+                                  aria-label={`Replay row ${result.rowIndex + 1} on the decision`}
                                 >
                                   Replay
                                 </Button>
