@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { lazy, Suspense, useState, useEffect, useMemo, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { listAllDecisions } from '../../api/decisions';
 import type { DecisionFlow } from '../../types/sid';
@@ -16,6 +16,9 @@ import {
 import { PageHeader } from '../layout/Layout';
 import { masModuleRoute, type DecisionMasModules } from '../../api/modelPublish';
 import { useDecisionMasIndex } from '../coverage/DecisionScoreAction';
+
+// Opened on demand, with the rest of the trace code.
+const TraceTableLoader = lazy(() => import('../trace/TraceTableLoader'));
 
 const PAGE_SIZE = 20;
 
@@ -58,6 +61,8 @@ export default function FlowListPage() {
   };
   const setPage = (next: number) => updateParams({ page: String(next) });
   const [loading, setLoading] = useState(false);
+  // "Load traces from a table": opens the decision the table's traces name.
+  const [showTraceLoader, setShowTraceLoader] = useState(false);
   const [error, setError] = useState('');
   // Bumped by Refresh and the alert's Retry button to re-run the load below.
   const [reloadToken, setReloadToken] = useState(0);
@@ -195,11 +200,29 @@ export default function FlowListPage() {
         title="Decision Flows"
         count={loading && allDecisions.length === 0 ? undefined : `${total} decision${total !== 1 ? 's' : ''}`}
         actions={
-          <Button variant="secondary" onClick={() => setReloadToken((t) => t + 1)}>
-            Refresh
-          </Button>
+          <>
+            <Button variant="secondary" onClick={() => setShowTraceLoader(true)}>
+              Load traces from a table
+            </Button>
+            <Button variant="secondary" onClick={() => setReloadToken((t) => t + 1)}>
+              Refresh
+            </Button>
+          </>
         }
       />
+
+      {showTraceLoader && (
+        <Suspense fallback={null}>
+          <TraceTableLoader
+            flows={allDecisions}
+            onClose={() => setShowTraceLoader(false)}
+            onLoaded={(decisionId, key) => {
+              setShowTraceLoader(false);
+              navigate(`/flows/${encodeURIComponent(decisionId)}?batch=${encodeURIComponent(key)}`);
+            }}
+          />
+        </Suspense>
+      )}
 
       <ListToolbar
         chips={chips}

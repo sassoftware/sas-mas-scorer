@@ -49,13 +49,15 @@ export interface RuleSetPanelProps {
   onShowRecords?: (selection: RecordSelection) => void;
   /** Opens the Sankey view "Inside a rule set" on this rule set. */
   onOpenInside?: (ruleSetId: string) => void;
+  /** Opens the node's details (the flow page's side panel). */
+  onShowDetails?: () => void;
   onClose: () => void;
 }
 
 const pct = (n: number, total: number): string => (total > 0 ? `${Math.round((n / total) * 100)}%` : '0%');
 
 export const RuleSetPanel: React.FC<RuleSetPanelProps> = ({
-  nodeId, label, ruleSetId, versionId, aggregate, played, focusSeq, follow, onFollow, onShowRecords, onOpenInside, onClose,
+  nodeId, label, ruleSetId, versionId, aggregate, played, focusSeq, follow, onFollow, onShowRecords, onOpenInside, onShowDetails, onClose,
 }) => {
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -176,6 +178,11 @@ export const RuleSetPanel: React.FC<RuleSetPanelProps> = ({
           <input type="checkbox" checked={follow} onChange={(e) => onFollow(e.target.checked)} />
           Follow the player
         </label>
+        {onShowDetails && (
+          <Button variant="tertiary" size="small" onClick={onShowDetails}>
+            Node details
+          </Button>
+        )}
         <Button variant="tertiary" size="small" onClick={onClose}>
           Close
         </Button>

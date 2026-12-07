@@ -111,3 +111,84 @@ export function fetchTableRows(
     return { rows, total, stopped };
   }, t.server);
 }
+
+/** A loaded table of a caslib and the columns of it that matter to the trace layouts. */
+export interface ScannedTable {
+  name: string;
+  columns: TableColumn[];
+}
+
+/** Column names the known layouts look for; any column with "trace" in its name is kept too. */
+const LAYOUT_COLUMNS = [
+  '_REC', '_DECISION', '_VER', '_SCORED_AT', '_PATH', 'OUT_DECISIONTRACE', 'OUTPUT_DECISIONTRACE', 'ROW',
+  'OUTPUTS', 'INPUTS', 'APP_NAME', 'RAN_AT',
+];
+
+const typeOf = (t: unknown): TableColumn['type'] => (String(t).toLowerCase() === 'double' ? 'double' : 'varchar');
+
+/** At most this many tables are checked one action at a time when CASL cannot be run. */
+const ONE_BY_ONE_CAP = 300;
+
+/**
+ * The loaded tables of a caslib with the columns the trace layouts look
+ * for. One CASL program walks the tables in CAS and answers in one go; where
+ * sccasl cannot be run, the tables are checked one columnInfo at a time (at
+ * most ONE_BY_ONE_CAP, `partial` then says so). Only loaded tables are
+ * listed: they are the ones that can be read.
+ */
+export function scanCaslibTables(server: string | undefined, caslib: string): Promise<{ tables: ScannedTable[]; partial: boolean }> {
+  return withCasSession(async (action) => {
+    const lit = (s: string) => `'${s.replace(/'/g, "''")}'`;
+    if (!/[\r\n"]/.test(caslib)) {
+      const code = [
+        `table.tableInfo result=ti / caslib=${lit(caslib)};`,
+        'out = {}; k = 0;',
+        "if exists(ti, 'TableInfo') then do row over ti.TableInfo;",
+        `  table.columnInfo result=ci status=st / table={caslib=${lit(caslib)}, name=row.Name};`,
+        '  cols = {}; j = 0;',
+        '  if st.severity = 0 then do i = 1 to dim(ci.ColumnInfo);',
+        "    c = ci.ColumnInfo[i,'Column']; u = upcase(c);",
+        `    if u in {${LAYOUT_COLUMNS.map(lit).join(',')}} or index(u, 'TRACE') > 0 then do; j = j + 1; cols[j] = {c, ci.ColumnInfo[i,'Type']}; end;`,
+        '  end;',
+        '  k = k + 1; out[k] = {row.Name, cols};',
+        'end;',
+        'send_response({tables=out});',
+      ].join('\n');
+      try {
+        const r = await action('sccasl.runCasl', { code });
+        const raw: unknown = r?.results?.tables;
+        if (Array.isArray(raw)) {
+          const tables = raw
+            .filter((t): t is [unknown, unknown] => Array.isArray(t) && t.length >= 2)
+            .map(([name, cols]) => ({
+              name: String(name),
+              columns: (Array.isArray(cols) ? cols : [])
+                .filter((c): c is [unknown, unknown] => Array.isArray(c) && c.length >= 2)
+                .map(([n, t]) => ({ name: String(n), type: typeOf(t) })),
+            }));
+          return { tables, partial: false };
+        }
+        if (r?.results && !raw) return { tables: [], partial: false };
+      } catch {
+        // sccasl not loaded or not allowed: checked one table at a time below.
+      }
+    }
+    const ti = await action('table.tableInfo', { caslib });
+    const info: CasResultTable | undefined = ti?.results?.TableInfo;
+    const nameAt = column(info, 'Name');
+    const names = (info?.rows ?? []).map((row) => String(row[nameAt]));
+    const tables: ScannedTable[] = [];
+    for (const name of names.slice(0, ONE_BY_ONE_CAP)) {
+      try {
+        const cols = await columnsIn(action, { caslib, name });
+        tables.push({
+          name,
+          columns: cols.filter((c) => LAYOUT_COLUMNS.includes(c.name.toUpperCase()) || /trace/i.test(c.name)),
+        });
+      } catch {
+        tables.push({ name, columns: [] });
+      }
+    }
+    return { tables, partial: names.length > ONE_BY_ONE_CAP };
+  }, server);
+}

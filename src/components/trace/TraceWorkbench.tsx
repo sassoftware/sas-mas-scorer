@@ -221,7 +221,11 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
   }, []);
   const openInside = useCallback((ruleSetId: string) => {
     if (onOpenInsideSankey) onOpenInsideSankey(ruleSetId);
-    else setSankeyFocus((prev) => ({ ruleSetId, seq: (prev?.seq ?? 0) + 1 }));
+    else {
+      // The views are hidden while a row plays.
+      setPlaying(null);
+      setSankeyFocus((prev) => ({ ruleSetId, seq: (prev?.seq ?? 0) + 1 }));
+    }
   }, [onOpenInsideSankey]);
 
   // A rule set node opens its panel (and moves a played run there). Another

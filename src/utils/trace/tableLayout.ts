@@ -16,7 +16,7 @@
  */
 
 import { isDatagrid } from '../datagrid';
-import { isTraceOutputName, TRACE_OUTPUT } from './contract';
+import { findTraceValue, isTraceOutputName, parseTrace, TRACE_OUTPUT } from './contract';
 import type { TraceBatchRecord } from './playerStore';
 import { EXPECTED_PREFIX, OUTPUT_PREFIX, RECORD_META } from './storedTable';
 
@@ -35,6 +35,8 @@ export interface ColumnMapping {
   inputsJson: string | null;
   key: string | null;
   time: string | null;
+  /** The decision per record (_decision), when the table has it. */
+  decision: string | null;
   /** The decision revision per record (_ver), when the table has it. */
   ver: string | null;
   /** The path signature (_path), when the table has it. */
@@ -49,7 +51,7 @@ const find = (columns: readonly TableColumn[], name: string): TableColumn | unde
 const META = new Set(RECORD_META.map((c) => c.name));
 
 export function detectLayout(columns: readonly TableColumn[]): { layout: TableLayout; mapping: ColumnMapping } {
-  const blank: ColumnMapping = { trace: '', outputsJson: false, inputsJson: null, key: null, time: null, ver: null, path: null, inputs: [], outputs: [] };
+  const blank: ColumnMapping = { trace: '', outputsJson: false, inputsJson: null, key: null, time: null, decision: null, ver: null, path: null, inputs: [], outputs: [] };
 
   const pairTrace = find(columns, `${OUTPUT_PREFIX}${TRACE_OUTPUT}`);
   if (find(columns, '_rec') && pairTrace) {
@@ -61,6 +63,7 @@ export function detectLayout(columns: readonly TableColumn[]): { layout: TableLa
         trace: pairTrace.name,
         key: find(columns, '_rec')!.name,
         time: find(columns, '_scored_at')?.name ?? null,
+        decision: find(columns, '_decision')?.name ?? null,
         ver: find(columns, '_ver')?.name ?? null,
         path: find(columns, '_path')?.name ?? null,
         inputs: columns
@@ -110,10 +113,31 @@ export function detectLayout(columns: readonly TableColumn[]): { layout: TableLa
   };
 }
 
+/**
+ * The layout a table's columns are read with, when it can hold traces: one
+ * of the known layouts, or another table with a text column named like a
+ * trace. Null when nothing in it can be a trace.
+ */
+export function traceLayoutOf(columns: readonly TableColumn[]): TableLayout | null {
+  const d = detectLayout(columns);
+  return d.layout !== 'other' || d.mapping.trace ? d.layout : null;
+}
+
+/**
+ * The decision and revision a record's trace names: the decision row the
+ * trace starts with. Null when the trace has none.
+ */
+export function traceDecisionOf(record: TraceBatchRecord): { id: string; ver: string } | null {
+  const value = findTraceValue(record.outputs ?? []);
+  if (!value) return null;
+  const first = parseTrace(value).rows[0];
+  return first && first.kind === 'decision' && first.id ? { id: first.id, ver: first.ver ?? '' } : null;
+}
+
 /** The columns a mapping reads. */
 export function mappedColumns(m: ColumnMapping): string[] {
   const set = new Set<string>();
-  for (const c of [m.trace, m.inputsJson, m.key, m.time, m.ver, m.path]) if (c) set.add(c);
+  for (const c of [m.trace, m.inputsJson, m.key, m.time, m.decision, m.ver, m.path]) if (c) set.add(c);
   for (const c of [...m.inputs, ...m.outputs]) set.add(c.column);
   return [...set];
 }

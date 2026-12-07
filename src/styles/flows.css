@@ -22,6 +22,11 @@
   margin-bottom: var(--space-4);
 }
 
+/* What happened inside a rule set, below the diagram. */
+.flow-detail__rs-panel {
+  margin-top: var(--space-4);
+}
+
 /* <Button variant="tertiary"> */
 .flow-detail__back {
   margin-bottom: var(--space-4);

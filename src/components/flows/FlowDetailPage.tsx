@@ -16,8 +16,8 @@ import TracePlayer from '../trace/TracePlayer';
 import TracePopulation, { type RecordSelection } from '../trace/TracePopulation';
 import RecordsDialog from '../trace/RecordsDialog';
 import TraceGeneratorDialog from '../trace/TraceGeneratorDialog';
-import { TraceTableLoader } from '../trace/TraceTableLoader';
 import TraceScenarioSave from '../trace/TraceScenarioSave';
+import RuleSetPanel, { type RuleSetVisit } from '../trace/RuleSetPanel';
 import { useCoverageRuleSets, useTracePlayback } from '../trace/useTraceViews';
 import { subscribeRequestCache } from '../../api/requestCache';
 import { collectCustomObjectUris, collectRuleSetIds, collectSubDecisionUris, extractSteps } from '../../utils/classify';
@@ -153,8 +153,6 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
   const [showWorkflowHistory, setShowWorkflowHistory] = useState(false);
   // The trace generator
   const [showTraceGenerator, setShowTraceGenerator] = useState(false);
-  // Traces stored in a CAS table
-  const [showTraceLoader, setShowTraceLoader] = useState(false);
   // Nodes decision tracing added are left out of the drawing unless asked for.
   const [showTraceSteps, setShowTraceSteps] = useState(() => {
     try {
@@ -550,10 +548,15 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
     });
   }, [setSearchParams]);
 
+  // Bumped when a run starts playing: the player takes the focus.
+  const [playerFocus, setPlayerFocus] = useState(0);
+  useEffect(() => { if (traceRun) setPlayerFocus((n) => n + 1); }, [traceRun]);
+
   const playRecord = useCallback((record: number, list: number[], nodeId: string | null) => {
     const pos = Math.max(0, list.indexOf(record));
     setPlaying({ list, pos, nodeId, from: recordsSelection });
     setRecordsSelection(null);
+    setPlayerFocus((n) => n + 1);
   }, [recordsSelection]);
 
   // Back from a played record to the records list it was opened from.
@@ -562,14 +565,55 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
     setPlaying(null);
   }, [playing]);
 
-  // In a batch, selecting a node shows its records instead of its details.
+  /* ---- Rule set panel (a played run or a batch) ---- */
+
+  // The rule set step a node stands for, when it is one (trace steps left out).
+  const ruleSetNode = useCallback((nodeId: string) => {
+    const n = flowGraph?.nodes.find((x) => x.id === nodeId);
+    const rs = n && n.data.nodeType === 'ruleset' && !isMarkerNode(n.data) ? n.data.step?.ruleset : null;
+    return n && rs ? { nodeId, label: n.data.label, ruleSetId: rs.id, versionId: rs.versionId ?? null } : null;
+  }, [flowGraph]);
+  const [rsPanel, setRsPanel] = useState<{ nodeId: string; focusSeq: number } | null>(null);
+  const [followPlayer, setFollowPlayer] = useState(true);
+  const [sankeyFocus, setSankeyFocus] = useState<{ ruleSetId: string; seq: number } | null>(null);
+  useEffect(() => { setRsPanel(null); }, [batchKey, traceKey]);
+  // While following, the panel shows the rule set step the player is at.
+  const rsNodeId = rsPanel && ranSource
+    ? (followPlayer && frame && ruleSetNode(frame.nodeId) ? frame.nodeId : rsPanel.nodeId)
+    : null;
+  const rsInfo = rsNodeId ? ruleSetNode(rsNodeId) : null;
+  const rsPlayed = useMemo(() => {
+    if (!rsNodeId || !replayResult || !activeRun) return null;
+    const visits: RuleSetVisit[] = replayResult.steps
+      .filter((st) => st.nodeId === rsNodeId)
+      .map((st) => ({ traced: !!st.ruleset?.row, rules: st.ruleset?.rules ?? [], values: st.values }));
+    const rec = playing && traceBatch ? traceBatch.records[playing.list[playing.pos]] : null;
+    return { label: rec ? `Row ${rec.row}` : 'This run', visits };
+  }, [rsNodeId, replayResult, activeRun, playing, traceBatch]);
+  const openInside = useCallback((ruleSetId: string) => {
+    setPlaying(null);
+    setSankeyFocus((prev) => ({ ruleSetId, seq: (prev?.seq ?? 0) + 1 }));
+  }, []);
+
+  // With a run or a batch shown, a rule set node opens what happened inside
+  // it (a played run moves there); another node in a batch lists its rows.
+  // Otherwise a node opens its details.
   const handleDiagramNodeSelect = useCallback((data: SidNodeData, nodeId: string, via: SelectVia) => {
-    if (population && (via === 'pointer' || via === 'keyboard')) {
+    const byUser = via === 'pointer' || via === 'keyboard';
+    if (byUser && ranSource && ruleSetNode(nodeId)) {
+      setRsPanel((prev) => ({ nodeId, focusSeq: (prev?.focusSeq ?? 0) + 1 }));
+      if (!population) {
+        const at = frames.findIndex((f) => f.nodeId === nodeId);
+        if (at >= 0) setPlayIndex(at);
+      }
+      return;
+    }
+    if (population && byUser) {
       setRecordsSelection({ kind: 'node', nodeId });
       return;
     }
     handleNodeSelect(data, nodeId, via);
-  }, [population, handleNodeSelect]);
+  }, [ranSource, ruleSetNode, population, frames, handleNodeSelect]);
 
   const handleJumpToNode = useCallback((nodeId: string) => {
     const node = graph?.nodes.find((n) => n.id === nodeId);
@@ -622,7 +666,6 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
         ruleSetCache={ruleSetCache}
         onShowWorkflowHistory={() => setShowWorkflowHistory(true)}
         onAddTracing={ranSource ? undefined : () => setShowTraceGenerator(true)}
-        onLoadTraces={traceKey ? undefined : () => setShowTraceLoader(true)}
         tracedVariable={tracedVariable}
         onTraceVariable={handleTraceVariable}
       />
@@ -667,7 +710,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
             : traceBatch.sourceURI.includes('/revisions/')
               ? ', the one the records name'
               : ''}
-          , with {traceBatch.source}.{' '}
+          , with {traceBatch.source}. Select a node or a link to list its rows; select a rule set to see its rules.{' '}
           <button type="button" className="trace-pop__link" onClick={closeBatch}>Close the batch</button>
         </p>
       )}
@@ -684,6 +727,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
             revision={`${flow.majorRevision}.${flow.minorRevision}`}
             onShowRecords={setRecordsSelection}
             onJumpToNode={handleJumpToNode}
+            sankeyFocus={sankeyFocus}
           />
         </div>
       )}
@@ -717,7 +761,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
       {traceRun && (
         <p className="flow-detail__loading-hint" role="note">
           Showing revision {flow.majorRevision}.{flow.minorRevision}, the one the module {traceRun.moduleName} was
-          published from, with the path of the played run.
+          published from, with the path of the played run. Select a rule set on the path to see which of its rules fired.
         </p>
       )}
 
@@ -782,7 +826,8 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
                 index={Math.min(playIndex, frames.length - 1)}
                 onIndex={handlePlayIndex}
                 onClose={playing ? backToRecords : stopPlaying}
-                closeLabel={playing ? 'Back to the list' : undefined}
+                closeLabel={playing ? (playing.from ? 'Back to the list' : 'Stop playing') : undefined}
+                focusRequest={playerFocus || undefined}
                 strip={playing && traceBatch ? {
                   label: `Row ${traceBatch.records[playing.list[playing.pos]]?.row ?? ''}${traceBatch.records[playing.list[playing.pos]]?.label ? ` (${traceBatch.records[playing.list[playing.pos]].label})` : ''} · ${playing.pos + 1} of ${playing.list.length}`,
                   onPrevious: playing.pos > 0 ? () => setPlaying({ ...playing, pos: playing.pos - 1, nodeId: playing.nodeId }) : undefined,
@@ -796,6 +841,26 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
         onNodeSelect={handleDiagramNodeSelect}
         onGraphChange={setGraph}
       />
+
+      {rsInfo && (
+        <div className="flow-detail__rs-panel">
+          <RuleSetPanel
+            {...rsInfo}
+            aggregate={traceBatch ? aggregate : null}
+            played={rsPlayed}
+            focusSeq={rsPanel?.focusSeq}
+            follow={followPlayer}
+            onFollow={setFollowPlayer}
+            onShowRecords={traceBatch && aggregate ? setRecordsSelection : undefined}
+            onOpenInside={traceBatch && aggregate ? openInside : undefined}
+            onShowDetails={() => {
+              const node = graph?.nodes.find((n) => n.id === rsInfo.nodeId);
+              if (node) handleNodeSelect(node.data, node.id, 'pointer');
+            }}
+            onClose={() => setRsPanel(null)}
+          />
+        </div>
+      )}
 
       {panelOpen && (
         <FlowSidePanel
@@ -828,23 +893,6 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
           onClose={() => setShowWorkflowHistory(false)}
         />
       )}
-      {showTraceLoader && flow && (
-        <TraceTableLoader
-          decisionId={id}
-          shownRevisionLabel={`${flow.majorRevision}.${flow.minorRevision}`}
-          onClose={() => setShowTraceLoader(false)}
-          onLoaded={(key) => {
-            setShowTraceLoader(false);
-            setSearchParams((prev) => {
-              const next = new URLSearchParams(prev);
-              next.delete('trace');
-              next.set('batch', key);
-              return next;
-            });
-          }}
-        />
-      )}
-
       {showTraceGenerator && flow && (
         <TraceGeneratorDialog
           decisionId={flow.id}

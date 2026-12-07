@@ -22,8 +22,6 @@ interface FlowHeaderProps {
   onShowWorkflowHistory?: () => void;
   /** Opens the trace generator; omitted where the decision cannot be changed from here. */
   onAddTracing?: () => void;
-  /** Opens the loader for traces stored in a CAS table. */
-  onLoadTraces?: () => void;
   /** The variable traced in the diagram, if any. */
   tracedVariable?: string | null;
   /** Start or stop tracing a variable; makes the variable names toggle buttons. */
@@ -131,7 +129,7 @@ function VarTable({ title, vars, badgeDirection, tracedVariable, onTraceVariable
 }
 
 export default function FlowHeader({
-  flow, subDecisionCache, restApiCache, ruleSetCache, onShowWorkflowHistory, onAddTracing, onLoadTraces, tracedVariable, onTraceVariable,
+  flow, subDecisionCache, restApiCache, ruleSetCache, onShowWorkflowHistory, onAddTracing, tracedVariable, onTraceVariable,
 }: FlowHeaderProps) {
   const traceProps = { tracedVariable, onTraceVariable };
   const sig = flow.signature ?? [];
@@ -160,11 +158,6 @@ export default function FlowHeader({
           )}
         </div>
         <div className="flow-header__actions">
-          {onLoadTraces && (
-            <Button variant="secondary" size="small" onClick={onLoadTraces}>
-              Load traces from a table
-            </Button>
-          )}
           {onAddTracing && (
             <Button variant="secondary" size="small" onClick={onAddTracing}>
               Add tracing

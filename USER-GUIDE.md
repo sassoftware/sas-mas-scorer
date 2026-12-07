@@ -456,7 +456,7 @@ Sorting, filtering and selection apply to the whole result set, not just the vis
 
 **View: Table, Paths on the decision or Sankey:** a traced batch's results can be shown three ways, all on the Execute page, picked with the **View** switch above the table. **Paths on the decision** puts the decision revision the rows ran on where the table was, with every row drawn on it as on the flow page (see [Flow of Records](#flow-of-records)) and the summary, outcomes, distinct paths, funnel and rule coverage under it. Select a node or a link to list its rows and play one; the player steps it through the diagram, with previous and next row. **Sankey** puts the Sankey views (see [Flow of Records](#flow-of-records)) where the table was. Select a node or a link to list its rows, or **Play a row…** to pick from all of them; playing a row steps it through the view with the same player as on the flow, its way drawn strong up to the step the player is at and lighter ahead, the node it is at ringed and tagged *Now*, and everything else faded. Previous and next row move through the list it was played from. **Table** brings the table back.
 
-**Inside a rule set:** on **Paths on the decision** (and on the **Path on the decision** card of a single run), select a rule set node to open a panel under the diagram with its rules, in the order of the rule set version the decision uses:
+**Inside a rule set:** on **Paths on the decision** (and on the **Path on the decision** card of a single run, and on the flow page while a run is played or a batch is shown, see [Flow of Records](#flow-of-records)), select a rule set node to open a panel under the diagram with its rules, in the order of the rule set version the decision uses:
 - the rules are framed as their IF / ELSE IF chains (at most one rule of a chain fires); an OR rule is listed under the rule it belongs to, and the rules that only write trace rows are left out;
 - for a batch, how many rows reached the step, how many have the rule set's row in their trace, and for how many no rule fired; each rule shows how many of those rows it fired for, with a bar, and **Never fired** when none did. Select the count to list those rows; **List these rows** lists every row at the step;
 - while a row (or the single run) is played, the rules it fired are marked **✓ Fired**, in firing order, with the reason and value the trace wrote, the others **Did not fire**, and the watched values after the step are listed. **Follow the player** (on by default) moves the panel to each rule set step the player reaches;
@@ -909,6 +909,17 @@ The **MAS module** column says whether each decision is published to MAS, from t
 - **Module removed** — the decision was published, but MAS no longer has the module.
 - **Unknown** — the publish history could not be read.
 
+### Loading Traces from a Table
+
+**Load traces from a table** at the top of the list reads traced records from a CAS table and opens them on the decision they belong to, in the same views as a traced batch (see [Flow of Records](#flow-of-records)). Choose the CAS server, the caslib (your personal caslib first) and the table:
+
+- **Table** lists only the caslib's loaded tables that have a column a trace can be read from: a records table saved by MAS Scorer, batch results sent with **Upload to CAS** (`Output_decisionTrace`), a UI app's run log, or any table with a text column named like a trace. A line under the list says how many of the caslib's loaded tables these are; **Show all loaded tables** lists the rest too. One CAS action checks the whole caslib. If it cannot be run, every table is listed unchecked, and the line says so.
+- **Decision** is read from the table: from its `_decision` column, or else from the decision row each trace starts with (read from the first 200 rows). The traced records then open on that decision without a decision to pick first. A table with rows of several decisions lists each with its count. A decision this SAS Viya does not have is flagged and cannot be loaded. Only traces that name no decision ask for one.
+- **Decision version** works the same way, from the `_ver` column or the traces: each version is read on its own and drawn on the revision that ran. Rows of another decision or version are left out, and the line above the diagram says how many.
+- For other tables, choose the trace column, and optionally the record key and the order. A CAS **Filter** and **Rows to read at most** (50,000 by default) narrow what is read.
+
+**Load** opens the decision with the records; **Close the batch** there returns to the current version.
+
 ### Scoring a Published Decision
 
 A decision's flow page shows, under its name, **Published to MAS as <module> — Score** when it has been published to MAS and MAS has the module. Click it to open that module in this app (its Module Details page), where **Execute** on a step opens the scoring panel. The button says more when it needs to:
@@ -982,7 +993,7 @@ Trace marker nodes — assignments to the trace variables, and the rule set that
 
 ### Flow of Records
 
-**Flow of records** on the results of a traced batch (see [Batch Results](#batch-results)) opens the decision here with every row of the batch. As for a played run, the page shows the revision the module was published from, and a line above the diagram says which revision and which records; **Close the batch** returns to the current version.
+**Flow of records** on the results of a traced batch (see [Batch Results](#batch-results)) opens the decision here with every row of the batch, and so does [Load traces from a table](#loading-traces-from-a-table). Select a rule set node to see what happened inside it, as on **Paths on the decision** (see [Batch Results](#batch-results)): its rules in order, how many rows each fired for, what the played row fired, and **Show the chains as a Sankey**. **Node details** there opens the node's side panel. The same holds while a single run is played. Playing a row moves the focus to the player. As for a played run, the page shows the revision the module was published from, and a line above the diagram says which revision and which records; **Close the batch** returns to the current version.
 
 Above the diagram:
 
