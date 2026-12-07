@@ -463,6 +463,7 @@ If an output value is a datagrid, the cell shows a **DataGrid(rows × columns)**
 | Button | What It Does |
 |--------|--------------|
 | **Retry failed rows (N)** | Score only the failed rows again (shown when rows failed) |
+| **Replay selected (N)** | For a traced batch: play the ticked rows on the decision, one after another, in **Paths on the decision**; **‹ Record** and **Record ›** move between them |
 | **Save as Scenarios** | Save selected rows as test scenarios (select rows using checkboxes first) |
 | **Upload to CAS** | Upload the results as a new CAS table |
 | **Download CSV** | Export results as a CSV file including inputs, outputs, runtime, status, and errors. With expected outputs mapped, it adds an `Expected_<output>` and a `Match_<output>` column per compared output and a `Check` column (`match`, `differs` or `not checked`), so the file can be uploaded again as a regression suite — its `Expected_` columns are suggested as expected outputs |
@@ -961,6 +962,7 @@ On the diagram, the nodes the run passed are ringed, the current step is ringed 
 
 - what the trace says about the current step, with any notes;
 - **«** first, **‹** previous, **Play** / **Pause**, **›** next and **»** last, and the position (*3 / 8*). Play moves one step every 1.2 seconds; at the end it offers **Replay**;
+- keyboard shortcuts, listed under **Keyboard shortcuts** in the panel: **←** and **→** for the previous and next step, **Home** and **End** for the first and last step, **Space** or **K** to play and pause, and, for a record of a batch, **Shift+←** and **Shift+→** for the previous and next record. They work anywhere on the page except in a field or a dialog; on the diagram, Space pans, so use **K** there;
 - the list of steps — select one to go there; the diagram brings the node into view;
 - **Watched values so far**, when the trace has value rows;
 - the run's **Inputs** and **Outputs** (the outputs open at the last step).
@@ -1000,7 +1002,7 @@ The records list shows each row's number, up to four outputs and its path. For a
 
 - **Search** finds rows by number, output value or path; select the **Row**, an output or **Path** header to sort.
 - Tick rows (or all of them in the header) for **Download CSV** — the rows' inputs, outputs and path — or **Save as scenarios**, which saves them as test scenarios of the decision in SAS Intelligent Decisioning with their outputs as the expected values.
-- **Compare with the rest** ranks the inputs — and, for a node, the watched values as they stood when the rows reached it — by how differently they are spread in the listed rows (narrowed by a chip, if one is selected) than in the other rows of the batch. Numbers show two box plots on one scale (*Here* and *Rest*: the box spans the middle half, the line the full range, the tick the median), compared by the Kolmogorov–Smirnov distance; categories show the share of each value, compared by the total variation distance. Both run from 0 (alike) to 1 (no overlap). This shows association, not cause: the rules say why the rows went this way. Fewer than three rows on a side are not compared. Select a row number to play the row on the flow: the player works as for a single run, starts at the node the list was opened from, and adds **‹ Record** and **Record ›** to move through the list. **Back to the records** returns to the list.
+- **Compare with the rest** ranks the inputs — and, for a node, the watched values as they stood when the rows reached it — by how differently they are spread in the listed rows (narrowed by a chip, if one is selected) than in the other rows of the batch. Numbers show two box plots on one scale (*Here* and *Rest*: the box spans the middle half, the line the full range, the tick the median), compared by the Kolmogorov–Smirnov distance; categories show the share of each value, compared by the total variation distance. Both run from 0 (alike) to 1 (no overlap). This shows association, not cause: the rules say why the rows went this way. Fewer than three rows on a side are not compared. Each row number is a **▶** play button (a line above the list says so): select it to play the row: the player works as for a single run, starts at the node the list was opened from, and adds **‹ Record** and **Record ›** to move through the list. **Back to the records** returns to the list.
 
 Batches are kept in the browser tab they were run in. Only the most recent batch survives a page reload, and only if it is small enough to store in the tab; a link to a batch that is no longer there says so and offers the current flow. As everywhere in the trace, the counts come from the rows the decision returned: nothing is worked out from the decision's logic.
 

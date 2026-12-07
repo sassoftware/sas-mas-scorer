@@ -250,7 +250,7 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
             {ticked.size > 0
               ? `${ticked.size.toLocaleString()} ticked.`
               : playable
-                ? 'Select a row number to play the record on the flow.'
+                ? 'Select ▶ and a row number to play that record step by step.'
                 : ''}
           </span>
           <Button variant="secondary" onClick={download}>
@@ -364,6 +364,13 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
           <CompareWithRest batch={batch} aggregate={aggregate} group={group} nodeId={nodeId} />
         ) : (
           <>
+            {playable && (
+              <p className="trace-records__intro">
+                <span className="trace-records__play-icon" aria-hidden="true">▶</span>{' '}
+                Select a row number to play that record: the player steps it through the decision, one step at a
+                time, with the previous and next record of this list.
+              </p>
+            )}
             <div className="sas-table__wrapper trace-records__table">
               <table className="sas-table">
                 <thead className="sas-table__head">
@@ -399,10 +406,12 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
                           {playable ? (
                             <button
                               type="button"
-                              className="trace-pop__link"
+                              className="trace-records__play"
                               aria-label={`Play row ${rec.row}${rec.label ? `, ${rec.label}` : ''}`}
+                              title={`Play row ${rec.row} step by step`}
                               onClick={() => onPlay(i, list, nodeId)}
                             >
+                              <span className="trace-records__play-icon" aria-hidden="true">▶</span>
                               {rec.row}
                             </button>
                           ) : (

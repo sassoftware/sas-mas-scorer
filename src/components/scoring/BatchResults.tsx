@@ -61,9 +61,13 @@ interface BatchResultsProps {
   sankey?: React.ReactNode;
 }
 
-/** A row to play on the decision: its index into the results. */
+/**
+ * A row to play on the decision: its index into the results, and the rows
+ * previous and next record move through (all traced rows when left out).
+ */
 export interface PlayRequest {
   record: number;
+  list?: number[];
   seq: number;
 }
 
@@ -243,10 +247,13 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
     setShownAs(view);
   };
   // Replay leaves the table for the paths on the decision, playing that row.
-  const replayRow = (index: number) => {
-    setPlayRequest(prev => ({ record: index, seq: (prev?.seq ?? 0) + 1 }));
+  const replayRow = (index: number, list?: number[]) => {
+    setPlayRequest(prev => ({ record: index, list, seq: (prev?.seq ?? 0) + 1 }));
     setShownAs('paths');
   };
+  const canReplay = traced && !!renderPaths;
+  // Rows can be ticked to save as scenarios, or to replay them one after another.
+  const ticking = !!onSaveAsScenarios || canReplay;
   const uid = useId();
   const rowButtonId = (index: number) => `${uid}-row-${index}`;
 
@@ -342,6 +349,7 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
     setGroupFilter(null);
     setFullTextRows(new Set());
     setPlayRequest(null);
+    setSelectedRows(new Set());
   }, [results]);
 
   // Indices that pass the filter, in row order; null means "all of them" so
@@ -542,7 +550,9 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
 
   const activeGroup = groupFilter !== null ? errorGroups.find(g => g.key === groupFilter) : undefined;
   const shownGroups = showAllGroups ? errorGroups : errorGroups.slice(0, ERROR_GROUPS_SHOWN);
-  const columnCount = outputParams.length + 4 + (onSaveAsScenarios ? 1 : 0) + (hasExpected ? 1 : 0) + (traced ? 1 : 0);
+  const tracedOf = (i: number) => !!trace?.aggregate && trace.aggregate.pathOf[i] >= 0;
+  const replayable = canReplay ? Array.from(selectedRows).filter(tracedOf).sort((a, b) => a - b) : [];
+  const columnCount = outputParams.length + 4 + (ticking ? 1 : 0) + (hasExpected ? 1 : 0) + (traced ? 1 : 0);
   const agg = trace?.aggregate ?? null;
 
   const filterDescription = activeGroup
@@ -578,6 +588,17 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
                 title="Score only the failed rows again, with the inputs they were sent with; successful rows are kept"
               >
                 Retry failed rows ({errorCount.toLocaleString()})
+              </Button>
+            )}
+            {canReplay && (
+              <Button
+                variant="secondary"
+                size="small"
+                onClick={() => replayRow(replayable[0], replayable)}
+                disabled={replayable.length === 0}
+                title="Play the ticked rows on the decision, one after another: the player steps through each row's path, and previous and next record move between the ticked rows"
+              >
+                Replay selected ({replayable.length})
               </Button>
             )}
             {onSaveAsScenarios && (
@@ -822,7 +843,7 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
           <table className="sas-table sas-table--compact">
             <thead className="sas-table__head">
               <tr>
-                {onSaveAsScenarios && (
+                {ticking && (
                   <th className="sas-table__th batch-results__checkbox-cell">
                     <input
                       type="checkbox"
@@ -872,7 +893,7 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
                 return (
                   <React.Fragment key={index}>
                     <tr className={`sas-table__row${result.error ? ' batch-results__row--error' : ''}`}>
-                      {onSaveAsScenarios && (
+                      {ticking && (
                         <td className="sas-table__td batch-results__checkbox-cell">
                           {selectable && (
                             <input

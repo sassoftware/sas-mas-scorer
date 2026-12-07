@@ -42,8 +42,12 @@ export interface TraceWorkbenchProps {
    * view): no card, header or Hide button of its own.
    */
   bare?: boolean;
-  /** A batch record to play, by position in the batch; a new seq plays it again. */
-  playRequest?: { record: number; seq: number } | null;
+  /**
+   * A batch record to play, by position in the batch, with the records
+   * previous and next move through (every traced record when left out); a
+   * new seq plays it again.
+   */
+  playRequest?: { record: number; list?: number[]; seq: number } | null;
 }
 
 type Load = { state: 'loading' } | { state: 'done'; trace: TraceFlow } | { state: 'failed'; message: string };
@@ -92,10 +96,15 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
   const [scenarioSave, setScenarioSave] = useState<{ records: number[]; from: RecordSelection } | null>(null);
   const [playing, setPlaying] = useState<{ list: number[]; pos: number; nodeId: string | null; from: RecordSelection | null } | null>(null);
   useEffect(() => { setPlaying(null); setRecordsSelection(null); setScenarioSave(null); }, [batch]);
-  // A row's Replay in the table: play it, with Previous and Next through the traced rows.
+  // Replay in the table, for a row or the ticked rows: play it, with previous
+  // and next record through the ticked rows, or else all traced rows.
   useEffect(() => {
     if (!batch || !playRequest) return;
-    const list = batch.records.flatMap((r, i) => (r.outputs ? [i] : []));
+    const traced = (i: number) => {
+      const outputs = batch.records[i]?.outputs;
+      return !!outputs && !!findTraceValue(outputs);
+    };
+    const list = (playRequest.list ?? batch.records.map((_, i) => i)).filter(traced);
     const pos = list.indexOf(playRequest.record);
     if (pos < 0) return;
     setRecordsSelection(null);

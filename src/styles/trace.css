@@ -186,6 +186,33 @@
   align-items: center;
 }
 
+.trace-player__keys {
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.trace-player__keys summary {
+  cursor: pointer;
+}
+
+.trace-player__keys ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}
+
+.trace-player__keys p {
+  margin: var(--space-1) 0 0;
+}
+
+.trace-player__keys kbd {
+  padding: 0 4px;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  background: var(--sas-gray-100);
+  border: 1px solid var(--sas-gray-300);
+  border-radius: var(--radius-sm);
+}
+
 .trace-player__position {
   margin-left: auto;
   font-size: var(--font-size-sm);
@@ -604,6 +631,42 @@
   font-size: var(--font-size-sm);
   color: var(--sas-gray-700);
   overflow-wrap: anywhere;
+}
+
+/* The row number plays the record: a play icon and a button outline say so. */
+.trace-records__intro {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.trace-records__play {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  background: var(--sas-white);
+  border: 1px solid var(--sas-blue-primary);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  color: var(--sas-blue-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.trace-records__play:hover {
+  background: var(--sas-gray-50);
+  color: var(--sas-blue-dark);
+}
+
+.trace-records__play:focus-visible {
+  outline: 2px solid var(--sas-blue-primary);
+  outline-offset: 2px;
+}
+
+.trace-records__play-icon {
+  font-size: 0.7em;
+  color: var(--sas-blue-primary);
 }
 
 .trace-records__note {
