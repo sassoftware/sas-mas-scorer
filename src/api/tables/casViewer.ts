@@ -77,6 +77,28 @@ export async function listCasTables(server: string, caslib: string, start: numbe
   return { items, total: page.total ?? start + items.length };
 }
 
+/** One CAS table as the tables list would show it, or null when the caslib has no such table. */
+export async function casTableEntry(server: string, caslib: string, name: string): Promise<CasTableEntry | null> {
+  const source = `cas~fs~${encodeURIComponent(server)}~fs~${encodeURIComponent(caslib)}`;
+  try {
+    const r = await sasViyaClient.get(`/dataTables/dataSources/${source}/tables/${encodeURIComponent(name)}`, { headers: { Accept: 'application/json' } });
+    const t = r.data as DataTableItem;
+    return {
+      name: t.name,
+      loaded: t.attributes?.state !== 'unloaded',
+      sourceTableName: t.attributes?.sourceTableName,
+      size: t.attributes?.size,
+      rowCount: t.attributes?.rowCount,
+      columnCount: t.attributes?.columnCount,
+      modified: t.attributes?.sourceTableLastModified ?? t.attributes?.time,
+      owner: t.attributes?.owner,
+    };
+  } catch (e) {
+    if ((e as { status?: number }).status === 404 || (e as { response?: { status?: number } }).response?.status === 404) return null;
+    throw e;
+  }
+}
+
 // --- The viewer's session per server ---
 
 interface CasResultTable {

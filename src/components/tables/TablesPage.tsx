@@ -21,6 +21,8 @@ import { displayNames, tableKey, tablePath, type TableRef } from '../../utils/ta
 import { SourceTree, type TableMeta } from './SourceTree';
 import { TableView } from './TableView';
 import { ProviderBadge } from './tableIcons';
+import { touchRecent } from './tableLists';
+import { registerViewCache } from '../../utils/viewCaches';
 
 const MAX_OPEN = 8;
 
@@ -28,6 +30,12 @@ interface OpenTable {
   ref: TableRef;
   meta: TableMeta;
 }
+
+// The open tables, kept for the next visit to the page (cleared on sign-out).
+let pageMemo: { open: OpenTable[]; activeKey: string | null } | null = null;
+registerViewCache('tablesOpenTabs', () => {
+  pageMemo = null;
+});
 
 // Sessions are best-effort ended when the window goes; their idle timeouts end the rest.
 let unloadHooked = false;
@@ -54,8 +62,12 @@ export const TablesPage: React.FC = () => {
   const [contextError, setContextError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [pick, setPick] = useState<string>('');
-  const [open, setOpen] = useState<OpenTable[]>([]);
-  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [open, setOpen] = useState<OpenTable[]>(() => pageMemo?.open ?? []);
+  const [activeKey, setActiveKey] = useState<string | null>(() => pageMemo?.activeKey ?? null);
+
+  useEffect(() => {
+    pageMemo = { open, activeKey };
+  }, [open, activeKey]);
 
   useEffect(() => onSessionStatus(setCompute), []);
   useEffect(hookUnload, []);
@@ -84,6 +96,7 @@ export const TablesPage: React.FC = () => {
 
   const openTable = (ref: TableRef, meta: TableMeta) => {
     const key = tableKey(ref);
+    touchRecent(ref, meta);
     setOpen((list) => {
       if (list.some((o) => tableKey(o.ref) === key)) return list;
       const next = [...list, { ref, meta }];
@@ -197,7 +210,12 @@ export const TablesPage: React.FC = () => {
                 const key = tableKey(o.ref);
                 return (
                   <div key={key} role="tabpanel" id={`tables-panel-${i}`} aria-labelledby={`tables-tab-${i}`} hidden={key !== activeKey} className="tables-page__panel">
-                    <TableView table={o.ref} meta={o.meta} displayName={names.get(key) ?? o.ref.name} />
+                    <TableView
+                      table={o.ref}
+                      meta={o.meta}
+                      displayName={names.get(key) ?? o.ref.name}
+                      onLoaded={() => setOpen((list) => list.map((x) => (tableKey(x.ref) === key ? { ...x, meta: { ...x.meta, loaded: true } } : x)))}
+                    />
                   </div>
                 );
               })}

@@ -1523,3 +1523,38 @@
     border-bottom-color: Highlight;
   }
 }
+
+/* Favorite toggle and tree groups */
+.tview__fav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--target-min);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--sas-gray-300);
+  border-radius: var(--radius-full);
+  background: var(--sas-white);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-800);
+  cursor: pointer;
+}
+
+.tview__fav:hover {
+  border-color: var(--sas-blue-primary);
+}
+
+.tview__fav:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+}
+
+.tview__fav--on span {
+  color: var(--sas-warning-dark);
+}
+
+.tables-tree__item--group {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--sas-gray-700);
+}

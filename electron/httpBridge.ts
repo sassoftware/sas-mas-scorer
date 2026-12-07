@@ -172,11 +172,30 @@ async function handleRequest(req: BridgeRequest, options: BridgeOptions): Promis
   }
 }
 
+// Requests still running, so quitting can let them finish (the page ends
+// its CAS and compute sessions as the window closes).
+const pending = new Set<Promise<BridgeResponse>>();
+
+/** Resolves when the requests running now have finished, or after `limitMs`. */
+export function settleRequests(limitMs: number): Promise<void> {
+  if (pending.size === 0) return Promise.resolve();
+  return Promise.race([
+    Promise.allSettled([...pending]).then(() => undefined),
+    new Promise<void>((resolve) => setTimeout(resolve, limitMs)),
+  ]);
+}
+
 export function registerHttpBridge(options: BridgeOptions): void {
   ipcMain.handle('http:request', async (event, req: unknown): Promise<BridgeResponse> => {
     if (!options.isTrustedSender(event)) return refuse('Request from an untrusted frame.');
     if (!isValidRequest(req)) return refuse('Malformed request.');
-    return handleRequest(req, options);
+    const p = handleRequest(req, options);
+    pending.add(p);
+    try {
+      return await p;
+    } finally {
+      pending.delete(p);
+    }
   });
 
   ipcMain.handle('http:abort', (event, id: unknown) => {

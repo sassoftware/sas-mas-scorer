@@ -10,7 +10,7 @@
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Loading, MenuButton, Modal, ProgressBar } from '../common';
-import { readerFor, type RowQuery } from '../../api/tables/tableReader';
+import { forgetTable, readerFor, type RowQuery } from '../../api/tables/tableReader';
 import { casLoadForViewer } from '../../api/tables/casViewer';
 import type { TableRef } from '../../utils/tables/tableKey';
 import { tablePath } from '../../utils/tables/tableKey';
@@ -21,7 +21,8 @@ import { formatBytes } from './format';
 import { ProviderBadge, SourceTypeIcon } from './tableIcons';
 import { TableGrid } from './TableGrid';
 import type { TableMeta } from './SourceTree';
-import { ColumnStatsPanel } from './ColumnStatsPanel';
+import { ColumnStatsPanel, forgetColumnStats } from './ColumnStatsPanel';
+import { isFavorite, onListsChange, toggleFavorite } from './tableLists';
 import { ColumnsPanel } from './ColumnsPanel';
 import { DetailsPanel } from './DetailsPanel';
 import { GovernancePanel } from './GovernancePanel';
@@ -40,6 +41,8 @@ interface Props {
   table: TableRef;
   meta: TableMeta;
   displayName: string;
+  /** Told when the table was loaded into memory here. */
+  onLoaded?: () => void;
 }
 
 const DOWNLOAD_CHUNK = 2000;
@@ -50,9 +53,20 @@ const DOWNLOAD_CAPS = [10_000, 100_000, 1_000_000];
 const XLSX_ROWS = 1_048_575;
 type DownloadFormat = 'csv' | 'xlsx';
 
-export const TableView: React.FC<Props> = ({ table, meta, displayName }) => {
+export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded }) => {
   const gridId = useId().replace(/:/g, '');
-  const reader = useMemo(() => readerFor(table), [table]);
+  const [version, setVersion] = useState(0);
+  const reader = useMemo(() => readerFor(table), [table, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [favorite, setFavorite] = useState(() => isFavorite(table));
+  useEffect(() => onListsChange(() => setFavorite(isFavorite(table))), [table]);
+
+  /** Reads the table again: columns, count and rows. */
+  const refresh = () => {
+    forgetTable(table);
+    forgetColumnStats(table);
+    setAllRows(null);
+    setVersion((v) => v + 1);
+  };
   const [loaded, setLoaded] = useState(meta.loaded);
   const [columns, setColumns] = useState<GridColumn[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -172,7 +186,9 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName }) => {
     setLoading(true);
     try {
       await casLoadForViewer(table.server, table.caslib, table.name, meta.sourceTableName);
+      forgetTable(table);
       setLoaded(true);
+      onLoaded?.();
       setStatus(`${table.name} is loaded into this page's CAS session.`);
     } catch (e) {
       setError(`The table could not be loaded: ${(e as Error).message}`);
@@ -224,6 +240,21 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName }) => {
           {typeLabel && <SourceTypeIcon type={typeLabel} />}
           {!loaded && <span className="tables-chip tables-chip--muted">not loaded</span>}
           {meta.view && <span className="tables-chip">view</span>}
+          <span className="tview__spacer" />
+          <button
+            type="button"
+            className={`tview__fav${favorite ? ' tview__fav--on' : ''}`}
+            aria-pressed={favorite}
+            onClick={() => setFavorite(toggleFavorite(table, { ...meta, loaded }))}
+            title={favorite ? 'Remove from favorites' : 'Add to favorites'}
+          >
+            <span aria-hidden="true">{favorite ? '★' : '☆'}</span> Favorite
+          </button>
+          {loaded && (
+            <Button size="small" variant="tertiary" onClick={refresh} title="Read the columns, count and rows again">
+              Refresh
+            </Button>
+          )}
         </div>
         <p className="tview__path">{tablePath(table)}</p>
         <p className="tview__facts">

@@ -439,3 +439,51 @@ export async function profileTime(t: TableRef): Promise<number | null> {
 
 /** A job status that means it will not finish. */
 export const jobFailed = (status: string | undefined) => /fail|error|cancel/i.test(status ?? '');
+
+// --- Finding tables everywhere ---
+
+export interface FoundTable {
+  /** Where the table is, as the catalog records it. */
+  provider: 'cas' | 'compute';
+  /** CAS server, or the compute context id the record was made in. */
+  source: string;
+  library: string;
+  name: string;
+  rowCount?: number;
+  columnCount?: number;
+  description?: string;
+}
+
+/** Parses a catalog resource id of a CAS or compute table. */
+export function parseResource(uri: string): Omit<FoundTable, 'rowCount' | 'columnCount' | 'description'> | null {
+  const m = /^\/dataTables\/dataSources\/(cas|Compute)~fs~([^/]+)~fs~([^/]+)\/tables\/([^?]+)/i.exec(uri);
+  if (!m) return null;
+  const dec = (s: string) => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
+  };
+  return { provider: m[1].toLowerCase() === 'cas' ? 'cas' : 'compute', source: dec(m[2]), library: dec(m[3]), name: dec(m[4]) };
+}
+
+/** CAS and SAS tables in the catalog whose name or details match the text. */
+export async function searchTables(text: string, limit = 30): Promise<FoundTable[]> {
+  const q = text.trim();
+  if (!q) return [];
+  const r = await sasViyaClient.get('/catalog/search', { params: { q, indices: 'datasets', limit }, headers: { Accept: 'application/json' } });
+  const out: FoundTable[] = [];
+  const seen = new Set<string>();
+  for (const it of (r.data?.items ?? []) as Array<{ name?: string; description?: string; attributes?: Record<string, unknown>; links?: Array<{ rel: string; href?: string; uri?: string }> }>) {
+    const link = it.links?.find((l) => l.rel === 'resource');
+    const p = parseResource(link?.uri ?? link?.href ?? '');
+    if (!p) continue;
+    const key = `${p.provider}|${p.source}|${p.library}|${p.name}`.toUpperCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const n = (v: unknown) => (v === undefined || v === null || Number.isNaN(Number(v)) ? undefined : Number(v));
+    out.push({ ...p, rowCount: n(it.attributes?.rowCount), columnCount: n(it.attributes?.columnCount), description: it.description });
+  }
+  return out;
+}

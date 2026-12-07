@@ -17,13 +17,13 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MenuButton, type MenuItem } from '../common/MenuButton';
-import type { RowQuery, TableReader } from '../../api/tables/tableReader';
+import { FIRST_BLOCK, type RowQuery, type TableReader } from '../../api/tables/tableReader';
 import type { GridColumn, QuickFilter, SortKey } from '../../utils/tables/where';
 import { nextSort } from '../../utils/tables/where';
 import { copyCells, toCsv, toMarkdown } from '../../utils/tables/clipboard';
 import { copyText } from '../../utils/apiErrors';
 
-export const BLOCK = 200;
+export const BLOCK = FIRST_BLOCK;
 const ROW_H = 28;
 const HEADER_H = 34;
 const NUM_W = 64;
@@ -94,7 +94,18 @@ export const TableGrid: React.FC<Props> = ({
     setAnchor(null);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
     setScrollTop(0);
-  }, [queryKey]);
+  }, [queryKey, reader]);
+
+  // One render per frame while scrolling, however many scroll events come.
+  const scrollFrame = useRef(0);
+  const onScroll = useCallback(() => {
+    if (scrollFrame.current) return;
+    scrollFrame.current = requestAnimationFrame(() => {
+      scrollFrame.current = 0;
+      if (scrollRef.current) setScrollTop(scrollRef.current.scrollTop);
+    });
+  }, []);
+  useEffect(() => () => cancelAnimationFrame(scrollFrame.current), []);
 
   // Rows known so far: the count, or what the blocks show until it comes.
   const lastBlock = blocks.size ? Math.max(...blocks.keys()) : -1;
@@ -429,7 +440,7 @@ export const TableGrid: React.FC<Props> = ({
         aria-colcount={columns.length + 1}
         aria-multiselectable="true"
         aria-activedescendant={rowCount > 0 && active.r >= first && active.r <= last ? cellId(active.r, active.c) : undefined}
-        onScroll={(e) => setScrollTop((e.target as HTMLDivElement).scrollTop)}
+        onScroll={onScroll}
         onKeyDown={onKeyDown}
         onMouseDown={onMouseDown}
         onMouseMove={onMouseMove}

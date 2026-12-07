@@ -7,22 +7,34 @@
  * libraries and their tables. Levels load when opened; long lists load the
  * next block as they are scrolled (no pages). Keyboard: the ARIA tree
  * pattern (arrows, Home/End, type-ahead, Enter opens a table).
+ *
+ * Above the sources: tables found in SAS Information Catalog for the text
+ * typed in the box, then the favorite and the recently opened tables. The
+ * tree keeps what it has listed when the page is left, so coming back is
+ * instant.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  listCasServers, listCaslibs, listCasTables,
+  casTableEntry, listCasServers, listCaslibs, listCasTables,
 } from '../../api/tables/casViewer';
+import { searchTables, type FoundTable } from '../../api/tables/catalog';
+import { favorites, onListsChange, recent, type ListedTable } from './tableLists';
+import { registerViewCache } from '../../utils/viewCaches';
 import {
   libraryEngine, listComputeTables, listLibraries, type SessionStatus,
 } from '../../api/tables/computeViewer';
 import type { TableRef } from '../../utils/tables/tableKey';
-import { tableKey } from '../../utils/tables/tableKey';
+import { tableKey, tablePath } from '../../utils/tables/tableKey';
 import { ProviderBadge, SourceTypeIcon, TableIcon } from './tableIcons';
 
 const BLOCK = 200;
 
-type NodeKind = 'server' | 'caslib' | 'context' | 'library' | 'table';
+type NodeKind = 'group' | 'server' | 'caslib' | 'context' | 'library' | 'table';
+
+const GROUP_FOUND = 'group:found';
+const GROUP_FAV = 'group:fav';
+const GROUP_RECENT = 'group:recent';
 
 interface TreeNode {
   id: string;
@@ -36,6 +48,8 @@ interface TreeNode {
   /** Tables: loaded in CAS (always true for Compute). */
   loaded?: boolean;
   view?: boolean;
+  /** A short second label (the library of a listed table). */
+  hint?: string;
   /** Tables: what the open call needs. */
   ref?: TableRef;
   meta?: TableMeta;
@@ -64,23 +78,48 @@ interface Props {
   onOpen: (ref: TableRef, meta: TableMeta) => void;
 }
 
+// What the tree has listed, kept while the app runs (cleared on sign-out).
+interface Memo {
+  nodes: Map<string, TreeNode>;
+  roots: string[];
+  branches: Record<string, Branch>;
+  expanded: Set<string>;
+  focusId: string | null;
+  contextId: string | null;
+}
+let memo: Memo | null = null;
+registerViewCache('tablesSourceTree', () => {
+  memo = null;
+});
+
 type Row =
   | { kind: 'node'; node: TreeNode; setSize: number; posInSet: number }
   | { kind: 'status'; id: string; level: number; text: string; error?: boolean; parent: string }
   | { kind: 'more'; id: string; level: number; parent: string };
 
 export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
-  const nodes = useRef(new Map<string, TreeNode>());
+  const nodes = useRef(memo?.nodes ?? new Map<string, TreeNode>());
   const [, setVersion] = useState(0);
   const bump = useCallback(() => setVersion((v) => v + 1), []);
-  const [roots, setRoots] = useState<string[]>([]);
+  const [roots, setRoots] = useState<string[]>(() => memo?.roots ?? []);
   const [rootError, setRootError] = useState<string | null>(null);
-  const [branches, setBranches] = useState<Record<string, Branch>>({});
+  const [branches, setBranches] = useState<Record<string, Branch>>(() => memo?.branches ?? {});
   const branchesRef = useRef(branches);
   branchesRef.current = branches;
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [focusId, setFocusId] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Set<string>>(() => memo?.expanded ?? new Set([GROUP_FOUND, GROUP_FAV, GROUP_RECENT]));
+  const [focusId, setFocusId] = useState<string | null>(() => memo?.focusId ?? null);
   const [filter, setFilter] = useState('');
+  const memoContext = useRef<string | null>(memo?.contextId ?? null);
+  const [lists, setLists] = useState<{ fav: ListedTable[]; recent: ListedTable[] }>(() => ({ fav: favorites(), recent: recent() }));
+  const [found, setFound] = useState<{ q: string; items: FoundTable[] | null; error?: string } | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
+
+  useEffect(() => onListsChange(() => setLists({ fav: favorites(), recent: recent() })), []);
+
+  // Keep what is listed for the next visit.
+  useEffect(() => {
+    memo = { nodes: nodes.current, roots, branches, expanded, focusId, contextId: memoContext.current };
+  }, [roots, branches, expanded, focusId]);
   const treeRef = useRef<HTMLUListElement>(null);
   const typeahead = useRef({ text: '', at: 0 });
 
@@ -113,10 +152,73 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
     if (!contextId) return;
     const id = put({ id: `compute:${contextId}`, kind: 'context', label: contextName, parent: null, level: 1 });
     setRoots((r) => [...r.filter((x) => !x.startsWith('compute:')), id]);
+    if (memoContext.current === contextId) return;
+    memoContext.current = contextId;
     // A new context: its levels start over.
     setBranches((b) => Object.fromEntries(Object.entries(b).filter(([k]) => !k.startsWith('compute:'))));
     setExpanded((e) => new Set([...e].filter((k) => !k.startsWith('compute:'))));
   }, [contextId, contextName]);
+
+  // Tables found in the catalog for the text in the box.
+  const needleRaw = filter.trim();
+  useEffect(() => {
+    if (needleRaw.length < 2) {
+      setFound(null);
+      return;
+    }
+    let active = true;
+    const t = setTimeout(() => {
+      setFound({ q: needleRaw, items: null });
+      searchTables(needleRaw)
+        .then((items) => active && setFound({ q: needleRaw, items }))
+        .catch((e) => active && setFound({ q: needleRaw, items: [], error: (e as Error).message }));
+    }, 400);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
+  }, [needleRaw]);
+
+  // The group nodes and their tables.
+  const groups = useMemo(() => {
+    const out: Array<{ id: string; children: string[]; status?: string; error?: boolean }> = [];
+    const listed = (gid: string, t: ListedTable) =>
+      put({
+        id: `${gid}/${t.key}`, kind: 'table', label: t.ref.name, parent: gid, level: 2, loaded: t.meta.loaded,
+        view: t.meta.view, hint: t.ref.provider === 'cas' ? t.ref.caslib : t.ref.libref, description: tablePath(t.ref),
+        ref: t.ref, meta: t.meta,
+      });
+    if (found) {
+      put({ id: GROUP_FOUND, kind: 'group', label: `Found in the catalog for “${found.q}”`, parent: null, level: 1 });
+      const children = (found.items ?? []).flatMap((f) => {
+        const ref: TableRef | null =
+          f.provider === 'cas'
+            ? { provider: 'cas', server: f.source, caslib: f.library, name: f.name }
+            : contextId
+              ? { provider: 'compute', contextId, contextName, libref: f.library, name: f.name }
+              : null;
+        if (!ref) return [];
+        return [listed(GROUP_FOUND, { key: tableKey(ref), ref, meta: { loaded: true, rowCount: f.rowCount }, at: 0 })];
+      });
+      out.push({
+        id: GROUP_FOUND,
+        children,
+        status: found.error
+          ? `The catalog could not be searched: ${found.error}`
+          : !found.items ? 'Searching…' : children.length === 0 ? 'Nothing found' : undefined,
+        error: !!found.error,
+      });
+    }
+    if (lists.fav.length) {
+      put({ id: GROUP_FAV, kind: 'group', label: 'Favorites', parent: null, level: 1 });
+      out.push({ id: GROUP_FAV, children: lists.fav.map((t) => listed(GROUP_FAV, t)) });
+    }
+    if (lists.recent.length) {
+      put({ id: GROUP_RECENT, kind: 'group', label: 'Recent', parent: null, level: 1 });
+      out.push({ id: GROUP_RECENT, children: lists.recent.map((t) => listed(GROUP_RECENT, t)) });
+    }
+    return out;
+  }, [found, lists, contextId, contextName]);
 
   const setBranch = (id: string, b: Partial<Branch>) =>
     setBranches((all) => {
@@ -201,23 +303,30 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
       else next.delete(id);
       return next;
     });
-    if ((open ?? !expanded.has(id)) && !branchesRef.current[id]) void loadChildren(id);
+    if ((open ?? !expanded.has(id)) && !branchesRef.current[id] && !id.startsWith('group:')) void loadChildren(id);
   }, [expanded, loadChildren]);
 
   // The visible rows, flattened.
   const needle = filter.trim().toUpperCase();
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = [];
+    const byGroup = new Map(groups.map((g) => [g.id, g]));
     const walk = (ids: string[]) => {
       const shown = ids.filter((cid) => {
         const n = nodes.current.get(cid);
-        return !needle || n?.kind !== 'table' || n.label.toUpperCase().includes(needle);
+        return !needle || n?.kind !== 'table' || n.parent === GROUP_FOUND || n.label.toUpperCase().includes(needle);
       });
       shown.forEach((cid, i) => {
         const n = nodes.current.get(cid);
         if (!n) return;
         out.push({ kind: 'node', node: n, setSize: shown.length, posInSet: i + 1 });
         if (n.kind === 'table' || !expanded.has(cid)) return;
+        const g = byGroup.get(cid);
+        if (g) {
+          walk(g.children);
+          if (g.status) out.push({ kind: 'status', id: `${cid}#s`, level: 2, text: g.status, error: g.error, parent: cid });
+          return;
+        }
         const b = branches[cid];
         if (n.kind === 'context' && compute.state === 'starting' && !b?.children.length) {
           out.push({ kind: 'status', id: `${cid}#s`, level: n.level + 1, text: 'Starting the compute session… (about 15 seconds)', parent: cid });
@@ -230,9 +339,9 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
         else if (b.children.length === 0) out.push({ kind: 'status', id: `${cid}#0`, level: n.level + 1, text: n.kind === 'server' ? 'No caslibs' : 'No tables', parent: cid });
       });
     };
-    walk(roots);
+    walk([...groups.map((g) => g.id), ...roots]);
     return out;
-  }, [roots, branches, expanded, needle, compute.state]);
+  }, [roots, branches, expanded, needle, compute.state, groups]);
 
   // Endless scrolling: the "more" row loads the next block when it comes into view.
   useEffect(() => {
@@ -257,8 +366,30 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
   };
 
   const open = (n: TreeNode) => {
-    if (n.kind === 'table' && n.ref && n.meta) onOpen(n.ref, n.meta);
-    else toggle(n.id);
+    if (n.kind !== 'table' || !n.ref || !n.meta) {
+      toggle(n.id);
+      return;
+    }
+    const ref = n.ref;
+    const meta = n.meta;
+    // A listed or found CAS table: whether it is loaded now is asked first.
+    if (n.parent?.startsWith('group:') && ref.provider === 'cas') {
+      setOpening(n.id);
+      casTableEntry(ref.server, ref.caslib, ref.name)
+        .then((e) => {
+          if (!e) {
+            n.description = `${tablePath(ref)} is no longer in its caslib.`;
+            n.hint = 'not found';
+            bump();
+            return;
+          }
+          onOpen(ref, { ...meta, loaded: e.loaded, sourceTableName: e.sourceTableName, size: e.size, rowCount: e.rowCount });
+        })
+        .catch(() => onOpen(ref, meta))
+        .finally(() => setOpening(null));
+      return;
+    }
+    onOpen(ref, meta);
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -304,6 +435,7 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
 
   const nodeIcon = (n: TreeNode) => {
     switch (n.kind) {
+      case 'group': return null;
       case 'server': return <ProviderBadge provider="cas" />;
       case 'context': return <ProviderBadge provider="compute" />;
       case 'caslib':
@@ -315,12 +447,12 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
   return (
     <div className="tables-tree">
       <div className="tables-tree__filter">
-        <label className="sr-only" htmlFor="tables-tree-filter">Filter the listed tables by name</label>
+        <label className="sr-only" htmlFor="tables-tree-filter">Find a table: filters the listed tables and searches the catalog</label>
         <input
           id="tables-tree-filter"
           type="search"
           className="sas-input"
-          placeholder="Filter listed tables…"
+          placeholder="Find a table…"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
@@ -373,7 +505,9 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
                 <span className="tables-tree__twisty" aria-hidden="true">{n.kind === 'table' ? '' : isOpen ? '▾' : '▸'}</span>
                 {nodeIcon(n)}
                 <span className="tables-tree__label">{n.label}</span>
-                {n.kind === 'table' && !n.loaded && <span className="tables-tree__hint">not loaded</span>}
+                {n.hint && <span className="tables-tree__hint">{n.hint}</span>}
+                {n.kind === 'table' && !n.loaded && !n.parent?.startsWith('group:') && <span className="tables-tree__hint">not loaded</span>}
+                {opening === n.id && <span className="tables-tree__hint">opening…</span>}
                 {count !== null && <span className="tables-tree__count">{count.toLocaleString()}</span>}
                 {n.kind === 'context' && compute.state !== 'ready' && compute.state !== 'off' && (
                   <span className="tables-tree__hint">{compute.state === 'busy' ? 'busy' : compute.state === 'starting' ? 'starting…' : 'failed'}</span>
@@ -383,7 +517,7 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
           })}
         </ul>
       </div>
-      {needle && <p className="tables-tree__note">The filter covers the tables listed so far. Open or scroll a library to list more.</p>}
+      {needle && <p className="tables-tree__note">The sources are filtered by the tables listed so far; the catalog search at the top covers every table the catalog knows.</p>}
     </div>
   );
 };
