@@ -27,7 +27,8 @@ This guide walks you through every feature of the SAS MAS Scorer application. Wh
 19. [Business Rules Import](#19-business-rules-import)
 20. [SAS Container Runtime Endpoints](#20-sas-container-runtime-endpoints)
 21. [Running SCR Images Locally (Desktop)](#21-running-scr-images-locally-desktop)
-22. [Keyboard and Interaction Tips](#22-keyboard-and-interaction-tips)
+22. [Tables](#22-tables)
+23. [Keyboard and Interaction Tips](#23-keyboard-and-interaction-tips)
 
 ---
 
@@ -124,6 +125,7 @@ The left sidebar is the primary navigation. It contains the main pages and, once
 | **UI Apps** | Create and manage custom scoring UIs |
 | **View Flows** | Visualize SAS Intelligent Decisioning flows |
 | **Segmentation Trees** | Navigate and search large segmentation trees path by path, copy any path, predict a record's path, and turn paths into SID scenarios or tests |
+| **Tables** | Browse every CAS and Compute table, read its rows with endless scrolling, see column statistics, copy and download, and read and edit what SAS Information Catalog holds about it |
 | **Test Coverage** | Analyze test scenario coverage and test health across all assets |
 | **Publishing Overview** | See every publishing destination and everything deployed to it |
 | **Rules Import** | Validate and import SAS Intelligent Decisioning rule sets from CSV files |
@@ -1852,7 +1854,78 @@ Above the table the card shows the engine host's CPUs and memory, and **Over-com
 
 ---
 
-## 22. Keyboard and Interaction Tips
+## 22. Tables
+
+**Tables** in the sidebar lists every table you can read: all CAS tables, loaded into memory or only saved in their caslib, on every CAS server, and every table the compute session sees. Open a table to read its rows, look at its columns, and see and edit what SAS Information Catalog holds about it.
+
+### Sources
+
+The left side is a tree. Each CAS server lists its caslibs, and the compute context lists the libraries its session assigns. Each caslib and library has an icon for its source type (file system, database, cloud storage and so on, with a two-letter mark), and each server and context a **CAS** or **Compute** badge. Long lists load the next part as you scroll; there are no pages. A CAS table that is not loaded is drawn hollow and marked *not loaded*.
+
+The box above the tree finds tables. It filters the tables listed so far, and it searches SAS Information Catalog for every CAS and SAS table the catalog knows; the hits appear at the top under **Found in the catalog**. Below them are **Favorites** (star a table with **Favorite** in its header) and **Recent** (the tables you opened last). Both are kept in this browser, per SAS Viya server.
+
+The tree is keyboard-operable: **↑**/**↓** move, **→** opens a level, **←** closes it or goes to its parent, **Home**/**End** jump, typing a name jumps to it, and **Enter** opens a table.
+
+The tree, the open tables and their first rows are kept while the app runs, so leaving the page and coming back shows them at once.
+
+### The Compute Context
+
+Compute tables are read through one compute session in the context shown in the page header (**SAS Studio compute context** unless you pick another there). The session starts in the background when the page opens and ends when you sign out. Changing the context ends the session: WORK tables in it are gone, and open Compute tables close.
+
+### Reading Rows
+
+An open table is a tab; tabs of tables with the same name add the shortest qualifier that tells them apart (`HMEQ · Public` and `HMEQ · WORK`). Each table has four views: **Data**, **Columns**, **Details** and **Governance**.
+
+**Data** shows the rows in a grid that scrolls without pages: rows are fetched just ahead of the scroll, and the scrollbar or **Ctrl+End** jumps to any row. Values are shown formatted; **Show labels** puts column labels in the headers.
+
+- **Filter (WHERE)** takes a SAS WHERE expression, for example `BAD = 1 and LOAN > 10000`. The count line says how many rows match.
+- **Search rows** finds rows where any text column contains the text (case ignored).
+- Click a column header to sort; **Shift+Click** adds it as the next sort key (up to three). Right-click a header, or use its **⋮** button, for **Column statistics**, sorting, and quick filters (only missing, hide missing, only the selected value), which are written into the WHERE box.
+- **Refresh** reads the table again.
+
+A CAS table that is only saved in its caslib shows **Load into memory…**. It is loaded into the page's own CAS session: no one else sees it, nothing is promoted, and it goes when the session ends.
+
+### Column Statistics
+
+**Column statistics** opens beside the grid: values, missing, distinct, and for a number column its minimum, maximum, mean, standard deviation and percentiles, plus the 20 most frequent values with a bar each. Click a value to filter to it. The statistics are computed where the table lives (CAS actions, or PROC SQL and PROC MEANS in the compute session) on the rows the current filter keeps. **Open as SAS code** shows exactly what ran; **Copy** pastes the statistics as a table.
+
+### Selecting, Copying and Downloading
+
+Select cells as in a spreadsheet: drag, **Shift+Click**, **Shift+arrows**, **Ctrl+A** for all, **Ctrl+Space** for a column. **Ctrl+C** or **Copy** puts them on the clipboard so they paste into Excel as cells and into Teams, Outlook and Word as a table; **Copy as** also offers CSV text and a Markdown table. Copies stop at 50,000 rows.
+
+**Download…** saves the rows as filtered and sorted, up to 10,000, 100,000 or 1,000,000 rows:
+
+- **Excel workbook (.xlsx)** — one sheet with a frozen header row. Plain numbers become Excel numbers and a SAS missing value an empty cell; dates, currency and other formatted values stay as shown. Excel holds at most 1,048,575 rows below the header.
+- **CSV** — UTF-8, readable by Excel.
+
+### Columns and Details
+
+**Columns** lists every column with its type, length, format, label and the catalog's terms and notes on it. **Profile all columns** counts missing and distinct values of every column at once (on the rows the filter keeps), with the range and mean of number columns. Click a column name for its full statistics.
+
+**Details** shows what the server reports about the table (for CAS, table information and memory use), with the code behind it.
+
+### Governance
+
+**Governance** shows what SAS Information Catalog holds about the table: when it was profiled, its completeness and review status, the most important columns, glossary terms on the table and its columns, tags, contacts, notes and every catalog attribute. A warning shows when the data changed after the last profile.
+
+From here you can, under your own catalog permissions:
+
+- assign a glossary term to the table or a column, and remove one;
+- add and remove tags (a tag is deleted by the catalog when its last table is removed, so you are asked first);
+- add and remove contacts (users or groups);
+- add notes to the table or a column, and delete them (asked first; a deleted note is gone for everyone);
+- set the review status: no status, approved or warning;
+- **Run a new analysis** of a CAS table; the page waits for the new profile and shows it. Compute tables are analysed from SAS Information Catalog.
+
+**Analysis runs** lists the analysis jobs for tables of this name.
+
+### Table History
+
+The catalog keeps only a table's latest profile: each analysis overwrites the last. To see how a table changes, switch on **Record the history of the tables I open** under **History** and choose a caslib. Whenever SAS MAS Scorer sees a table's catalog record change (rows, columns, completeness, review status, terms, tags, contacts), it appends a snapshot to `MAS_SCORER_TABLE_HISTORY` in that caslib and saves it there. **CASUSER** keeps a history only you see; a shared caslib makes it a history the whole team adds to. The history shows small charts of rows, columns and completeness and a list of changes. It starts at the first snapshot and says so; nothing earlier is shown.
+
+---
+
+## 23. Keyboard and Interaction Tips
 
 The application meets **WCAG 2.1 AA**: every control can be reached and operated from the keyboard, has a visible focus ring, and has a name a screen reader can announce.
 
