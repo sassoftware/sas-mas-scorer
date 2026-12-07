@@ -1,8 +1,8 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useEffect, useRef, useState } from 'react';
-import { Button } from '../common';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { Badge, Button } from '../common';
 import type { PlayFrame } from '../../utils/trace/player';
 import type { TraceRun } from '../../utils/trace/playerStore';
 import { isTraceVariableName } from '../../utils/trace/contract';
@@ -21,16 +21,39 @@ interface TracePlayerProps {
   onClose?: () => void;
   /** Label of the close button; "Stop playing" by default. */
   closeLabel?: string;
-  /** A record of a batch: where it sits in the list it was opened from, and moving through that list. */
+  /** A row of a batch: where it sits in the list it was opened from, and moving through that list. */
   strip?: {
     label: string;
     onPrevious?: () => void;
     onNext?: () => void;
   };
+  /**
+   * Bumped when a play was asked for (a row's Play in a table, which the
+   * player replaces): the player then takes the focus and comes into view.
+   */
+  focusRequest?: number;
 }
 
-/** Time between steps while playing. */
-const PLAY_INTERVAL_MS = 1200;
+/** Time between steps while playing, by speed. */
+const SPEEDS = [
+  { id: 'slow', label: 'Slow', ms: 2400 },
+  { id: 'normal', label: 'Normal', ms: 1200 },
+  { id: 'fast', label: 'Fast', ms: 600 },
+] as const;
+type Speed = (typeof SPEEDS)[number]['id'];
+
+/** Whether the player's keyboard shortcuts are on; kept in the browser, on unless turned off. */
+const SHORTCUTS_KEY = 'mas-scorer.tracePlayer.shortcuts';
+const shortcutsOn = (): boolean => {
+  try {
+    return localStorage.getItem(SHORTCUTS_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+};
+
+/** The part of the page a player's shortcuts belong to: its card, the batch Sankey, or the flow page. */
+const SCOPE = '.trace-bench, .batch-sankey, .flow-detail';
 
 const MAX_VALUE_CHARS = 80;
 
@@ -54,12 +77,13 @@ function toLines(pairs: Array<[string, string]>): string {
 }
 
 /** Where a key is typed into, or moves something of its own: the player leaves it alone. */
-const OWN_KEYS = 'input, textarea, select, [contenteditable="true"], [role="slider"], [role="tab"]';
+const OWN_KEYS = 'input, textarea, select, [contenteditable="true"], [role="slider"], [role="tab"], [role="radio"], [role="listbox"], [role="grid"], [role="tree"], [role="menu"]';
 
 /**
- * The player's shortcut for a key, if any. Keys pressed in a field, in an
- * open dialog are not taken. Space stays with a focused button (it presses
- * it) and with the diagram (it pans there, and opens a focused node or link).
+ * The player's shortcut for a key, if any. Keys pressed in a field or a
+ * control with keys of its own, or with a dialog open, are not taken. Space
+ * stays with a focused button (it presses it) and with the diagram (it pans
+ * there, and opens a focused node or link).
  */
 function shortcutOf(e: KeyboardEvent): 'first' | 'previous' | 'next' | 'last' | 'play' | 'previousRecord' | 'nextRecord' | null {
   if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return null;
@@ -89,8 +113,12 @@ function shortValue(v: unknown): string {
  * step's trace rows say, and the watched values so far. Everything shown
  * comes from the run's trace and outputs.
  */
-export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, index, onIndex, onClose, closeLabel, strip }) => {
+export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, index, onIndex, onClose, closeLabel, strip, focusRequest }) => {
   const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState<Speed>('normal');
+  const [keysOn, setKeysOn] = useState(shortcutsOn);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const speedId = useId();
   const last = frames.length - 1;
   const frame = frames[Math.min(index, last)];
   const listRef = useRef<HTMLOListElement>(null);
@@ -108,14 +136,24 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
   const atEndNow = index >= last;
 
   // Keyboard: ← → step, Home / End first and last step, Space or K play and
-  // pause, Shift+← / Shift+→ the previous and next record. Only while the
-  // player is shown (a hidden tab's player stays quiet).
-  const keys = useRef({ index, last, atEnd: atEndNow, onIndex, strip });
-  keys.current = { index, last, atEnd: atEndNow, onIndex, strip };
+  // pause, Shift+← / Shift+→ the previous and next row. Only when they are on,
+  // and only for keys pressed inside the player's part of the page (its card
+  // and diagram), or with nothing focused while the player is in view; a
+  // hidden tab's player stays quiet.
+  const keys = useRef({ index, last, atEnd: atEndNow, onIndex, strip, keysOn });
+  keys.current = { index, last, atEnd: atEndNow, onIndex, strip, keysOn };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const section = sectionRef.current;
-      if (!section || section.offsetParent === null) return;
+      if (!keys.current.keysOn || !section || section.offsetParent === null) return;
+      const scope = section.closest(SCOPE) ?? section;
+      const target = e.target instanceof Node ? e.target : null;
+      if (!target || target === document.body || target === document.documentElement) {
+        const box = section.getBoundingClientRect();
+        if (box.bottom <= 0 || box.top >= window.innerHeight) return;
+      } else if (!scope.contains(target)) {
+        return;
+      }
       const action = shortcutOf(e);
       if (!action) return;
       const k = keys.current;
@@ -155,9 +193,31 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
       setPlaying(false);
       return;
     }
-    const timer = window.setTimeout(() => onIndex(index + 1), PLAY_INTERVAL_MS);
+    const ms = SPEEDS.find((x) => x.id === speed)?.ms ?? 1200;
+    const timer = window.setTimeout(() => onIndex(index + 1), ms);
     return () => window.clearTimeout(timer);
-  }, [playing, index, last, onIndex]);
+  }, [playing, index, last, onIndex, speed]);
+
+  // A play asked for from elsewhere: take the focus and come into view once shown.
+  const focused = useRef<number | undefined>(undefined);
+  const ready = frames.length > 0;
+  useEffect(() => {
+    if (!focusRequest || focused.current === focusRequest || !ready) return;
+    focused.current = focusRequest;
+    const title = titleRef.current;
+    if (!title) return;
+    title.focus({ preventScroll: true });
+    title.scrollIntoView?.({ block: 'nearest' });
+  }, [focusRequest, ready]);
+
+  const toggleKeys = (on: boolean) => {
+    setKeysOn(on);
+    try {
+      localStorage.setItem(SHORTCUTS_KEY, on ? 'on' : 'off');
+    } catch {
+      // Not kept: the choice holds for this player only.
+    }
+  };
 
   // Keep the current step in view in the list, without moving the page.
   useEffect(() => {
@@ -198,20 +258,31 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
   return (
     <section className="trace-player" aria-label="Decision trace player" ref={sectionRef}>
       <div>
-        <h2 className="trace-player__title">{strip ? 'Played record' : 'Played run'}</h2>
+        <h2 className="trace-player__title" ref={titleRef} tabIndex={-1}>{strip ? 'Played row' : 'Played run'}</h2>
         <p className="trace-player__meta">
-          {run.moduleName} · {new Date(run.at).toLocaleTimeString()} ·{' '}
-          {status === 'complete' ? 'path complete' : 'path stops'}
+          {run.moduleName}
+          {!strip && <> · {new Date(run.at).toLocaleTimeString()}</>}{' '}
+          <Badge variant={status === 'complete' ? 'success' : 'warning'}>
+            {status === 'complete' ? 'Path complete' : 'Path stops'}
+          </Badge>
+          {status !== 'complete' && !atEnd && (
+            <>
+              {' '}
+              <button type="button" className="trace-player__why" onClick={() => { setPlaying(false); onIndex(last); }}>
+                Why it stops
+              </button>
+            </>
+          )}
         </p>
       </div>
       {strip && (
-        <div className="trace-player__strip" role="group" aria-label="Records">
-          <Button variant="tertiary" size="small" onClick={strip.onPrevious} disabled={!strip.onPrevious} aria-label="Previous record" aria-keyshortcuts="Shift+ArrowLeft">
-            ‹ Record
+        <div className="trace-player__strip" role="group" aria-label="Rows">
+          <Button variant="tertiary" size="small" onClick={strip.onPrevious} disabled={!strip.onPrevious} aria-label="Previous row" aria-keyshortcuts={keysOn ? 'Shift+ArrowLeft' : undefined}>
+            ‹ Row
           </Button>
           <span className="trace-player__strip-label" aria-live="polite">{strip.label}</span>
-          <Button variant="tertiary" size="small" onClick={strip.onNext} disabled={!strip.onNext} aria-label="Next record" aria-keyshortcuts="Shift+ArrowRight">
-            Record ›
+          <Button variant="tertiary" size="small" onClick={strip.onNext} disabled={!strip.onNext} aria-label="Next row" aria-keyshortcuts={keysOn ? 'Shift+ArrowRight' : undefined}>
+            Row ›
           </Button>
         </div>
       )}
@@ -246,10 +317,10 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
       </div>
 
       <div className="trace-player__transport">
-        <Button variant="tertiary" size="small" onClick={() => onIndex(0)} disabled={index === 0} aria-label="First step" aria-keyshortcuts="Home">
+        <Button variant="tertiary" size="small" onClick={() => onIndex(0)} disabled={index === 0} aria-label="First step" aria-keyshortcuts={keysOn ? 'Home' : undefined}>
           «
         </Button>
-        <Button variant="tertiary" size="small" onClick={() => onIndex(index - 1)} disabled={index === 0} aria-label="Previous step" aria-keyshortcuts="ArrowLeft">
+        <Button variant="tertiary" size="small" onClick={() => onIndex(index - 1)} disabled={index === 0} aria-label="Previous step" aria-keyshortcuts={keysOn ? 'ArrowLeft' : undefined}>
           ‹
         </Button>
         <Button
@@ -259,31 +330,43 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
             if (atEnd) onIndex(0);
             setPlaying((p) => !p);
           }}
-          aria-pressed={playing}
-          aria-keyshortcuts="Space K"
+          aria-keyshortcuts={keysOn ? 'Space K' : undefined}
         >
-          {playing ? 'Pause' : atEnd ? 'Replay' : 'Play'}
+          {playing ? 'Pause' : atEnd ? 'Play again' : 'Play'}
         </Button>
-        <Button variant="tertiary" size="small" onClick={() => onIndex(index + 1)} disabled={atEnd} aria-label="Next step" aria-keyshortcuts="ArrowRight">
+        <Button variant="tertiary" size="small" onClick={() => onIndex(index + 1)} disabled={atEnd} aria-label="Next step" aria-keyshortcuts={keysOn ? 'ArrowRight' : undefined}>
           ›
         </Button>
-        <Button variant="tertiary" size="small" onClick={() => onIndex(last)} disabled={atEnd} aria-label="Last step" aria-keyshortcuts="End">
+        <Button variant="tertiary" size="small" onClick={() => onIndex(last)} disabled={atEnd} aria-label="Last step" aria-keyshortcuts={keysOn ? 'End' : undefined}>
           »
         </Button>
+        <label className="trace-player__speed" htmlFor={speedId}>
+          Speed
+          <select id={speedId} value={speed} onChange={(e) => setSpeed(e.target.value as Speed)}>
+            {SPEEDS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+          </select>
+        </label>
         <span className="trace-player__position" aria-hidden="true">
           {index + 1} / {frames.length}
         </span>
       </div>
 
       <details className="trace-player__keys">
-        <summary>Keyboard shortcuts</summary>
+        <summary>Keyboard shortcuts{keysOn ? '' : ' (off)'}</summary>
+        <label className="trace-player__keys-toggle">
+          <input type="checkbox" checked={keysOn} onChange={(e) => toggleKeys(e.target.checked)} />
+          Use keyboard shortcuts
+        </label>
         <ul>
           <li><kbd>←</kbd> <kbd>→</kbd> previous and next step</li>
           <li><kbd>Home</kbd> <kbd>End</kbd> first and last step</li>
           <li><kbd>Space</kbd> or <kbd>K</kbd> play and pause</li>
-          {strip && <li><kbd>Shift</kbd>+<kbd>←</kbd> <kbd>Shift</kbd>+<kbd>→</kbd> previous and next record</li>}
+          {strip && <li><kbd>Shift</kbd>+<kbd>←</kbd> <kbd>Shift</kbd>+<kbd>→</kbd> previous and next row</li>}
         </ul>
-        <p>They work anywhere on the page except in a field or a dialog; on the diagram, use K to play.</p>
+        <p>
+          They work while the focus is in the player or on its diagram, or with nothing focused and the player in
+          view; not in a field or with a dialog open. On the diagram, Space pans, so use K to play.
+        </p>
       </details>
 
       <ol className="trace-player__steps" ref={listRef} aria-label="Steps of the run">
@@ -342,7 +425,7 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
       )}
 
       {results.length > 0 && (
-        <details open={atEnd}>
+        <details open={atEnd || !!strip}>
           <summary className="trace-player__section-title">Outputs of the run</summary>
           <Button variant="tertiary" size="small" onClick={copyOutputs} aria-label="Copy the outputs of the run" title="Copy as name and value, one per line (pastes into a spreadsheet as two columns)">
             Copy

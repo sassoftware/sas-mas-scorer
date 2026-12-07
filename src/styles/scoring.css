@@ -1920,10 +1920,86 @@
   gap: var(--space-1);
 }
 
+/* The view switch: a labelled segmented control, set apart from the status
+   filter chips below it so it does not read as a second filter. */
 .batch-results__views {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
   margin-bottom: var(--space-3);
+}
+
+.batch-results__views-label {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--sas-gray-700);
+}
+
+.batch-results__segments {
+  display: inline-flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--sas-blue-primary);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.batch-results__segment {
+  padding: var(--space-1) var(--space-4);
+  background: var(--sas-white);
+  border: none;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  color: var(--sas-blue-primary);
+  cursor: pointer;
+}
+
+.batch-results__segment + .batch-results__segment {
+  border-left: 1px solid var(--sas-blue-primary);
+}
+
+.batch-results__segment:hover {
+  background: var(--sas-gray-100);
+}
+
+.batch-results__segment:focus-visible {
+  outline: 2px solid var(--sas-blue-primary);
+  outline-offset: -4px;
+}
+
+/* The picked view: filled, and bold, so the fill is not the only cue. */
+.batch-results__segment--on,
+.batch-results__segment--on:hover {
+  background: var(--sas-blue-primary);
+  color: var(--sas-white);
+  font-weight: var(--font-weight-semibold);
+}
+
+.batch-results__segment--on:focus-visible {
+  outline-color: var(--sas-white);
+}
+
+.batch-results__trace-hint {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+/* What a row's trace says, in the row's details. */
+.batch-results__trace {
+  margin-top: var(--space-4);
+}
+
+.batch-results__trace-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.batch-results__trace-head h5 {
+  margin: 0;
 }
 
 .batch-results__toolbar {

@@ -75,6 +75,27 @@
   overflow-wrap: anywhere;
 }
 
+.trace-panel__line-button {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--sas-gray-400);
+  cursor: pointer;
+}
+
+.trace-panel__line-button:hover {
+  text-decoration-color: currentColor;
+}
+
+.trace-panel__line-button:focus-visible {
+  outline: 2px solid var(--sas-blue-primary);
+  outline-offset: 2px;
+}
+
 .trace-panel__line--warn {
   color: var(--sas-warning-dark);
 }
@@ -201,6 +222,37 @@
 .trace-player__copy-note {
   font-size: var(--font-size-sm);
   color: var(--sas-gray-700);
+}
+
+.trace-player__why {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--sas-blue-primary);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.trace-player__why:focus-visible,
+.trace-player__title:focus-visible {
+  outline: 2px solid var(--sas-blue-primary);
+  outline-offset: 2px;
+}
+
+.trace-player__speed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.trace-player__keys-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
 }
 
 .trace-player__keys {
@@ -1253,6 +1305,19 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+
+/* Stays at the foot of the dialog's scrolling body; the full list is in What will be written. */
+.trace-gen__sticky {
+  position: sticky;
+  bottom: 0;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--sas-gray-50);
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
 }
 
 .trace-gen__intro {

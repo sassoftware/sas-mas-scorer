@@ -641,7 +641,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
             actions={<Button variant="secondary" size="small" onClick={stopPlaying}>Show the current flow</Button>}
           >
             Played runs are kept in the browser tab they were run in, until it closes. Run the decision again on
-            the Execute page and choose Play on the flow.
+            the Execute page and choose Open on the flow page.
           </Alert>
         </div>
       )}
@@ -769,7 +769,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
         toolbarExtra={(
           <>
             {traceStepCount > 0 && (
-              <label className="flow-detail__trace-steps">
+              <label className="flow-detail__trace-steps" title="Show the nodes Add tracing put into the decision to write the trace">
                 <input type="checkbox" checked={showTraceSteps} onChange={(e) => toggleTraceSteps(e.target.checked)} />
                 Show trace steps <span className="flow-detail__trace-steps-count">({traceStepCount})</span>
               </label>
@@ -782,7 +782,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
                 index={Math.min(playIndex, frames.length - 1)}
                 onIndex={handlePlayIndex}
                 onClose={playing ? backToRecords : stopPlaying}
-                closeLabel={playing ? 'Back to the records' : undefined}
+                closeLabel={playing ? 'Back to the list' : undefined}
                 strip={playing && traceBatch ? {
                   label: `Row ${traceBatch.records[playing.list[playing.pos]]?.row ?? ''}${traceBatch.records[playing.list[playing.pos]]?.label ? ` (${traceBatch.records[playing.list[playing.pos]].label})` : ''} · ${playing.pos + 1} of ${playing.list.length}`,
                   onPrevious: playing.pos > 0 ? () => setPlaying({ ...playing, pos: playing.pos - 1, nodeId: playing.nodeId }) : undefined,

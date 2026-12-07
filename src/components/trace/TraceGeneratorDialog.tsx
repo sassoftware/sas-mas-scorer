@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import React, { useEffect, useId, useMemo, useState } from 'react';
-import { Alert, Button, Loading, Modal } from '../common';
+import { Alert, Badge, Button, Loading, Modal } from '../common';
 import {
   generateTrace,
   prepareTrace,
@@ -37,10 +37,10 @@ interface TraceGeneratorDialogProps {
 type Mode = 'current' | 'minor' | 'major';
 type Phase = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready' } | { kind: 'writing'; step: string } | { kind: 'done'; result: GenerateResult };
 
-const LEVELS: Array<{ value: TraceLevel; label: string; detail: string }> = [
-  { value: 1, label: 'Rules', detail: 'the rule sets and the rules that fired. The path cannot be followed past the first branch.' },
-  { value: 2, label: 'Branches', detail: 'adds the arm each record took at every branch, so the whole path can be followed.' },
-  { value: 3, label: 'Values', detail: 'adds the value of up to five watched variables after each step that writes them.' },
+const LEVELS: Array<{ value: TraceLevel; label: string; detail: string; recommended?: boolean }> = [
+  { value: 1, label: 'Rules', detail: 'the rule sets that ran and the rules that fired. The path can be followed only up to the first branch.' },
+  { value: 2, label: 'Branches', detail: 'adds which way each row went at every branch, so the whole path can be followed.', recommended: true },
+  { value: 3, label: 'Values', detail: 'adds the value of up to five variables you choose, after each step that writes them.' },
 ];
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -219,7 +219,8 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
               <label key={l.value} className="trace-gen__choice">
                 <input type="radio" name={`${uid}-level`} value={l.value} checked={level === l.value} onChange={() => setLevel(l.value)} />
                 <span>
-                  <strong>{l.label}</strong>: {l.detail}
+                  <strong>{l.label}</strong>
+                  {l.recommended && <> <Badge variant="info">Recommended</Badge></>}: {l.detail}
                 </span>
               </label>
             ))}
@@ -328,22 +329,26 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
           </fieldset>
 
           <fieldset className="trace-gen__section">
-            <legend>Branch arms ({prep.analysis.arms.length})</legend>
+            <legend>Branch paths ({prep.analysis.arms.length})</legend>
             {prep.analysis.arms.length === 0 ? (
               <p className="trace-pop__muted">The decision has no branches.</p>
             ) : level < 2 ? (
-              <p className="trace-pop__muted">At the Rules level the arms get no markers.</p>
+              <p className="trace-pop__muted">
+                At the Rules level, which way a row went at a branch is not written. Choose Branches or Values to follow
+                the whole path.
+              </p>
             ) : (
               <>
                 <p className="trace-pop__muted">
-                  Each arm gets a marker at its start, but one per branch: the last arm without a reason needs none, as
-                  the path is read from the others (when no row of the branch comes, that arm was taken). A reason is
-                  optional; giving one to every arm of a branch marks them all.
+                  Each path out of a branch gets a trace step at its start that writes &ldquo;this way was
+                  taken&rdquo;, except one per branch: the last path without a reason needs none, because when none of
+                  the others is written, that one was taken. A reason is optional and is shown where the row went that
+                  way; giving one to every path of a branch gives them all a trace step.
                 </p>
                 <table className="trace-gen__table">
                   <thead>
                     <tr>
-                      <th scope="col">Branch › arm</th>
+                      <th scope="col">Branch › path</th>
                       <th scope="col">Reason</th>
                     </tr>
                   </thead>
@@ -354,7 +359,7 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
                         <tr key={key}>
                           <th scope="row">
                             {a.branchLabel} › {a.armLabel}
-                            {unmarked.has(key) && <span className="trace-pop__muted"> (no marker)</span>}
+                            {unmarked.has(key) && <span className="trace-pop__muted"> (no trace step needed)</span>}
                           </th>
                           <td>
                             <input
@@ -379,13 +384,13 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
             {watchable.length === 0 ? (
               <p className="trace-pop__muted">No variable of the decision is written by a step.</p>
             ) : level < 3 ? (
-              <p className="trace-pop__muted">Values are watched at the Values level only.</p>
+              <p className="trace-pop__muted">Choose the Values level to watch variables.</p>
             ) : (
               <>
                 <p className="trace-pop__muted">
-                  A row with the value after each step that writes it. A traced rule set writes the rows itself, in a
-                  last rule; any other step that writes it gets two trace steps in the decision. Each one adds rows to
-                  every response.
+                  The trace gets the variable&rsquo;s value after each step that writes it. A traced rule set writes
+                  the value itself, in a last rule; any other step that writes it gets two trace steps after it in the
+                  decision. At most {MAX_WATCHED}, because each watched variable adds rows to every response.
                 </p>
                 <div className="trace-gen__watch">
                   {watchable.map((w) => {
@@ -410,6 +415,9 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
                     );
                   })}
                 </div>
+                <p className="trace-pop__muted" role="status">
+                  {watch.length >= MAX_WATCHED ? `${MAX_WATCHED} are watched, the most there can be: untick one to choose another.` : ''}
+                </p>
               </>
             )}
           </fieldset>
@@ -438,7 +446,7 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
               </li>
               <li>
                 {prep.shared.found
-                  ? `The markers use "${ADD_ROW_RULE_SET_NAME}" revision ${prep.shared.found.revision} in ${SHARED_FOLDER_PATH}.`
+                  ? `The trace steps use "${ADD_ROW_RULE_SET_NAME}" revision ${prep.shared.found.revision} in ${SHARED_FOLDER_PATH}.`
                   : `"${ADD_ROW_RULE_SET_NAME}" is created in ${SHARED_FOLDER_PATH}${prep.shared.folderMissing ? ' (and the folder)' : ''}, and its first revision locked. This needs write access there.`}
               </li>
               {prep.analysis.notes.map((n) => (
@@ -449,6 +457,17 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
               ))}
             </ul>
           </section>
+
+          {/* The gist of what will be written, kept in view while scrolling the choices. */}
+          <p className="trace-gen__sticky" aria-hidden="true">
+            {mode === 'current' ? `Changes version ${now}` : `New ${mode} version ${target}`} ·{' '}
+            {LEVELS.find((l) => l.value === level)?.label} level ·{' '}
+            {(() => {
+              const n = traceStepCount(prep.analysis, level, watch, armReasons, inside);
+              return `${n} trace step${n === 1 ? '' : 's'}`;
+            })()}
+            {prep.ruleSets.length > 0 && ` · ${prep.ruleSets.length} rule set${prep.ruleSets.length === 1 ? '' : 's'} get a new revision`}
+          </p>
         </div>
       )}
     </Modal>

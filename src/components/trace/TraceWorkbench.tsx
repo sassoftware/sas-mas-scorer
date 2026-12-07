@@ -48,13 +48,17 @@ export interface TraceWorkbenchProps {
    * new seq plays it again.
    */
   playRequest?: { record: number; list?: number[]; seq: number } | null;
+  /** Where a play asked for by playRequest goes back to (the batch results table), with the row last played. */
+  onBackToTable?: (record: number) => void;
+  /** A single run: move the player to this node's step; a new seq moves it again. */
+  stepRequest?: { nodeId: string; seq: number } | null;
 }
 
 type Load = { state: 'loading' } | { state: 'done'; trace: TraceFlow } | { state: 'failed'; message: string };
 
 const NO_REFS: ReadonlySet<string> = new Set();
 
-export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, batch, onOpenFlowPage, bare = false, playRequest = null }) => {
+export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, batch, onOpenFlowPage, bare = false, playRequest = null, onBackToTable, stepRequest = null }) => {
   const bodyId = useId();
   const [open, setOpen] = useState(true);
   const [load, setLoad] = useState<Load>({ state: 'loading' });
@@ -94,7 +98,11 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
 
   const [recordsSelection, setRecordsSelection] = useState<RecordSelection | null>(null);
   const [scenarioSave, setScenarioSave] = useState<{ records: number[]; from: RecordSelection } | null>(null);
-  const [playing, setPlaying] = useState<{ list: number[]; pos: number; nodeId: string | null; from: RecordSelection | null } | null>(null);
+  const [playing, setPlaying] = useState<{
+    list: number[]; pos: number; nodeId: string | null; from: RecordSelection | null;
+    /** Asked for from the table: the player takes the focus, and closes back to the table. */
+    fromTable?: number;
+  } | null>(null);
   useEffect(() => { setPlaying(null); setRecordsSelection(null); setScenarioSave(null); }, [batch]);
   // Replay in the table, for a row or the ticked rows: play it, with previous
   // and next record through the ticked rows, or else all traced rows.
@@ -108,7 +116,7 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
     const pos = list.indexOf(playRequest.record);
     if (pos < 0) return;
     setRecordsSelection(null);
-    setPlaying({ list, pos, nodeId: null, from: null });
+    setPlaying({ list, pos, nodeId: null, from: null, fromTable: playRequest.seq });
   }, [batch, playRequest]);
 
   const batchRun = useMemo<TraceRun | null>(() => {
@@ -146,6 +154,15 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
     [frame],
   );
 
+  // A line of the Decision trace card: go to its step.
+  useEffect(() => {
+    if (!stepRequest) return;
+    const at = frames.findIndex((f) => f.nodeId === stepRequest.nodeId);
+    if (at < 0) return;
+    setPlayIndex(at);
+    reveal(stepRequest.nodeId);
+  }, [stepRequest]); // eslint-disable-line react-hooks/exhaustive-deps -- only a new request moves the player
+
   const handlePlayIndex = useCallback((index: number) => {
     const at = Math.max(0, Math.min(index, frames.length - 1));
     const next = frames[at];
@@ -160,9 +177,16 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
   }, [recordsSelection]);
 
   const backToRecords = useCallback(() => {
+    if (playing?.fromTable && onBackToTable) {
+      const record = playing.list[playing.pos];
+      setPlaying(null);
+      onBackToTable(record);
+      return;
+    }
     setRecordsSelection(playing?.from ?? null);
     setPlaying(null);
-  }, [playing]);
+  }, [playing, onBackToTable]);
+  const closeLabel = playing?.fromTable && onBackToTable ? 'Back to the table' : playing?.from ? 'Back to the list' : 'Stop playing';
 
   // A batch: a node opens its records. A run: the player moves to that node.
   const handleNodeSelect = useCallback((_data: SidNodeData, nodeId: string, via: SelectVia) => {
@@ -189,10 +213,11 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
       {trace && (
         <>
           <p className="trace-bench__note">
-            Revision {revision} of {trace.flow.name}: the one {batch ? 'these records' : 'this run'} ran on.{' '}
+            Revision {revision} of {trace.flow.name}: the one {batch ? 'these rows' : 'this run'} ran on.{' '}
             {batch
-              ? 'Select a node or a link to list its records; play one from the list.'
+              ? 'Select a node or a link to list its rows, and play one from the list.'
               : 'Step through the path with the player, or select a node on it.'}
+            {traceStepCount > 0 && ' The steps Add tracing put in are hidden unless Show trace steps is on.'}
           </p>
           {open && (
             <div className="trace-bench__diagram">
@@ -211,7 +236,7 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
                 toolbarExtra={(
                   <>
                     {traceStepCount > 0 && (
-                      <label className="flow-detail__trace-steps">
+                      <label className="flow-detail__trace-steps" title="Show the nodes Add tracing put into the decision to write the trace">
                         <input type="checkbox" checked={showTraceSteps} onChange={(e) => setShowTraceSteps(e.target.checked)} />
                         Show trace steps <span className="flow-detail__trace-steps-count">({traceStepCount})</span>
                       </label>
@@ -224,7 +249,8 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
                         index={Math.min(playIndex, frames.length - 1)}
                         onIndex={handlePlayIndex}
                         onClose={playing ? backToRecords : undefined}
-                        closeLabel={playing ? (playing.from ? 'Back to the records' : 'Stop playing') : undefined}
+                        closeLabel={playing ? closeLabel : undefined}
+                        focusRequest={playing?.fromTable ?? stepRequest?.seq}
                         strip={playing && batch && playingRecord ? {
                           label: `Row ${playingRecord.row}${playingRecord.label ? ` (${playingRecord.label})` : ''} · ${playing.pos + 1} of ${playing.list.length}`,
                           onPrevious: playing.pos > 0 ? () => setPlaying({ ...playing, pos: playing.pos - 1 }) : undefined,
@@ -248,6 +274,7 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
                 revision={revision}
                 onShowRecords={setRecordsSelection}
                 onJumpToNode={reveal}
+                hideSankey={bare}
               />
             </div>
           )}

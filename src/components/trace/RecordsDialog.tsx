@@ -247,11 +247,7 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
       footer={
         <>
           <span className="trace-records__note">
-            {ticked.size > 0
-              ? `${ticked.size.toLocaleString()} ticked.`
-              : playable
-                ? 'Select ▶ and a row number to play that record step by step.'
-                : ''}
+            {ticked.size > 0 ? `${ticked.size.toLocaleString()} ticked.` : ''}
           </span>
           <Button variant="secondary" onClick={download}>
             Download CSV ({(ticked.size > 0 ? ticked.size : list.length).toLocaleString()})
@@ -331,7 +327,7 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
           </span>
         )}
       </div>
-      <div className="segtree-tabs" role="tablist" aria-label="Records view">
+      <div className="segtree-tabs" role="tablist" aria-label="Rows or comparison">
         {(
           [
             ['records', 'Records'],
@@ -367,8 +363,8 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
             {playable && (
               <p className="trace-records__intro">
                 <span className="trace-records__play-icon" aria-hidden="true">▶</span>{' '}
-                Select a row number to play that record: the player steps it through the decision, one step at a
-                time, with the previous and next record of this list.
+                Select a row number to play that row: the player steps it through the decision one step at a time,
+                and moves to the previous and next row of this list.
               </p>
             )}
             <div className="sas-table__wrapper trace-records__table">

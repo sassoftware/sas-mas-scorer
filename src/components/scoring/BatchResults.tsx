@@ -16,6 +16,7 @@ import { CheckBadge } from './CheckBadge';
 import { ComparisonRule } from './ComparisonRule';
 import { isTraceVariableName } from '../../utils/trace/contract';
 import type { BatchTrace } from '../trace/useBatchTrace';
+import { RowTraceExplain } from '../trace/RowTraceExplain';
 
 /** What the last "Retry failed rows" did. */
 export interface RetryOutcome {
@@ -52,8 +53,9 @@ interface BatchResultsProps {
    * The traced rows drawn on the decision, with the player: shown in place
    * of the table when "Paths on the decision" is picked. `play` asks it to
    * play a row (by index into `results`); a new `seq` plays it again.
+   * `backToTable` returns to the table, at the row last played.
    */
-  renderPaths?: (play: PlayRequest | null) => React.ReactNode;
+  renderPaths?: (play: PlayRequest | null, backToTable: (record: number) => void) => React.ReactNode;
   /**
    * The traced rows as a Sankey, with records played through it: shown in
    * place of the table when the Sankey view is picked.
@@ -252,6 +254,11 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
     setShownAs('paths');
   };
   const canReplay = traced && !!renderPaths;
+  const backToTable = (record: number) => {
+    setPlayRequest(null);
+    setShownAs('table');
+    setReturnTo(record);
+  };
   // Rows can be ticked to save as scenarios, or to replay them one after another.
   const ticking = !!onSaveAsScenarios || canReplay;
   const uid = useId();
@@ -282,6 +289,9 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
   const [jumpTarget, setJumpTarget] = useState<number | null>(null);
   // Row whose Show/Hide button takes focus after the next render that has it
   const focusRowRef = useRef<number | null>(null);
+  // Row whose Play button takes focus when the table comes back from a play
+  const focusPlayRef = useRef<number | null>(null);
+  const [returnTo, setReturnTo] = useState<number | null>(null);
   const lastClickedRef = useRef<number | null>(null);
 
   // Everything derived from the whole result set, once per result set
@@ -406,6 +416,32 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
     }
     setJumpTarget(null);
   }, [jumpTarget, view, pageSize]);
+
+  // Back from playing: the table at the page of the row last played, its Play button focused.
+  useEffect(() => {
+    if (returnTo === null || shown !== 'table') return;
+    let position = view ? view.indexOf(returnTo) : returnTo;
+    if (position < 0) {
+      // Filtered out: show all rows so the row can be found again.
+      setStatusFilter('all');
+      setGroupFilter(null);
+      position = returnTo;
+    }
+    setPage(Math.floor(position / pageSize) + 1);
+    focusPlayRef.current = returnTo;
+    setReturnTo(null);
+  }, [returnTo, shown, view, pageSize]);
+
+  useEffect(() => {
+    const index = focusPlayRef.current;
+    if (index === null) return;
+    const el = document.getElementById(`${uid}-play-${index}`);
+    if (el) {
+      focusPlayRef.current = null;
+      el.focus();
+      el.scrollIntoView?.({ block: 'center' });
+    }
+  });
 
   // Focus the jumped-to row once it is rendered
   useEffect(() => {
@@ -596,9 +632,9 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
                 size="small"
                 onClick={() => replayRow(replayable[0], replayable)}
                 disabled={replayable.length === 0}
-                title="Play the ticked rows on the decision, one after another: the player steps through each row's path, and previous and next record move between the ticked rows"
+                title="Play the ticked rows on the decision, one after another: the player steps through each row's path, and previous and next row move between the ticked rows"
               >
-                Replay selected ({replayable.length})
+                Play ticked rows ({replayable.length})
               </Button>
             )}
             {onSaveAsScenarios && (
@@ -793,23 +829,40 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
           </div>
         )}
 
-        {views.length > 1 && (
-          <div className="batch-results__views" role="group" aria-label="Show the results as">
-            {views.map(([id, text]) => (
-              <button
-                key={id}
-                type="button"
-                className={`batch-results__chip${shown === id ? ' batch-results__chip--active' : ''}`}
-                aria-pressed={shown === id}
-                onClick={() => showView(id)}
-              >
-                {text}
-              </button>
-            ))}
-          </div>
+        {traced && trace?.error && (
+          <Alert variant="warning" title="The paths could not be drawn">
+            The decision revision these rows ran on could not be read: {trace.error} The trace rows are still in each
+            row&rsquo;s details and in the CSV download.
+          </Alert>
         )}
 
-        {shown === 'sankey' ? sankey : shown === 'paths' && renderPaths ? renderPaths(playRequest) : (
+        {views.length > 1 && (
+          <div className="batch-results__views">
+            <span className="batch-results__views-label" id={`${uid}-views`}>View</span>
+            <div className="batch-results__segments" role="group" aria-labelledby={`${uid}-views`}>
+              {views.map(([id, text]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`batch-results__segment${shown === id ? ' batch-results__segment--on' : ''}`}
+                  aria-pressed={shown === id}
+                  onClick={() => showView(id)}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {canReplay && shown === 'table' && (
+          <p className="batch-results__trace-hint">
+            {agg ? `${agg.traced.toLocaleString()} of ${results.length.toLocaleString()} rows are traced. ` : ''}
+            Play a row from the Path column, or tick rows and choose Play ticked rows, to step through them on the
+            decision; Show on a row says in words what its trace says.
+          </p>
+        )}
+
+        {shown === 'sankey' ? sankey : shown === 'paths' && renderPaths ? renderPaths(playRequest, backToTable) : (
         <>
         {/* Filter by status */}
         <div className="batch-results__toolbar">
@@ -956,19 +1009,20 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
                               </span>
                               {renderPaths && (
                                 <Button
+                                  id={`${uid}-play-${index}`}
                                   variant="tertiary"
                                   size="small"
                                   onClick={() => replayRow(index)}
-                                  aria-label={`Replay row ${result.rowIndex + 1} on the decision`}
+                                  aria-label={`Play row ${result.rowIndex + 1} on the decision`}
                                 >
-                                  Replay
+                                  ▶ Play
                                 </Button>
                               )}
                             </>
                           ) : trace?.loading ? (
                             <span className="batch-results__path-meta">Reading the decision…</span>
                           ) : trace?.error ? (
-                            <span className="batch-results__path-meta" title={trace.error}>Path not available</span>
+                            '-'
                           ) : (
                             '-'
                           )}
@@ -1008,6 +1062,13 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
                               </div>
                             ) : null}
                           </div>
+                          {traced && trace?.graph && result.output?.outputs && (
+                            <RowTraceExplain
+                              outputs={result.output.outputs}
+                              graph={trace.graph}
+                              onPlay={canReplay ? () => replayRow(index) : undefined}
+                            />
+                          )}
                           {result.expected && result.check && (
                             <table className="sas-table sas-table--compact batch-results__check-table">
                               <caption className="batch-results__check-caption">Expected and actual outputs</caption>

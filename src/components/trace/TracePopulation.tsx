@@ -43,6 +43,8 @@ interface TracePopulationProps {
   revision: string;
   onShowRecords: (selection: RecordSelection) => void;
   onJumpToNode: (nodeId: string) => void;
+  /** Leaves out the Sankey tab, where the Sankey is a view of its own (the batch results). */
+  hideSankey?: boolean;
 }
 
 const pct = (n: number, total: number): string =>
@@ -83,7 +85,8 @@ const TABS: Array<{ id: PopulationTab; label: string }> = [
  * A batch's traced records at a glance: how many, the outcome counts, the
  * distinct paths and the rules that fired. Every count opens its records.
  */
-export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggregate, graph, bundles, ruleSets, revision, onShowRecords, onJumpToNode }) => {
+export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggregate, graph, bundles, ruleSets, revision, onShowRecords, onJumpToNode, hideSankey = false }) => {
+  const tabs = hideSankey ? TABS.filter((t) => t.id !== 'sankey') : TABS;
   const outcomeId = useId();
   const tabsId = useId();
   const [tab, setTab] = useState<PopulationTab>('summary');
@@ -124,8 +127,8 @@ export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggrega
         )}
       </div>
 
-      <div className="segtree-tabs trace-pop__tabs" role="tablist" aria-label="Records view">
-        {TABS.map((t) => (
+      <div className="segtree-tabs trace-pop__tabs" role="tablist" aria-label="Summary of the records">
+        {tabs.map((t) => (
           <button
             key={t.id}
             type="button"
@@ -138,8 +141,8 @@ export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggrega
             onClick={() => setTab(t.id)}
             onKeyDown={(e) => {
               if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-              const i = TABS.findIndex((x) => x.id === tab);
-              const next = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
+              const i = tabs.findIndex((x) => x.id === tab);
+              const next = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
               setTab(next.id);
               document.getElementById(`${tabsId}-${next.id}`)?.focus();
             }}
@@ -236,12 +239,12 @@ export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggrega
         )}
       </div>
       <p className="trace-pop__hint">
-        On the diagram below, each edge is as wide as the records that took it. Select a node or an edge to see its
-        records; select a record to play it.
+        On the diagram, each link is as wide as the rows that took it. Select a node or a link to list its rows;
+        select a row's ▶ number to play it.
       </p>
       <div>
         <Button variant="tertiary" size="small" onClick={() => onShowRecords({ kind: 'path', index: -1 })}>
-          All traced records
+          All traced rows
         </Button>
       </div>
     </div>

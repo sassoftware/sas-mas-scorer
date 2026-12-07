@@ -100,11 +100,11 @@ export const BatchSankey: React.FC<BatchSankeyProps> = ({ batch, aggregate, grap
           highlight={highlight}
         />
         <p className="trace-pop__hint">
-          Select a node or a link to list its records; play one from the list to follow it through the view.
+          Select a node or a link to list its rows, and play one from the list to follow it through the view.
         </p>
         <div>
           <Button variant="tertiary" size="small" onClick={() => setSelection({ kind: 'path', index: -1 })}>
-            Play a record…
+            Play a row…
           </Button>
         </div>
       </div>
@@ -117,7 +117,7 @@ export const BatchSankey: React.FC<BatchSankeyProps> = ({ batch, aggregate, grap
             index={Math.min(index, last)}
             onIndex={(i) => setIndex(Math.max(0, Math.min(i, last)))}
             onClose={backToRecords}
-            closeLabel={playing.from ? 'Back to the records' : 'Stop playing'}
+            closeLabel={playing.from ? 'Back to the list' : 'Stop playing'}
             strip={{
               label: `Row ${rec.row}${rec.label ? ` (${rec.label})` : ''} · ${playing.pos + 1} of ${playing.list.length}`,
               onPrevious: playing.pos > 0 ? () => setPlaying({ ...playing, pos: playing.pos - 1, nodeId: null }) : undefined,

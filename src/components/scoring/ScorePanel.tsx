@@ -389,6 +389,9 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
     navigate(`/flows/${decisionIdOfSource}?batch=${key}`);
   }, [sourceURI, decisionIdOfSource, module.name, module.id, step.id, navigate]);
 
+  // A line of the Decision trace card asks the player on this screen for its step.
+  const [stepRequest, setStepRequest] = useState<{ nodeId: string; seq: number } | null>(null);
+
   // The trace views on this screen: the run on display, and each batch's records.
   const hereRun = useMemo<TraceRun | null>(() => {
     const outputs = output?.outputs;
@@ -1833,12 +1836,14 @@ title;`;
                   outputs={output.outputs ?? []}
                   sourceURI={sourceURI}
                   onPlay={decisionIdOfSource && !outputStale && !hereRun ? handlePlayTrace : undefined}
+                  onStepSelect={hereRun ? (nodeId) => setStepRequest(prev => ({ nodeId, seq: (prev?.seq ?? 0) + 1 })) : undefined}
                 />
                 {hereRun && (
-                  <Suspense fallback={null}>
+                  <Suspense fallback={<Loading size="small" message="Loading the diagram…" />}>
                     <TraceWorkbench
                       sourceURI={hereRun.sourceURI}
                       run={hereRun}
+                      stepRequest={stepRequest}
                       onOpenFlowPage={outputStale ? undefined : () => handlePlayTrace(hereRun.outputs)}
                     />
                   </Suspense>
@@ -1889,13 +1894,13 @@ title;`;
               <BatchResults
                 results={batchRuns.batch.results}
                 trace={fileTrace}
-                renderPaths={fileBatchHere ? (play) => (
-                  <Suspense fallback={null}>
-                    <TraceWorkbench sourceURI={fileBatchHere.sourceURI} batch={fileBatchHere} bare playRequest={play} />
+                renderPaths={fileBatchHere ? (play, backToTable) => (
+                  <Suspense fallback={<Loading size="small" message="Loading the diagram…" />}>
+                    <TraceWorkbench sourceURI={fileBatchHere.sourceURI} batch={fileBatchHere} bare playRequest={play} onBackToTable={backToTable} />
                   </Suspense>
                 ) : undefined}
                 sankey={fileBatchHere && fileTrace.aggregate && fileTrace.graph ? (
-                  <Suspense fallback={null}>
+                  <Suspense fallback={<Loading size="small" message="Loading the Sankey…" />}>
                     <BatchSankey batch={fileBatchHere} aggregate={fileTrace.aggregate} graph={fileTrace.graph} />
                   </Suspense>
                 ) : undefined}
@@ -1943,13 +1948,13 @@ title;`;
               <BatchResults
                 results={batchRuns.casTable.results}
                 trace={casTrace}
-                renderPaths={casBatchHere ? (play) => (
-                  <Suspense fallback={null}>
-                    <TraceWorkbench sourceURI={casBatchHere.sourceURI} batch={casBatchHere} bare playRequest={play} />
+                renderPaths={casBatchHere ? (play, backToTable) => (
+                  <Suspense fallback={<Loading size="small" message="Loading the diagram…" />}>
+                    <TraceWorkbench sourceURI={casBatchHere.sourceURI} batch={casBatchHere} bare playRequest={play} onBackToTable={backToTable} />
                   </Suspense>
                 ) : undefined}
                 sankey={casBatchHere && casTrace.aggregate && casTrace.graph ? (
-                  <Suspense fallback={null}>
+                  <Suspense fallback={<Loading size="small" message="Loading the Sankey…" />}>
                     <BatchSankey batch={casBatchHere} aggregate={casTrace.aggregate} graph={casTrace.graph} />
                   </Suspense>
                 ) : undefined}

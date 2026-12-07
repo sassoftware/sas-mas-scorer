@@ -17,6 +17,12 @@ interface TracePanelProps {
   sourceURI: string | null;
   /** Opens the replay on the flow diagram; left out where there is no player. */
   onPlay?: (outputs: Variable[]) => void;
+  /**
+   * The path is also drawn on the page with a player (the "Path on the
+   * decision" card): the step-by-step text is folded away, and each line
+   * moves that player to its step.
+   */
+  onStepSelect?: (nodeId: string) => void;
 }
 
 /** The revision ID at the end of a decision revision URI. */
@@ -45,7 +51,7 @@ type Load =
  * ran, in words, with the rows themselves underneath. Shown only when the
  * outputs include a decision trace.
  */
-export const TracePanel: React.FC<TracePanelProps> = ({ outputs, sourceURI, onPlay }) => {
+export const TracePanel: React.FC<TracePanelProps> = ({ outputs, sourceURI, onPlay, onStepSelect }) => {
   const value = useMemo(() => findTraceValue(outputs), [outputs]);
   const parsed = useMemo(() => (value ? parseTrace(value) : null), [value]);
   const helpers = useMemo(() => outputs.filter((o) => isTraceHelperName(o.name)), [outputs]);
@@ -111,7 +117,7 @@ export const TracePanel: React.FC<TracePanelProps> = ({ outputs, sourceURI, onPl
         actions={
           onPlay && replay ? (
             <Button variant="secondary" size="small" onClick={() => onPlay(outputs)}>
-              Play on the flow
+              Open on the flow page
             </Button>
           ) : undefined
         }
@@ -156,7 +162,7 @@ export const TracePanel: React.FC<TracePanelProps> = ({ outputs, sourceURI, onPl
             The path is drawn on the published revision.
           </Alert>
         )}
-        {lines.length > 0 && (
+        {lines.length > 0 && !onStepSelect && (
           <ol className="trace-panel__explain">
             {lines.map((l, i) => (
               <li key={i} className={l.tone === 'warn' ? 'trace-panel__line trace-panel__line--warn' : 'trace-panel__line'}>
@@ -165,6 +171,34 @@ export const TracePanel: React.FC<TracePanelProps> = ({ outputs, sourceURI, onPl
               </li>
             ))}
           </ol>
+        )}
+        {lines.length > 0 && onStepSelect && (
+          <>
+            {lines.some((l) => l.tone === 'warn') && (
+              <ul className="trace-panel__explain trace-panel__notes" aria-label="Notes on the path">
+                {lines.filter((l) => l.tone === 'warn').map((l, i) => (
+                  <li key={i} className="trace-panel__line trace-panel__line--warn">
+                    <span className="trace-panel__line-tag">Note</span>
+                    {l.text}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <details className="trace-panel__details">
+              <summary>What the trace says, step by step ({lines.length})</summary>
+              <p className="trace-panel__note">Select a line to move the player in Path on the decision to that step.</p>
+              <ol className="trace-panel__explain">
+                {lines.map((l, i) => (
+                  <li key={i} className={l.tone === 'warn' ? 'trace-panel__line trace-panel__line--warn' : 'trace-panel__line'}>
+                    <button type="button" className="trace-panel__line-button" onClick={() => onStepSelect(l.nodeId)}>
+                      {l.tone === 'warn' && <span className="trace-panel__line-tag">Note</span>}
+                      {l.text}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </details>
+          </>
         )}
         {sequence.length > 0 && (
           <div className="trace-panel__sequence">
