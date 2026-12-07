@@ -1868,6 +1868,10 @@ The tree is keyboard-operable: **↑**/**↓** move, **→** opens a level, **�
 
 The tree, the open tables and their first rows are kept while the app runs, so leaving the page and coming back shows them at once.
 
+### Library Summary
+
+Right-click a caslib or library (or press **Shift+F10** on it) for its menu: **Library summary**, **List the tables again** and **Copy the name**. The summary opens as a tab: what the library is (type, path and options for a caslib; engine, path and options for a compute library), tiles with the number of tables, rows, size and the last change, and every table with its rows, columns, size and last change. The list filters, sorts on any column and grows as you scroll; a table name opens the table. **Copy list** copies it as a table, and **Open as SAS code** shows the code that reads the same information. When the box above the tree hides some of a library's tables, the tree says how many and why.
+
 ### The Compute Context
 
 Compute tables are read through one compute session in the context shown in the page header (**SAS Studio compute context** unless you pick another there). The session starts in the background when the page opens and ends when you sign out. Changing the context ends the session: WORK tables in it are gone, and open Compute tables close.
@@ -1891,7 +1895,9 @@ A CAS table that is only saved in its caslib shows **Load into memory…**. It i
 
 ### Selecting, Copying and Downloading
 
-Select cells as in a spreadsheet: drag, **Shift+Click**, **Shift+arrows**, **Ctrl+A** for all, **Ctrl+Space** for a column. **Ctrl+C** or **Copy** puts them on the clipboard so they paste into Excel as cells and into Teams, Outlook and Word as a table; **Copy as** also offers CSV text and a Markdown table. Copies stop at 50,000 rows.
+Select cells as in a spreadsheet: drag, **Shift+Click** to extend, **Ctrl+Click** (**⌘+Click** on a Mac) or **Ctrl+drag** to add another range, **Shift+arrows**, **Ctrl+A** for all, **Ctrl+Space** for a column (**Ctrl+Click** on a header adds the column). **Ctrl+C** or **Copy** puts them on the clipboard so they paste into Excel as cells and into Teams, Outlook and Word as a table; separate ranges are copied as one block over their rows and columns, with the cells in between left empty. **Copy as** also offers CSV text, a Markdown table and a SAS DATA step. Copies stop at 50,000 rows.
+
+**Copy as › SAS DATA step (DATALINES)…** writes a DATA step that makes the selected cells into a table, `WORK.<table name>` unless you name another. It has a `LENGTH`, `INPUT`, `FORMAT` and `LABEL` statement from the table's columns and the values as stored (unformatted, so dates stay numbers under their formats), in `DATALINES` (or `DATALINES4` when a value holds a semicolon). With a single cell selected it copies the whole table, up to 50,000 rows. A user-written format must be in the FMTSEARCH path where the step runs, and a value's leading blanks are not kept.
 
 **Download…** saves the rows as filtered and sorted, up to 10,000, 100,000 or 1,000,000 rows:
 
@@ -1900,13 +1906,15 @@ Select cells as in a spreadsheet: drag, **Shift+Click**, **Shift+arrows**, **Ctr
 
 ### Columns and Details
 
-**Columns** lists every column with its type, length, format, label and the catalog's terms and notes on it. **Profile all columns** counts missing and distinct values of every column at once (on the rows the filter keeps), with the range and mean of number columns. Click a column name for its full statistics.
+**Columns** lists every column with its type, length, format, label and the catalog's terms and notes on it (point at a term for a summary, select it for its details). **Profile all columns** counts missing and distinct values of every column at once (on the rows the filter keeps), with the range and mean of number columns. Click a column name for its full statistics.
 
 **Details** shows what the server reports about the table (for CAS, table information and memory use), with the code behind it.
 
 ### Governance
 
-**Governance** shows what SAS Information Catalog holds about the table: when it was profiled, its completeness and review status, the most important columns, glossary terms on the table and its columns, tags, contacts, notes and every catalog attribute. A warning shows when the data changed after the last profile.
+**Governance** shows what SAS Information Catalog holds about the table: when it was profiled, its completeness and review status, the most important columns, glossary terms on the table and its columns, tags, contacts, notes and every catalog attribute. The tiles at the top sum it up; each one moves to its section. A warning shows when the data changed after the last profile.
+
+**Glossary terms** — point at a term (or move the focus to it) for a short card: the definition, term type, status, parent term and how often it is used. Select it for everything about it: its place in the glossary (each level above it can be opened), the definition and every attribute (custom ones under their term type's labels), who created and last changed it, its parent term, its child terms (with a find box; the list grows as you scroll), related terms with the kind of link, and **Where it is used**: the tables and columns it is assigned to, each table opening in a tab. Terms opened from there show in the same dialog, and **Back** returns.
 
 From here you can, under your own catalog permissions:
 
@@ -1914,7 +1922,7 @@ From here you can, under your own catalog permissions:
 - add and remove tags (a tag is deleted by the catalog when its last table is removed, so you are asked first);
 - add and remove contacts (users or groups);
 - add notes to the table or a column, and delete them (asked first; a deleted note is gone for everyone);
-- set the review status: no status, approved or warning;
+- set the review status: **No status**, **Approved** (reviewed and approved by a data steward), **Needs review**, **Flagged** (data has issues), **Warning** (use with caution) or **Other**. The list and its descriptions are read from the catalog's own definition;
 - **Run a new analysis** of a CAS table; the page waits for the new profile and shows it. Compute tables are analysed from SAS Information Catalog.
 
 **Analysis runs** lists the analysis jobs for tables of this name.

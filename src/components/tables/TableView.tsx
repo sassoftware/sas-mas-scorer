@@ -19,7 +19,8 @@ import { toCsv } from '../../utils/tables/clipboard';
 import { saveBlobFile, saveTextFile } from '../../utils/download';
 import { formatBytes } from './format';
 import { ProviderBadge, SourceTypeIcon } from './tableIcons';
-import { TableGrid } from './TableGrid';
+import { TableGrid, type CopyFormat } from './TableGrid';
+import { defaultTarget, targetProblem } from '../../utils/tables/dataStep';
 import type { TableMeta } from './SourceTree';
 import { ColumnStatsPanel, forgetColumnStats } from './ColumnStatsPanel';
 import { isFavorite, onListsChange, toggleFavorite } from './tableLists';
@@ -81,12 +82,19 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
   const [countError, setCountError] = useState<string | null>(null);
   const [status, setStatus] = useState('');
   const [copyRequest, setCopyRequest] = useState(0);
-  const [copyAs, setCopyAs] = useState<'cells' | 'csv' | 'markdown'>('cells');
-  const copy = (as: 'cells' | 'csv' | 'markdown') => {
+  const [copyAs, setCopyAs] = useState<CopyFormat>('cells');
+  const [dataStep, setDataStep] = useState<{ target: string; source: string; whole: boolean }>(() => ({
+    target: defaultTarget(table.name), source: tablePath(table), whole: false,
+  }));
+  /** The DATA step dialog: the table name being typed. */
+  const [askStep, setAskStep] = useState<string | null>(null);
+  const copy = (as: CopyFormat) => {
     setCopyAs(as);
     setCopyRequest((n) => n + 1);
   };
   const [selRows, setSelRows] = useState(0);
+  const [selCols, setSelCols] = useState(0);
+  const oneCell = selRows <= 1 && selCols <= 1;
   const [askLoad, setAskLoad] = useState(false);
   const [loading, setLoading] = useState(false);
   const [download, setDownload] = useState<null | { cap: number; format: DownloadFormat; done: number; total: number; running: boolean; error?: string }>(null);
@@ -398,6 +406,10 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
                 { id: 'cells', label: 'Cells for Excel and Teams', description: 'Ctrl+C', onSelect: () => copy('cells') },
                 { id: 'csv', label: 'CSV text', onSelect: () => copy('csv') },
                 { id: 'markdown', label: 'Markdown table', description: 'For wikis, tickets and chats', onSelect: () => copy('markdown') },
+                {
+                  id: 'datastep', label: 'SAS DATA step (DATALINES)…', description: 'Recreates the rows as a table, WORK.' + dataStep.target.split('.').pop() + ' by default',
+                  onSelect: () => setAskStep(dataStep.target),
+                },
               ]}
             />
             <Button size="small" variant="secondary" onClick={() => setDownload({ cap: 100_000, format: 'xlsx', done: 0, total: 0, running: false })} disabled={total === 0}>
@@ -416,9 +428,13 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
             onSort={setSort}
             onQuickFilter={onQuickFilter}
             onStatus={setStatus}
-            onSelection={(_, n) => setSelRows(n)}
+            onSelection={(r, c) => {
+              setSelRows(r);
+              setSelCols(c);
+            }}
             copyRequest={copyRequest}
             copyAs={copyAs}
+            dataStep={dataStep}
             onColumnStats={setStatsCol}
           />
           {statsCol && (
@@ -427,7 +443,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
           </div>
           <p className="tview__hint">
             Scroll on: rows are fetched as you go. Click a header to sort (Shift+click adds a key), right-click it for more. Select cells
-            by dragging, Shift+click or Shift+arrows; Ctrl+C copies them for Excel and Teams.
+            by dragging, Shift+click or Shift+arrows, and add more with Ctrl+click; Ctrl+C copies them for Excel and Teams.
           </p>
           </div>
 
@@ -480,6 +496,58 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
           </p>
         </Modal>
       )}
+
+      {askStep !== null && (() => {
+        const problem = targetProblem(askStep);
+        const go = () => {
+          if (problem) return;
+          setDataStep({ target: askStep.trim(), source: tablePath(table), whole: oneCell });
+          setAskStep(null);
+          copy('datastep');
+        };
+        return (
+          <Modal
+            title="Copy as a SAS DATA step"
+            onClose={() => setAskStep(null)}
+            size="small"
+            footer={
+              <>
+                <Button variant="secondary" onClick={() => setAskStep(null)}>Cancel</Button>
+                <Button onClick={go} disabled={!!problem}>Copy</Button>
+              </>
+            }
+          >
+            <form
+              className="tview__step"
+              onSubmit={(e) => {
+                e.preventDefault();
+                go();
+              }}
+            >
+              <p>
+                {oneCell
+                  ? `Every column and every row ${filtered || sort.length ? 'as filtered and sorted now' : ''} (up to 50,000)`
+                  : `The ${selRows.toLocaleString()} selected row${selRows === 1 ? '' : 's'} and ${selCols} column${selCols === 1 ? '' : 's'}`}
+                {' '}become a DATA step with DATALINES. It defines each column&rsquo;s type, length, format and label, and writes the values
+                as stored, so the formats show them as here. Run it in SAS Studio or any SAS session.
+              </p>
+              <label htmlFor={`${gridId}-step-target`}>Create the table as</label>
+              <input
+                id={`${gridId}-step-target`}
+                className="sas-input"
+                value={askStep}
+                onChange={(e) => setAskStep(e.target.value)}
+                spellCheck={false}
+                autoFocus
+                aria-invalid={!!problem}
+                aria-describedby={problem ? `${gridId}-step-problem` : undefined}
+              />
+              {problem && <p id={`${gridId}-step-problem`} className="tview__step-problem">{problem}</p>}
+              {oneCell && <p className="tview__step-note">To copy only some rows or columns, select them first (Ctrl+click adds more).</p>}
+            </form>
+          </Modal>
+        );
+      })()}
 
       {download && (
         <Modal

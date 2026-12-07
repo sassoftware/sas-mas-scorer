@@ -15,8 +15,10 @@
  * - a tag is deleted by the catalog when its last member is removed, and
  *   tags cannot be filtered by member, so all tags are read (one call) and
  *   matched here;
- * - instance patches take json-patch `add` / `remove` only; review status is
- *   none, approved or warning;
+ * - instance patches take json-patch `add` / `remove` only; the review
+ *   statuses are the values of the dataStewardReviewStatus definition (none,
+ *   approved, review, flagged, warning, other), and any other value is
+ *   refused (400);
  * - a note entity needs a resourceId of its own.
  */
 
@@ -92,6 +94,9 @@ export interface TermRef {
   name: string;
   description?: string;
   status?: string;
+  /** To find the term in the glossary service. */
+  termTypeId?: string;
+  created?: string;
   assignedBy?: string;
   assignedAt?: string;
 }
@@ -157,7 +162,10 @@ async function termsFor(assetIds: string[]): Promise<Map<string, TermRef[]>> {
     const list = out.get(r.endpoint2Id) ?? [];
     list.push({
       relId: r.id, termId: r.endpoint1Id, name: term?.name ?? r.endpoint1Id, description: term?.description,
-      status: term?.attributes?.status as string | undefined, assignedBy: r.createdBy, assignedAt: r.creationTimeStamp,
+      status: term?.attributes?.status as string | undefined,
+      termTypeId: term?.attributes?.termTypeId as string | undefined,
+      created: term?.attributes?.dateCreated as string | undefined,
+      assignedBy: r.createdBy, assignedAt: r.creationTimeStamp,
     });
     out.set(r.endpoint2Id, list);
   }
@@ -269,6 +277,51 @@ export async function searchIdentities(text: string): Promise<Identity[]> {
   return [...list(users, 'user'), ...list(groups, 'group')];
 }
 
+// --- Glossary terms: where they are used ---
+
+/** A table or column a term is assigned to. */
+export interface TermAsset {
+  id: string;
+  name: string;
+  /** casTable, sasTable, casColumn, sasColumn, … */
+  type: string;
+  isColumn: boolean;
+  /** The table: the asset itself, or the table a column belongs to. */
+  table?: { id: string; name: string; resource?: ReturnType<typeof parseResource> };
+}
+
+/** The catalog's glossaryTerm entity of a glossary term (same name, type and creation time). */
+export async function catalogTermFor(g: { name: string; termTypeId?: string; creationTimeStamp?: string }): Promise<CatalogInstance | null> {
+  const hits = await instances(`and(eq(type,'glossaryTerm'),eq(name,${q(g.name)}))`, 50);
+  const same = (a: unknown) => typeof a === 'string' && !!g.creationTimeStamp && Date.parse(a) === Date.parse(g.creationTimeStamp);
+  return (
+    hits.find((h) => h.attributes?.termTypeId === g.termTypeId && same(h.attributes?.dateCreated)) ??
+    hits.find((h) => same(h.attributes?.dateCreated)) ??
+    (hits.length === 1 ? hits[0] : null)
+  );
+}
+
+/** The tables and columns a term is assigned to (the first `limit`). */
+export async function termAssets(catalogTermId: string, limit = 200): Promise<TermAsset[]> {
+  const rels = await relationships(`and(eq(definition,'glossaryTermAsset'),eq(endpoint1Id,${q(catalogTermId)}))`, limit);
+  const assets = await inChunks([...new Set(rels.map((r) => r.endpoint2Id))], (l) => instances(`in(id,${l})`));
+  const isColumn = (a: CatalogInstance) => /column|field/i.test(a.type);
+  const colIds = assets.filter(isColumn).map((a) => a.id);
+  const owners = colIds.length
+    ? await inChunks(colIds, (l) => relationships(`and(eq(definition,'dataSetDataFields'),in(endpoint2Id,${l}))`))
+    : [];
+  const ownerOf = new Map(owners.map((r) => [r.endpoint2Id, r.endpoint1Id]));
+  const tableIds = [...new Set([...assets.filter((a) => !isColumn(a)).map((a) => a.id), ...owners.map((r) => r.endpoint1Id)])];
+  const tables = new Map((await inChunks(tableIds, (l) => instances(`in(id,${l})`))).map((t) => [t.id, t]));
+  const tableOf = (id: string | undefined) => {
+    const t = id ? tables.get(id) : undefined;
+    return t ? { id: t.id, name: t.name, resource: parseResource(t.resourceId ?? '') } : undefined;
+  };
+  return assets
+    .map((a) => ({ id: a.id, name: a.name, type: a.type, isColumn: isColumn(a), table: tableOf(isColumn(a) ? ownerOf.get(a.id) : a.id) }))
+    .sort((x, y) => (x.table?.name ?? x.name).localeCompare(y.table?.name ?? y.name) || x.name.localeCompare(y.name));
+}
+
 // --- Writing ---
 
 async function createRelationship(definition: string, endpoint1Id: string, endpoint2Id: string): Promise<string> {
@@ -327,7 +380,66 @@ export async function deleteNote(note: NoteRef): Promise<void> {
   await deleteInstance(note.noteId);
 }
 
-export type ReviewStatus = 'none' | 'approved' | 'warning';
+export type ReviewStatus = string;
+
+export interface ReviewStatusOption {
+  value: ReviewStatus;
+  label: string;
+  description?: string;
+}
+
+const REVIEW_LABELS: Record<string, string> = {
+  none: 'No status',
+  approved: 'Approved',
+  review: 'Needs review',
+  flagged: 'Flagged',
+  warning: 'Warning',
+  other: 'Other',
+};
+
+/** The values as the catalog defined them on 2026-12-07, used when the definition cannot be read. */
+const REVIEW_FALLBACK: ReviewStatusOption[] = [
+  { value: 'none', label: 'No status', description: 'No review status.' },
+  { value: 'approved', label: 'Approved', description: 'Reviewed and approved by a data steward.' },
+  { value: 'review', label: 'Needs review', description: 'Needs review.' },
+  { value: 'flagged', label: 'Flagged', description: 'Data has issues.' },
+  { value: 'warning', label: 'Warning', description: 'Use with caution.' },
+  { value: 'other', label: 'Other', description: 'Other.' },
+];
+
+export const reviewLabel = (v: string) => REVIEW_LABELS[v] ?? (v ? v[0].toUpperCase() + v.slice(1) : 'No status');
+
+let reviewCache: Promise<ReviewStatusOption[]> | null = null;
+registerViewCache('tablesReviewStatuses', () => {
+  reviewCache = null;
+});
+
+/** The review statuses the catalog accepts, in its order, read from the dataStewardReviewStatus definition. */
+export function reviewStatuses(): Promise<ReviewStatusOption[]> {
+  if (reviewCache) return reviewCache;
+  reviewCache = (async () => {
+    try {
+      const list = await sasViyaClient.get('/catalog/definitions', {
+        params: { filter: "eq(name,'dataStewardReviewStatus')", limit: 1 },
+        headers: { Accept: 'application/json' },
+      });
+      const id = list.data?.items?.[0]?.id as string | undefined;
+      if (!id) return REVIEW_FALLBACK;
+      const r = await sasViyaClient.get(`/catalog/definitions/${encodeURIComponent(id)}`, {
+        headers: { Accept: 'application/vnd.sas.metadata.definition.attribute+json' },
+      });
+      const els = (r.data?.elementDefinitions ?? []) as Array<{ value?: string; description?: string; ordinal?: number }>;
+      const out = els
+        .filter((e) => e.value)
+        .sort((a, b) => (a.ordinal ?? 0) - (b.ordinal ?? 0))
+        .map((e) => ({ value: e.value!, label: reviewLabel(e.value!), description: e.description }));
+      return out.length ? out : REVIEW_FALLBACK;
+    } catch {
+      return REVIEW_FALLBACK;
+    }
+  })();
+  return reviewCache;
+}
 
 /** Sets an attribute of an instance (json-patch `add` sets an existing value). */
 export async function setAttribute(instanceId: string, name: string, value: string): Promise<void> {

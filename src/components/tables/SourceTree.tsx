@@ -24,7 +24,7 @@ import { registerViewCache } from '../../utils/viewCaches';
 import {
   libraryEngine, listComputeTables, listLibraries, type SessionStatus,
 } from '../../api/tables/computeViewer';
-import type { TableRef } from '../../utils/tables/tableKey';
+import type { LibraryRef, TableRef } from '../../utils/tables/tableKey';
 import { tableKey, tablePath } from '../../utils/tables/tableKey';
 import { ProviderBadge, SourceTypeIcon, TableIcon } from './tableIcons';
 
@@ -76,6 +76,15 @@ interface Props {
   compute: SessionStatus;
   activeKey: string | null;
   onOpen: (ref: TableRef, meta: TableMeta) => void;
+  /** Opens the summary of a caslib or library. */
+  onLibrary?: (lib: LibraryRef) => void;
+}
+
+/** The right-click menu of a caslib or library. */
+interface LibMenu {
+  id: string;
+  x: number;
+  y: number;
 }
 
 // What the tree has listed, kept while the app runs (cleared on sign-out).
@@ -97,7 +106,7 @@ type Row =
   | { kind: 'status'; id: string; level: number; text: string; error?: boolean; parent: string }
   | { kind: 'more'; id: string; level: number; parent: string };
 
-export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
+export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen, onLibrary }) => {
   const nodes = useRef(memo?.nodes ?? new Map<string, TreeNode>());
   const [, setVersion] = useState(0);
   const bump = useCallback(() => setVersion((v) => v + 1), []);
@@ -122,6 +131,8 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
   }, [roots, branches, expanded, focusId]);
   const treeRef = useRef<HTMLUListElement>(null);
   const typeahead = useRef({ text: '', at: 0 });
+  const [libMenu, setLibMenu] = useState<LibMenu | null>(null);
+  const menuRef = useRef<HTMLUListElement>(null);
 
   const put = (n: TreeNode) => {
     nodes.current.set(n.id, n);
@@ -227,13 +238,13 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
     });
 
   /** Loads the first or next block of a node's children. */
-  const loadChildren = useCallback(async (id: string) => {
+  const loadChildren = useCallback(async (id: string, reset = false) => {
     const node = nodes.current.get(id);
-    const current = branchesRef.current[id];
-    if (!node || current?.loading) return;
+    const current = reset ? undefined : branchesRef.current[id];
+    if (!node || (current?.loading && !reset)) return;
     if (current && current.total !== null && current.children.length >= current.total) return;
     const start = current?.children.length ?? 0;
-    setBranch(id, { loading: true, error: undefined });
+    setBranch(id, { loading: true, error: undefined, ...(reset ? { children: [], total: null } : {}) });
     try {
       let ids: string[] = [];
       let total: number | null = null;
@@ -288,7 +299,7 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
       }
       setBranches((all) => {
         const prev = all[id] ?? { children: [], total: null, loading: false };
-        return { ...all, [id]: { children: [...prev.children, ...ids], total, loading: false } };
+        return { ...all, [id]: { children: reset ? ids : [...prev.children, ...ids], total, loading: false } };
       });
     } catch (e) {
       setBranch(id, { loading: false, error: (e as Error).message });
@@ -333,15 +344,29 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
         }
         if (!b) return;
         walk(b.children);
+        // Tables the find box hides here are said, so a count with no rows under it is never a puzzle.
+        const hidden = needle ? b.children.filter((t) => !nodes.current.get(t)?.label.toUpperCase().includes(needle)).length : 0;
+        if (hidden > 0) {
+          out.push({
+            kind: 'status', id: `${cid}#h`, level: n.level + 1, parent: cid,
+            text: `${hidden.toLocaleString()} listed table${hidden === 1 ? '' : 's'} hidden: the name does not contain “${filter.trim()}”`,
+          });
+        }
         if (b.error) out.push({ kind: 'status', id: `${cid}#e`, level: n.level + 1, text: b.error, error: true, parent: cid });
+        else if (!b.loading && b.total !== null && b.total > 0 && b.children.length === 0) {
+          out.push({
+            kind: 'status', id: `${cid}#x`, level: n.level + 1, parent: cid, error: true,
+            text: `${b.total.toLocaleString()} tables were reported, but none came back.`,
+          });
+        }
         else if (b.loading) out.push({ kind: 'status', id: `${cid}#l`, level: n.level + 1, text: b.children.length ? 'Loading more…' : 'Loading…', parent: cid });
-        else if (b.total !== null && b.children.length < b.total) out.push({ kind: 'more', id: `${cid}#m`, level: n.level + 1, parent: cid });
+        else if (b.total !== null && b.children.length > 0 && b.children.length < b.total) out.push({ kind: 'more', id: `${cid}#m`, level: n.level + 1, parent: cid });
         else if (b.children.length === 0) out.push({ kind: 'status', id: `${cid}#0`, level: n.level + 1, text: n.kind === 'server' ? 'No caslibs' : 'No tables', parent: cid });
       });
     };
     walk([...groups.map((g) => g.id), ...roots]);
     return out;
-  }, [roots, branches, expanded, needle, compute.state, groups]);
+  }, [roots, branches, expanded, needle, filter, compute.state, groups]);
 
   // Endless scrolling: the "more" row loads the next block when it comes into view.
   useEffect(() => {
@@ -417,6 +442,14 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
       case ' ':
         open(cur);
         break;
+      case 'ContextMenu':
+      case 'F10': {
+        if (e.key === 'F10' && !e.shiftKey) return;
+        const el = treeRef.current?.querySelector<HTMLElement>(`[data-id="${CSS.escape(cur.id)}"]`);
+        const box = el?.getBoundingClientRect();
+        if (!openMenu(cur, (box?.left ?? 0) + 40, (box?.bottom ?? 0))) return;
+        break;
+      }
       default:
         if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
           const now = Date.now();
@@ -432,6 +465,61 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
     }
     e.preventDefault();
   };
+
+  /** The caslib or library a node is. */
+  const libraryOf = (n: TreeNode): LibraryRef | null => {
+    const parent = n.parent ? nodes.current.get(n.parent) : undefined;
+    if (!parent) return null;
+    if (n.kind === 'caslib') return { provider: 'cas', server: parent.label, caslib: n.label, sourceType: n.sourceType, description: n.description };
+    if (n.kind === 'library') {
+      return { provider: 'compute', contextId: parent.id.slice('compute:'.length), contextName: parent.label, libref: n.label, sourceType: n.sourceType };
+    }
+    return null;
+  };
+
+  const openMenu = (n: TreeNode, x: number, y: number) => {
+    if (n.kind !== 'caslib' && n.kind !== 'library') return false;
+    setFocusId(n.id);
+    setLibMenu({ id: n.id, x, y });
+    requestAnimationFrame(() => menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus());
+    return true;
+  };
+
+  const closeMenu = (refocus = true) => {
+    const id = libMenu?.id;
+    setLibMenu(null);
+    if (refocus && id) focusRow(id);
+  };
+
+  useEffect(() => {
+    if (!libMenu) return;
+    const away = (e: MouseEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setLibMenu(null);
+    };
+    window.addEventListener('mousedown', away);
+    return () => window.removeEventListener('mousedown', away);
+  }, [libMenu]);
+
+  const menuNode = libMenu ? nodes.current.get(libMenu.id) : undefined;
+  const menuItems = menuNode
+    ? [
+        {
+          id: 'summary', label: 'Library summary', disabled: !onLibrary,
+          run: () => {
+            const lib = libraryOf(menuNode);
+            if (lib) onLibrary?.(lib);
+          },
+        },
+        {
+          id: 'refresh', label: 'List the tables again',
+          run: () => {
+            setExpanded((e) => new Set([...e, menuNode.id]));
+            void loadChildren(menuNode.id, true);
+          },
+        },
+        { id: 'copy', label: `Copy the name ${menuNode.label}`, run: () => void navigator.clipboard?.writeText(menuNode.label).catch(() => undefined) },
+      ]
+    : [];
 
   const nodeIcon = (n: TreeNode) => {
     switch (n.kind) {
@@ -499,8 +587,14 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
                 className={`tables-tree__item tables-tree__item--${n.kind}${active ? ' tables-tree__item--active' : ''}`}
                 style={{ paddingLeft: `${(n.level - 1) * 14 + 4}px` }}
                 onClick={() => { setFocusId(n.id); open(n); }}
+                onContextMenu={(e) => {
+                  if (openMenu(n, e.clientX, e.clientY)) e.preventDefault();
+                }}
                 onFocus={() => setFocusId(n.id)}
-                title={n.description || (n.kind === 'table' && !n.loaded ? `${n.label} (not loaded)` : n.label)}
+                title={
+                  (n.description || (n.kind === 'table' && !n.loaded ? `${n.label} (not loaded)` : n.label)) +
+                  (n.kind === 'caslib' || n.kind === 'library' ? '\nRight-click (or Shift+F10) for the library summary.' : '')
+                }
               >
                 <span className="tables-tree__twisty" aria-hidden="true">{n.kind === 'table' ? '' : isOpen ? '▾' : '▸'}</span>
                 {nodeIcon(n)}
@@ -517,6 +611,48 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen }) => {
           })}
         </ul>
       </div>
+      {libMenu && menuNode && (
+        <ul
+          ref={menuRef}
+          role="menu"
+          aria-label={`${menuNode.label} actions`}
+          className="tables-ctxmenu"
+          style={{ left: libMenu.x, top: libMenu.y }}
+          onKeyDown={(e) => {
+            const items = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])') ?? [])];
+            const i = items.indexOf(document.activeElement as HTMLElement);
+            if (e.key === 'Escape' || e.key === 'Tab') {
+              e.preventDefault();
+              closeMenu();
+            } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+            } else if (e.key === 'Home' || e.key === 'End') {
+              e.preventDefault();
+              items[e.key === 'Home' ? 0 : items.length - 1]?.focus();
+            }
+          }}
+        >
+          {menuItems.map((m) => (
+            <li key={m.id} role="none">
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                aria-disabled={m.disabled || undefined}
+                className="tables-ctxmenu__item"
+                onClick={() => {
+                  if (m.disabled) return;
+                  closeMenu(m.id !== 'summary');
+                  m.run();
+                }}
+              >
+                {m.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {needle && <p className="tables-tree__note">The sources are filtered by the tables listed so far; the catalog search at the top covers every table the catalog knows.</p>}
     </div>
   );

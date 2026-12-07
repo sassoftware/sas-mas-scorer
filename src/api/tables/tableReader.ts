@@ -10,8 +10,8 @@
 import { tableKey, type TableRef } from '../../utils/tables/tableKey';
 import { registerViewCache } from '../../utils/viewCaches';
 import type { GridColumn, SortKey } from '../../utils/tables/where';
-import { casColumns, casCount, casRows } from './casViewer';
-import { computeColumns, computeCount, computeRows } from './computeViewer';
+import { casColumns, casCount, casRawRows, casRows } from './casViewer';
+import { computeColumns, computeCount, computeRawRows, computeRows } from './computeViewer';
 
 export interface RowQuery {
   where: string;
@@ -23,7 +23,11 @@ export interface TableReader {
   count(q: RowQuery): Promise<number>;
   /** Rows `start`..`start + limit - 1` (0-based), formatted text, in the order of `columns`. */
   rows(q: RowQuery, start: number, limit: number, columns: readonly GridColumn[]): Promise<string[][]>;
+  /** The same rows unformatted, as stored (numbers as numbers, missing as null); not kept. */
+  rawRows(q: RowQuery, start: number, limit: number, columns: readonly GridColumn[]): Promise<RawRow[]>;
 }
+
+export type RawRow = Array<string | number | null>;
 
 /** The grid's block size; the first block is fetched ahead and kept. */
 export const FIRST_BLOCK = 200;
@@ -87,6 +91,7 @@ export function readerFor(t: TableRef): TableReader {
       start === 0 && limit === FIRST_BLOCK
         ? remember(`${k}|rows|${qKey(q)}|${columns.map((c) => c.name).join(',')}`, () => raw.rows(q, start, limit, columns))
         : raw.rows(q, start, limit, columns),
+    rawRows: (q, start, limit, columns) => raw.rawRows(q, start, limit, columns),
   };
   return reader;
 }
@@ -98,11 +103,14 @@ function rawReader(t: TableRef): TableReader {
       count: (q) => casCount(t.server, t.caslib, t.name, q.where || undefined),
       rows: (q, start, limit, columns) =>
         casRows(t.server, t.caslib, t.name, { start, limit, where: q.where || undefined, sort: q.sort, vars: columns.map((c) => c.name) }),
+      rawRows: (q, start, limit, columns) =>
+        casRawRows(t.server, t.caslib, t.name, { start, limit, where: q.where || undefined, sort: q.sort, vars: columns.map((c) => c.name) }),
     };
   }
   return {
     columns: () => computeColumns(t.libref, t.name),
     count: (q) => computeCount(t.libref, t.name, q.where, q.sort),
     rows: (q, start, limit) => computeRows(t.libref, t.name, { start, limit, where: q.where, sort: q.sort }),
+    rawRows: (q, start, limit) => computeRawRows(t.libref, t.name, { start, limit, where: q.where, sort: q.sort }),
   };
 }

@@ -13,19 +13,32 @@ import React, { useEffect, useId, useMemo, useState } from 'react';
 import { Alert, Button, IconButton, Loading, Modal } from '../common';
 import {
   addContact, addNote, addTag, allTags, analysisJob, analysisJobs, assignTerm, deleteNote, jobFailed, profileTime,
-  removeRelationship, removeTag, runAnalysis, searchIdentities, searchTerms, setReviewStatus, tagSize,
-  type AnalysisJob, type CatalogInstance, type Governance, type Identity, type NoteRef, type ReviewStatus,
+  removeRelationship, removeTag, reviewLabel, reviewStatuses, runAnalysis, searchIdentities, searchTerms, setReviewStatus, tagSize,
+  type AnalysisJob, type CatalogInstance, type Governance, type Identity, type NoteRef, type ReviewStatusOption,
 } from '../../api/tables/catalog';
 import { tableKey, type TableRef } from '../../utils/tables/tableKey';
 import { formatBytes, formatStat, formatWhen } from './format';
 import { CloseIcon } from './tableIcons';
 import { HistorySection } from './HistorySection';
+import { TermChip } from './GlossaryTerm';
 
-const REVIEW: Array<{ value: ReviewStatus; label: string }> = [
-  { value: 'none', label: 'No status' },
-  { value: 'approved', label: 'Approved' },
-  { value: 'warning', label: 'Warning' },
-];
+/** A mark per review status, so the status never rests on color alone. */
+const REVIEW_MARK: Record<string, string> = { approved: '✓', review: '?', flagged: '⚑', warning: '!', other: '•' };
+
+const ReviewChip: React.FC<{ value: string }> = ({ value }) => (
+  <span className={`tables-chip tgov__review tgov__review--${/^[a-z]+$/.test(value) ? value : 'other'}`}>
+    {REVIEW_MARK[value] && <span aria-hidden="true">{REVIEW_MARK[value]} </span>}
+    {reviewLabel(value)}
+  </span>
+);
+
+/** Moves to a card of the panel and puts the focus on its heading. */
+const jumpTo = (id: string) => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  el.focus({ preventScroll: true });
+};
 
 const POLL_MS = 5000;
 const ANALYSIS_LIMIT_MS = 30 * 60_000;
@@ -128,6 +141,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
   const [analysis, setAnalysis] = useState<null | { started: number; job?: AnalysisJob; error?: string }>(null);
   const [jobs, setJobs] = useState<AnalysisJob[] | null>(null);
   const [jobsError, setJobsError] = useState<string | null>(null);
+  const [statuses, setStatuses] = useState<ReviewStatusOption[] | null>(null);
 
   const t = g?.table ?? null;
   const a = (t?.attributes ?? {}) as Record<string, unknown>;
@@ -137,6 +151,15 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
     if (!t) return;
     allTags().then((all) => setTagNames(all.map((x) => x.name).sort((x, y) => x.localeCompare(y)))).catch(() => undefined);
   }, [t]);
+
+  // The review statuses the catalog accepts.
+  useEffect(() => {
+    let active = true;
+    reviewStatuses().then((s) => active && setStatuses(s));
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Earlier analysis jobs.
   useEffect(() => {
@@ -263,7 +286,10 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
   }
 
   const completeness = Number(a.completenessPercent);
-  const review = (String(a.reviewStatus ?? 'none') || 'none') as ReviewStatus;
+  const review = String(a.reviewStatus ?? 'none') || 'none';
+  const reviewOptions = statuses && !statuses.some((s) => s.value === review) ? [...statuses, { value: review, label: reviewLabel(review) }] : statuses;
+  const termCount = g.tableTerms.length + g.columns.reduce((n, c) => n + c.terms.length, 0);
+  const noteCount = g.tableNotes.length + g.columns.reduce((n, c) => n + c.notes.length, 0);
   const important = String(a.mostImportantFields ?? '').split(/[,;]\s*/).filter(Boolean);
   const attrRows = Object.entries(a).filter(([, v]) => v !== null && v !== '' && typeof v !== 'object').sort(([x], [y]) => x.localeCompare(y));
   const columnNotes = g.columns.filter((c) => c.notes.length > 0);
@@ -271,17 +297,46 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
 
   return (
     <div className="tgov">
-      {/* Status */}
-      <div className="tgov__status">
-        <span>
-          {a.analysisTimeStamp ? <>Profiled {formatWhen(String(a.analysisTimeStamp))}</> : 'Not profiled yet'}
-        </span>
-        {Number.isFinite(completeness) && <span>Completeness {formatStat(completeness)}%</span>}
-        <span className={`tables-chip tgov__review tgov__review--${review}`}>
-          {review === 'approved' ? '✓ ' : review === 'warning' ? '! ' : ''}
-          {REVIEW.find((r) => r.value === review)?.label ?? review}
-        </span>
-        <span className="tview__spacer" />
+      {/* Summary: every figure jumps to its card. */}
+      <div className="tgov__summary">
+        <ul className="tgov__tiles" aria-label="Summary">
+          <li>
+            <button type="button" onClick={() => jumpTo(`${formId}-review`)}>
+              <span className="tgov__tile-label">Review status</span>
+              <ReviewChip value={review} />
+            </button>
+          </li>
+          <li>
+            <button type="button" onClick={() => jumpTo(`${formId}-about`)}>
+              <span className="tgov__tile-label">Profile</span>
+              <span className="tgov__tile-value tgov__tile-value--small">
+                {a.analysisTimeStamp ? formatWhen(String(a.analysisTimeStamp)) : 'Not profiled yet'}
+              </span>
+            </button>
+          </li>
+          {Number.isFinite(completeness) && (
+            <li>
+              <button type="button" onClick={() => jumpTo(`${formId}-about`)}>
+                <span className="tgov__tile-label">Completeness</span>
+                <span className="tgov__tile-value">{formatStat(completeness)}%</span>
+                <span className="tgov__meter" aria-hidden="true"><span style={{ width: `${Math.max(0, Math.min(100, completeness))}%` }} /></span>
+              </button>
+            </li>
+          )}
+          {([
+            ['terms', 'Terms', termCount],
+            ['tags', 'Tags', g.tags.length],
+            ['contacts', 'Contacts', g.contacts.length],
+            ['notes', 'Notes', noteCount],
+          ] as const).map(([id, label, n]) => (
+            <li key={id}>
+              <button type="button" onClick={() => jumpTo(`${formId}-${id}`)}>
+                <span className="tgov__tile-label">{label}</span>
+                <span className="tgov__tile-value">{n.toLocaleString()}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
         {runButton}
       </div>
       {g.stale && (
@@ -298,7 +353,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
       <div className="tgov__grid">
         {/* About */}
         <section className="tgov__card" aria-labelledby={`${formId}-about`}>
-          <h3 id={`${formId}-about`}>About</h3>
+          <h3 id={`${formId}-about`} tabIndex={-1}>About</h3>
           {t.description && <p>{t.description}</p>}
           <dl className="tdetails__list">
             {a.rowCount !== undefined && <div><dt>Rows</dt><dd>{formatStat(Number(a.rowCount))}</dd></div>}
@@ -317,52 +372,66 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
 
         {/* Review status */}
         <section className="tgov__card" aria-labelledby={`${formId}-review`}>
-          <h3 id={`${formId}-review`}>Review status</h3>
-          <div className="tgov__radios" role="radiogroup" aria-labelledby={`${formId}-review`}>
-            {REVIEW.map((r) => (
-              <label key={r.value}>
-                <input
-                  type="radio"
-                  name={`${formId}-review`}
-                  checked={review === r.value}
-                  disabled={!!busy}
-                  onChange={() => void act('Setting the review status', () => setReviewStatus(t.id, r.value), `Review status set to ${r.label}.`)}
-                />
-                {r.label}
-              </label>
-            ))}
-          </div>
+          <h3 id={`${formId}-review`} tabIndex={-1}>Review status</h3>
+          <p className="tgov__hint">A data steward&rsquo;s verdict on the table, as SAS Information Catalog shows it.</p>
+          {!reviewOptions && <Loading size="small" />}
+          {reviewOptions && (
+            <div className="tgov__radios" role="radiogroup" aria-labelledby={`${formId}-review`}>
+              {reviewOptions.map((r) => (
+                <label key={r.value} className={`tgov__radio${review === r.value ? ' tgov__radio--on' : ''}`}>
+                  <input
+                    type="radio"
+                    name={`${formId}-review`}
+                    checked={review === r.value}
+                    disabled={!!busy}
+                    aria-describedby={r.description ? `${formId}-rv-${r.value}` : undefined}
+                    onChange={() => void act('Setting the review status', () => setReviewStatus(t.id, r.value), `Review status set to ${r.label}.`)}
+                  />
+                  <span className="tgov__radio-text">
+                    <ReviewChip value={r.value} />
+                    {r.description && <span id={`${formId}-rv-${r.value}`} className="tgov__radio-desc">{r.description}</span>}
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* Terms */}
-        <section className="tgov__card" aria-labelledby={`${formId}-terms`}>
-          <h3 id={`${formId}-terms`}>Glossary terms</h3>
+        <section className="tgov__card tgov__card--wide" aria-labelledby={`${formId}-terms`}>
+          <h3 id={`${formId}-terms`} tabIndex={-1}>Glossary terms <span className="tgov__count">{termCount}</span></h3>
+          <p className="tgov__hint">Point at a term for a summary; select it for everything about it, its parent and child terms.</p>
+          <h4>On the table</h4>
           <ul className="tgov__chips" aria-label="Terms of the table">
             {g.tableTerms.length === 0 && <li className="tstats__muted">No term on the table.</li>}
             {g.tableTerms.map((x) => (
-              <li key={x.relId} className="tables-chip tables-chip--term" title={x.description}>
-                {x.name}
-                <IconButton size="small" aria-label={`Remove the term ${x.name}`} disabled={!!busy}
-                  onClick={() => void act('Removing the term', () => removeRelationship(x.relId), `Removed the term ${x.name}.`)}>
-                  <CloseIcon />
-                </IconButton>
-              </li>
+              <TermChip
+                key={x.relId}
+                as="li"
+                term={x}
+                disabled={!!busy}
+                onRemove={() => void act('Removing the term', () => removeRelationship(x.relId), `Removed the term ${x.name}.`)}
+              />
             ))}
           </ul>
+          <h4>On columns{columnTerms.length > 0 ? ` (${columnTerms.length})` : ''}</h4>
+          {columnTerms.length === 0 && <p className="tstats__muted">No term on a column.</p>}
           {columnTerms.length > 0 && (
             <ul className="tgov__colterms">
               {columnTerms.map((c) => (
                 <li key={c.instance.id}>
                   <span className="tgov__colname">{c.instance.name}</span>
-                  {c.terms.map((x) => (
-                    <span key={x.relId} className="tables-chip tables-chip--term" title={x.description}>
-                      {x.name}
-                      <IconButton size="small" aria-label={`Remove the term ${x.name} from ${c.instance.name}`} disabled={!!busy}
-                        onClick={() => void act('Removing the term', () => removeRelationship(x.relId), `Removed the term ${x.name} from ${c.instance.name}.`)}>
-                        <CloseIcon />
-                      </IconButton>
-                    </span>
-                  ))}
+                  <span className="tgov__colchips">
+                    {c.terms.map((x) => (
+                      <TermChip
+                        key={x.relId}
+                        term={x}
+                        disabled={!!busy}
+                        removeLabel={`Remove the term ${x.name} from ${c.instance.name}`}
+                        onRemove={() => void act('Removing the term', () => removeRelationship(x.relId), `Removed the term ${x.name} from ${c.instance.name}.`)}
+                      />
+                    ))}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -395,7 +464,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
 
         {/* Tags */}
         <section className="tgov__card" aria-labelledby={`${formId}-tags`}>
-          <h3 id={`${formId}-tags`}>Tags</h3>
+          <h3 id={`${formId}-tags`} tabIndex={-1}>Tags <span className="tgov__count">{g.tags.length}</span></h3>
           <ul className="tgov__chips" aria-label="Tags">
             {g.tags.length === 0 && <li className="tstats__muted">No tag.</li>}
             {g.tags.map((x) => (
@@ -425,7 +494,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
 
         {/* Contacts */}
         <section className="tgov__card" aria-labelledby={`${formId}-contacts`}>
-          <h3 id={`${formId}-contacts`}>Contacts</h3>
+          <h3 id={`${formId}-contacts`} tabIndex={-1}>Contacts <span className="tgov__count">{g.contacts.length}</span></h3>
           <ul className="tgov__chips" aria-label="Contacts">
             {g.contacts.length === 0 && <li className="tstats__muted">No contact.</li>}
             {g.contacts.map((x) => (
@@ -456,7 +525,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
 
         {/* Notes */}
         <section className="tgov__card tgov__card--wide" aria-labelledby={`${formId}-notes`}>
-          <h3 id={`${formId}-notes`}>Notes</h3>
+          <h3 id={`${formId}-notes`} tabIndex={-1}>Notes <span className="tgov__count">{noteCount}</span></h3>
           {g.tableNotes.length === 0 && columnNotes.length === 0 && <p className="tstats__muted">No notes.</p>}
           <ul className="tgov__notes">
             {[

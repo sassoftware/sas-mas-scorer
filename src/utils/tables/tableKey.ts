@@ -86,3 +86,27 @@ export function parseTableKey(key: string): { provider: TableProvider; source: s
   const m = /^(cas|compute):([^/]+)\/([^/]+)\/(.+)$/.exec(key);
   return m ? { provider: m[1] as TableProvider, source: m[2], library: m[3], name: m[4] } : null;
 }
+
+/** A caslib or a compute library, for its summary. */
+export type LibraryRef =
+  | { provider: 'cas'; server: string; caslib: string; sourceType?: string; description?: string }
+  | { provider: 'compute'; contextId: string; contextName: string; libref: string; sourceType?: string };
+
+/** `lib:cas:{server}/{CASLIB}` or `lib:compute:{contextId}/{LIBREF}`. */
+export function libraryKey(l: LibraryRef): string {
+  return l.provider === 'cas' ? `lib:cas:${l.server}/${l.caslib.toUpperCase()}` : `lib:compute:${l.contextId}/${l.libref.toUpperCase()}`;
+}
+
+export const libraryName = (l: LibraryRef): string => (l.provider === 'cas' ? l.caslib : l.libref);
+
+/** `cas-shared-default › CASUSER`. */
+export function libraryPath(l: LibraryRef): string {
+  return l.provider === 'cas' ? `${l.server} › ${l.caslib}` : `${l.contextName} › ${l.libref}`;
+}
+
+/** A table of a library. */
+export function tableIn(l: LibraryRef, name: string): TableRef {
+  return l.provider === 'cas'
+    ? { provider: 'cas', server: l.server, caslib: l.caslib, name }
+    : { provider: 'compute', contextId: l.contextId, contextName: l.contextName, libref: l.libref, name };
+}

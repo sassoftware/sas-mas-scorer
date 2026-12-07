@@ -250,6 +250,28 @@ export async function casRows(
   return (fetch?.rows ?? []).map((row) => row.map((v) => (v === null || v === undefined ? '' : String(v).trim())));
 }
 
+/** The same rows unformatted, as stored: numbers as numbers, missing as null. */
+export async function casRawRows(
+  server: string,
+  caslib: string,
+  name: string,
+  opts: { start: number; limit: number; where?: string; sort?: readonly SortKey[]; vars: string[] },
+): Promise<Array<Array<string | number | null>>> {
+  const r = await casAction(server, 'table.fetch', {
+    table: { ...tableParam(caslib, name, opts.where), vars: opts.vars },
+    from: opts.start + 1,
+    to: opts.start + opts.limit,
+    maxRows: opts.limit,
+    index: false,
+    format: false,
+    ...(opts.sort && opts.sort.length > 0
+      ? { sortBy: opts.sort.map((s) => ({ name: s.column, order: s.descending ? 'DESCENDING' : 'ASCENDING' })) }
+      : {}),
+  });
+  const fetch: CasResultTable | undefined = r?.results?.Fetch;
+  return (fetch?.rows ?? []).map((row) => row.map((v) => (v === undefined ? null : (v as string | number | null))));
+}
+
 /**
  * Loads a table that is only saved in its caslib into the viewer's session
  * (session scope: no one else sees it, nothing is promoted). Ends with the

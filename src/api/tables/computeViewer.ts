@@ -236,8 +236,18 @@ interface ComputeColumnItem {
   type?: string;
   length?: number;
   label?: string;
-  format?: { name?: string } | string;
+  format?: { name?: string; width?: number; precision?: number; formatString?: string } | string;
   index?: number;
+}
+
+/** A format as SAS writes it (DOLLAR12.2), whether the API gives it as text or in parts. */
+function formatText(f: ComputeColumnItem['format']): string | undefined {
+  if (!f) return undefined;
+  if (typeof f === 'string') return f || undefined;
+  if (f.formatString) return f.formatString;
+  if (!f.name) return undefined;
+  if (/[\d.]$/.test(f.name)) return f.name;
+  return `${f.name}${f.width ? f.width : ''}.${f.precision ? f.precision : ''}`;
 }
 
 export function computeColumns(libref: string, table: string): Promise<GridColumn[]> {
@@ -253,7 +263,7 @@ export function computeColumns(libref: string, table: string): Promise<GridColum
         kind: String(c.type ?? '').toUpperCase() === 'CHAR' ? 'char' : 'num',
         length: c.length,
         label: c.label || undefined,
-        format: typeof c.format === 'string' ? c.format || undefined : c.format?.name,
+        format: formatText(c.format),
       }));
   });
 }
@@ -368,15 +378,34 @@ export async function computeRows(
   table: string,
   opts: { start: number; limit: number; where: string; sort: readonly SortKey[] },
 ): Promise<string[][]> {
+  const cells = await computeCells(libref, table, opts, true);
+  return cells.map((row) => row.map((v) => (v === null || v === undefined ? '' : String(v).trim())));
+}
+
+/** The same rows unformatted, as stored: numbers as numbers, missing as null. */
+export async function computeRawRows(
+  libref: string,
+  table: string,
+  opts: { start: number; limit: number; where: string; sort: readonly SortKey[] },
+): Promise<Array<Array<string | number | null>>> {
+  const cells = await computeCells(libref, table, opts, false);
+  return cells.map((row) => row.map((v) => (v === undefined ? null : (v as string | number | null))));
+}
+
+async function computeCells(
+  libref: string,
+  table: string,
+  opts: { start: number; limit: number; where: string; sort: readonly SortKey[] },
+  format: boolean,
+): Promise<unknown[][]> {
   const plain = !opts.where && opts.sort.length === 0;
   const target = plain ? { lib: libref, table } : { lib: 'WORK', table: (await viewFor(libref, table, opts.where, opts.sort)).name };
   return run(async (sid) => {
     const r = await sasViyaClient.get(`${dataPath(sid, target.lib, target.table)}/rows`, {
-      params: { start: opts.start, limit: opts.limit, format: true },
+      params: { start: opts.start, limit: opts.limit, format },
       headers: { Accept: 'application/json' },
     });
-    const items = (r.data?.items ?? []) as Array<{ cells: unknown[] }>;
-    return items.map((i) => i.cells.map((v) => (v === null || v === undefined ? '' : String(v).trim())));
+    return ((r.data?.items ?? []) as Array<{ cells: unknown[] }>).map((i) => i.cells);
   });
 }
 

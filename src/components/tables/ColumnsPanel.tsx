@@ -17,6 +17,7 @@ import { copyCells, type Cell } from '../../utils/tables/clipboard';
 import { registerViewCache } from '../../utils/viewCaches';
 import { formatPct, formatStat } from './format';
 import { CodeModal } from './CodeModal';
+import { TermChip } from './GlossaryTerm';
 
 const profiles = new Map<string, TableProfile>();
 registerViewCache('tablesProfiles', () => profiles.clear());
@@ -170,7 +171,7 @@ export const ColumnsPanel: React.FC<Props> = ({ table, columns, where, governanc
                   <td className="tcols__num">{formatStat(p?.mean)}</td>
                   <td>
                     {(cat?.terms ?? []).map((t) => (
-                      <span key={t.relId} className="tables-chip tables-chip--term" title={t.description}>{t.name}</span>
+                      <TermChip key={t.relId} term={t} />
                     ))}
                     {(cat?.notes.length ?? 0) > 0 && (
                       <span className="tables-chip tables-chip--muted" title={cat!.notes.map((n) => n.contents).join('\n\n')}>

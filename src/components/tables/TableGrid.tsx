@@ -7,9 +7,13 @@
  * from the server just before the scroll reaches them, keeping a bounded set
  * of blocks in memory. The scrollbar and Ctrl+End jump straight to any row.
  *
- * Selection works like a spreadsheet (click and drag, Shift+click,
- * Shift+arrows, Ctrl+A, Ctrl+Space for a column, Shift+Space for a row) and
- * Ctrl+C copies it as tab-separated text plus an HTML table.
+ * Selection works like a spreadsheet: click and drag, Shift+click to extend,
+ * Ctrl+click (Cmd+click) and Ctrl+drag to add more cells or ranges, Ctrl+click
+ * a row number or column header to add the row or column, Shift+arrows,
+ * Ctrl+A, Ctrl+Space for a column, Shift+Space for a row. Ctrl+C copies it as
+ * tab-separated text plus an HTML table; ranges that do not line up are
+ * copied as the rows and columns they cover, with the cells between them
+ * left empty.
  *
  * ARIA grid: the grid holds the focus and names the active cell with
  * aria-activedescendant; aria-rowcount gives the full row count.
@@ -17,11 +21,12 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MenuButton, type MenuItem } from '../common/MenuButton';
-import { FIRST_BLOCK, type RowQuery, type TableReader } from '../../api/tables/tableReader';
+import { FIRST_BLOCK, type RawRow, type RowQuery, type TableReader } from '../../api/tables/tableReader';
 import type { GridColumn, QuickFilter, SortKey } from '../../utils/tables/where';
 import { nextSort } from '../../utils/tables/where';
 import { copyCells, toCsv, toMarkdown } from '../../utils/tables/clipboard';
 import { copyText } from '../../utils/apiErrors';
+import { buildDataStep } from '../../utils/tables/dataStep';
 
 export const BLOCK = FIRST_BLOCK;
 const ROW_H = 28;
@@ -32,6 +37,8 @@ const MAX_PX = 8_000_000;
 const MAX_BLOCKS = 40;
 /** Most rows one copy fetches. */
 export const COPY_CAP = 50_000;
+/** Rows per request when unformatted rows are read for a DATA step. */
+const RAW_CHUNK = 2000;
 
 export interface Selection {
   r0: number;
@@ -51,13 +58,38 @@ interface Props {
   onSort: (sort: SortKey[]) => void;
   onQuickFilter: (f: QuickFilter) => void;
   onStatus: (text: string) => void;
-  onSelection?: (sel: Selection | null, rowCount: number) => void;
+  /** Rows and columns the selection covers (a single cell: 1 and 1). */
+  onSelection?: (rows: number, cols: number) => void;
   /** Bumped by the toolbar's Copy button. */
   copyRequest?: number;
-  /** How the next copy is written: cells for Excel and Teams (default), CSV or Markdown text. */
-  copyAs?: 'cells' | 'csv' | 'markdown';
+  /** How the next copy is written: cells for Excel and Teams (default), CSV or Markdown text, or a SAS DATA step. */
+  copyAs?: CopyFormat;
+  /** For a DATA step copy: the table it creates, where the rows come from, and whether to take every row and column. */
+  dataStep?: { target: string; source: string; whole: boolean };
   /** Opens the statistics of a column. */
   onColumnStats?: (c: GridColumn) => void;
+}
+
+export type CopyFormat = 'cells' | 'csv' | 'markdown' | 'datastep';
+
+/** Sorted, merged row intervals of the ranges. */
+function rowIntervals(ranges: readonly Selection[]): Array<[number, number]> {
+  const sorted = ranges.map((s) => [s.r0, s.r1] as [number, number]).sort((a, b) => a[0] - b[0]);
+  const out: Array<[number, number]> = [];
+  for (const [a, b] of sorted) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+
+/** Rows and columns the ranges cover. */
+export function coverage(ranges: readonly Selection[]): { rows: number; cols: number[] } {
+  const rows = rowIntervals(ranges).reduce((n, [a, b]) => n + b - a + 1, 0);
+  const cols = new Set<number>();
+  for (const s of ranges) for (let c = s.c0; c <= s.c1; c += 1) cols.add(c);
+  return { rows, cols: [...cols].sort((a, b) => a - b) };
 }
 
 const colWidth = (c: GridColumn, showLabel: boolean) => {
@@ -67,7 +99,7 @@ const colWidth = (c: GridColumn, showLabel: boolean) => {
 };
 
 export const TableGrid: React.FC<Props> = ({
-  gridId, reader, columns, query, total, showLabels, onSort, onQuickFilter, onStatus, onSelection, copyRequest, copyAs = 'cells', onColumnStats,
+  gridId, reader, columns, query, total, showLabels, onSort, onQuickFilter, onStatus, onSelection, copyRequest, copyAs = 'cells', dataStep, onColumnStats,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -79,6 +111,8 @@ export const TableGrid: React.FC<Props> = ({
   const [widths, setWidths] = useState<number[]>(() => columns.map((c) => colWidth(c, showLabels)));
   const [active, setActive] = useState({ r: 0, c: 0 });
   const [anchor, setAnchor] = useState<{ r: number; c: number } | null>(null);
+  /** Ranges added before the current one with Ctrl+click. */
+  const [ranges, setRanges] = useState<Selection[]>([]);
   const dragging = useRef(false);
 
   useEffect(() => setWidths(columns.map((c) => colWidth(c, showLabels))), [columns, showLabels]);
@@ -92,6 +126,7 @@ export const TableGrid: React.FC<Props> = ({
     setFailed(null);
     setActive({ r: 0, c: 0 });
     setAnchor(null);
+    setRanges([]);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
     setScrollTop(0);
   }, [queryKey, reader]);
@@ -178,8 +213,14 @@ export const TableGrid: React.FC<Props> = ({
         : null,
     [anchor, active],
   );
-  const selRows = sel ? sel.r1 - sel.r0 + 1 : 0;
-  useEffect(() => onSelection?.(sel, selRows), [sel?.r0, sel?.r1, sel?.c0, sel?.c1]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Every selected range: those added with Ctrl+click and the current one
+  // (the active cell counts once other ranges are added).
+  const allSel = useMemo<Selection[]>(() => {
+    const current = sel ?? (ranges.length ? { r0: active.r, r1: active.r, c0: active.c, c1: active.c } : null);
+    return current ? [...ranges, current] : ranges;
+  }, [ranges, sel, active]);
+  const cover = useMemo(() => coverage(allSel.length ? allSel : [{ r0: active.r, r1: active.r, c0: active.c, c1: active.c }]), [allSel, active]);
+  useEffect(() => onSelection?.(cover.rows, cover.cols.length), [cover]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const lefts = useMemo(() => {
     const out: number[] = [];
@@ -208,51 +249,89 @@ export const TableGrid: React.FC<Props> = ({
     const rr = Math.max(0, Math.min(Math.max(0, rowCount - 1), r));
     const cc = Math.max(0, Math.min(columns.length - 1, c));
     if (extend) setAnchor((a) => a ?? active);
-    else setAnchor(null);
+    else {
+      setAnchor(null);
+      setRanges([]);
+    }
     setActive({ r: rr, c: cc });
     reveal(rr, cc);
   };
 
-  /** Rows of the selection, fetched where not in memory (at most COPY_CAP). */
-  const selectionRows = useCallback(async (s: Selection): Promise<{ rows: string[][]; capped: boolean }> => {
-    const r1 = Math.min(s.r1, s.r0 + COPY_CAP - 1);
-    const out: string[][] = [];
+  /**
+   * The cells of the ranges: the rows and columns they cover, in grid order,
+   * with cells outside every range left empty. Formatted rows come from the
+   * blocks in memory (others are fetched); unformatted ones are read anew.
+   * At most COPY_CAP rows.
+   */
+  const gatherCells = useCallback(async (sels: readonly Selection[], raw: boolean): Promise<{ rows: RawRow[]; cols: number[]; capped: boolean }> => {
+    const { cols } = coverage(sels);
+    const covered = (r: number, c: number) => sels.length === 1 || sels.some((s) => r >= s.r0 && r <= s.r1 && c >= s.c0 && c <= s.c1);
+    const out: RawRow[] = [];
+    let capped = false;
     const extra = new Map<number, string[][]>();
-    for (let b = Math.floor(s.r0 / BLOCK); b <= Math.floor(r1 / BLOCK); b += 1) {
-      if (!blocks.has(b)) extra.set(b, await reader.rows(query, b * BLOCK, BLOCK, columns));
+    for (const [a, b0] of rowIntervals(sels)) {
+      if (out.length >= COPY_CAP) {
+        capped = true;
+        break;
+      }
+      const b = Math.min(b0, a + (COPY_CAP - out.length) - 1);
+      if (b < b0) capped = true;
+      if (raw) {
+        for (let start = a; start <= b; start += RAW_CHUNK) {
+          const n = Math.min(RAW_CHUNK, b - start + 1);
+          const chunk = await reader.rawRows(query, start, n, columns);
+          chunk.forEach((row, k) => out.push(cols.map((c) => (covered(start + k, c) ? row[c] ?? null : null))));
+          if (chunk.length < n) return { rows: out, cols, capped: false };
+        }
+      } else {
+        for (let blk = Math.floor(a / BLOCK); blk <= Math.floor(b / BLOCK); blk += 1) {
+          if (!blocks.has(blk) && !extra.has(blk)) extra.set(blk, await reader.rows(query, blk * BLOCK, BLOCK, columns));
+        }
+        for (let r = a; r <= b; r += 1) {
+          const row = (blocks.get(Math.floor(r / BLOCK)) ?? extra.get(Math.floor(r / BLOCK)))?.[r % BLOCK];
+          if (!row) break;
+          out.push(cols.map((c) => (covered(r, c) ? row[c] : '')));
+        }
+      }
     }
-    for (let r = s.r0; r <= r1; r += 1) {
-      const b = Math.floor(r / BLOCK);
-      const row = (blocks.get(b) ?? extra.get(b))?.[r % BLOCK];
-      if (!row) break;
-      out.push(row.slice(s.c0, s.c1 + 1));
-    }
-    return { rows: out, capped: r1 < s.r1 };
+    return { rows: out, cols, capped };
   }, [blocks, reader, query, columns]);
 
   const copySelection = useCallback(async () => {
-    const s = sel ?? { r0: active.r, r1: active.r, c0: active.c, c1: active.c };
-    const n = s.r1 - s.r0 + 1;
-    if (n > BLOCK) onStatus(`Fetching ${Math.min(n, COPY_CAP).toLocaleString()} rows to copy…`);
+    const whole = copyAs === 'datastep' && dataStep?.whole;
+    const sels: Selection[] = whole
+      ? [{ r0: 0, r1: Math.max(0, (total ?? COPY_CAP) - 1), c0: 0, c1: columns.length - 1 }]
+      : allSel.length ? allSel : [{ r0: active.r, r1: active.r, c0: active.c, c1: active.c }];
+    const n = coverage(sels).rows;
+    if (n > BLOCK || copyAs === 'datastep') onStatus(`Reading ${Math.min(n, COPY_CAP).toLocaleString()} row${n === 1 ? '' : 's'} to copy…`);
     try {
-      const { rows, capped } = await selectionRows(s);
-      const header = columns.slice(s.c0, s.c1 + 1).map((c) => c.name);
+      const { rows, cols, capped } = await gatherCells(sels, copyAs === 'datastep');
+      const header = cols.map((c) => columns[c].name);
+      const what = `${rows.length.toLocaleString()} row${rows.length === 1 ? '' : 's'} × ${header.length} column${header.length === 1 ? '' : 's'}`;
+      const cap = capped ? ` Copies stop at ${COPY_CAP.toLocaleString()} rows; use Download for more.` : '';
+      if (copyAs === 'datastep') {
+        const target = dataStep?.target ?? 'WORK.COPY';
+        const { code, lineBreaks } = buildDataStep(target, cols.map((c) => columns[c]), rows, dataStep?.source ?? 'the table');
+        const ok = await copyText(code);
+        onStatus(
+          ok
+            ? `Copied a DATA step that creates ${target} with ${what}.${lineBreaks ? ` ${lineBreaks} value${lineBreaks === 1 ? '' : 's'} with line breaks got spaces instead.` : ''}${cap}`
+            : 'The clipboard refused the copy.',
+        );
+        return;
+      }
+      const text = rows as string[][];
       const how =
         copyAs === 'cells'
-          ? await copyCells(header, rows)
-          : (await copyText(copyAs === 'csv' ? toCsv(header, rows) : toMarkdown(header, rows))) ? copyAs : 'failed';
-      const what = `${rows.length.toLocaleString()} row${rows.length === 1 ? '' : 's'} × ${header.length} column${header.length === 1 ? '' : 's'}`;
+          ? await copyCells(header, text)
+          : (await copyText(copyAs === 'csv' ? toCsv(header, text) : toMarkdown(header, text))) ? copyAs : 'failed';
       const as =
         how === 'both' ? ' (paste into Excel, Teams, Outlook or Word as a table)' : how === 'csv' ? ' as CSV' : how === 'markdown' ? ' as a Markdown table' : ' as text';
-      onStatus(
-        how === 'failed'
-          ? 'The clipboard refused the copy.'
-          : `Copied ${what}${as}.${capped ? ` Copies stop at ${COPY_CAP.toLocaleString()} rows; use Download for more.` : ''}`,
-      );
+      onStatus(how === 'failed' ? 'The clipboard refused the copy.' : `Copied ${what}${as}.${cap}`);
     } catch (e) {
       onStatus(`The rows could not be fetched: ${(e as Error).message}`);
     }
-  }, [sel, active, columns, selectionRows, onStatus, copyAs]);
+  }, [allSel, active, columns, gatherCells, onStatus, copyAs, dataStep, total]);
 
   useEffect(() => {
     if (copyRequest) void copySelection();
@@ -274,11 +353,13 @@ export const TableGrid: React.FC<Props> = ({
       case 'a':
       case 'A':
         if (!ctrl) return;
+        setRanges([]);
         setAnchor({ r: 0, c: 0 });
         setActive({ r: Math.max(0, rowCount - 1), c: columns.length - 1 });
         onStatus(`Selected all ${rowCount.toLocaleString()}${atLeast ? '+' : ''} rows.`);
         break;
       case ' ':
+        if (ctrl || ext) setRanges([]);
         if (ctrl) {
           setAnchor({ r: 0, c: active.c });
           setActive({ r: Math.max(0, rowCount - 1), c: active.c });
@@ -293,8 +374,9 @@ export const TableGrid: React.FC<Props> = ({
         void copySelection();
         break;
       case 'Escape':
-        if (!anchor) return;
+        if (!anchor && ranges.length === 0) return;
         setAnchor(null);
+        setRanges([]);
         break;
       default:
         return;
@@ -313,6 +395,10 @@ export const TableGrid: React.FC<Props> = ({
     const at = cellAt(e);
     if (!at) return;
     scrollRef.current?.focus({ preventScroll: true });
+    const add = e.ctrlKey || e.metaKey;
+    // Ctrl+click keeps what is selected and starts another range.
+    if (add && !e.shiftKey) setRanges(allSel.length ? allSel : [{ r0: active.r, r1: active.r, c0: active.c, c1: active.c }]);
+    else if (!e.shiftKey) setRanges([]);
     if (at.c < 0) {
       // Row number: the whole row(s).
       setAnchor(e.shiftKey && anchor ? { r: anchor.r, c: 0 } : { r: at.r, c: 0 });
@@ -361,6 +447,14 @@ export const TableGrid: React.FC<Props> = ({
     return i < 0 ? null : { ...query.sort[i], n: i + 1 };
   };
 
+  /** Selects a whole column; `add` keeps what is selected. */
+  const selectColumn = (i: number, add: boolean) => {
+    setRanges(add ? (allSel.length ? allSel : [{ r0: active.r, r1: active.r, c0: active.c, c1: active.c }]) : []);
+    setAnchor({ r: 0, c: i });
+    setActive({ r: Math.max(0, rowCount - 1), c: i });
+    scrollRef.current?.focus({ preventScroll: true });
+  };
+
   const headerMenu = (c: GridColumn): MenuItem[] => [
     ...(onColumnStats ? [{ id: 'stats', label: 'Column statistics', description: 'On the rows the filter keeps', onSelect: () => onColumnStats(c) }] : []),
     { id: 'asc', label: 'Sort ascending', onSelect: () => onSort([{ column: c.name, descending: false }]) },
@@ -374,16 +468,15 @@ export const TableGrid: React.FC<Props> = ({
       onSelect: () => onQuickFilter({ kind: 'equals', column: c.name, value: cell(active.r, columns.indexOf(c)) ?? '', numeric: c.kind === 'num' }),
     },
     {
-      id: 'select', label: 'Select the column', group: 'Select',
-      onSelect: () => {
-        const i = columns.indexOf(c);
-        setAnchor({ r: 0, c: i });
-        setActive({ r: Math.max(0, rowCount - 1), c: i });
-      },
+      id: 'select', label: 'Select the column', group: 'Select', onSelect: () => selectColumn(columns.indexOf(c), false),
+    },
+    {
+      id: 'addcol', label: 'Add the column to the selection', description: 'Ctrl+click the header', group: 'Select',
+      onSelect: () => selectColumn(columns.indexOf(c), true),
     },
   ];
 
-  const inSel = (r: number, c: number) => !!sel && r >= sel.r0 && r <= sel.r1 && c >= sel.c0 && c <= sel.c1;
+  const inSel = (r: number, c: number) => allSel.some((s) => r >= s.r0 && r <= s.r1 && c >= s.c0 && c <= s.c1);
   const cellId = (r: number, c: number) => `${gridId}-r${r}-c${c}`;
 
   const rowsOut: React.ReactNode[] = [];
@@ -467,8 +560,14 @@ export const TableGrid: React.FC<Props> = ({
                 <button
                   type="button"
                   className="tgrid__sort"
-                  onClick={(e) => onSort(nextSort(query.sort, c.name, e.shiftKey))}
-                  title={`${c.name}${c.label ? ` — ${c.label}` : ''}${c.format ? ` (format ${c.format})` : ''}\nClick to sort, Shift+click to add a sort key. Right-click for more.`}
+                  onClick={(e) => {
+                    if (e.ctrlKey || e.metaKey) {
+                      selectColumn(ci, true);
+                      return;
+                    }
+                    onSort(nextSort(query.sort, c.name, e.shiftKey));
+                  }}
+                  title={`${c.name}${c.label ? ` — ${c.label}` : ''}${c.format ? ` (format ${c.format})` : ''}\nClick to sort, Shift+click to add a sort key, Ctrl+click to select the column. Right-click for more.`}
                 >
                   <span className="tgrid__hname">{showLabels && c.label ? c.label : c.name}</span>
                   {s && (
