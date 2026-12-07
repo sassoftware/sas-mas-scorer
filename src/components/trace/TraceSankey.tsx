@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import type { RuleSetBundle } from '../../api/rulesets';
 import type { TraceAggregate } from '../../utils/trace/aggregate';
 import type { TraceBatch } from '../../utils/trace/playerStore';
@@ -37,16 +37,23 @@ interface TraceSankeyProps {
   onSelect: (selection: SankeySelection) => void;
   /** A record being played: its way through the view is drawn. */
   highlight?: SankeyHighlight | null;
+  /** Asks for "Inside a rule set" on this rule set (from a rule set's panel); a new seq asks again. */
+  focus?: { ruleSetId: string; seq: number } | null;
 }
 
 /** The Sankey views of a traced batch, with the choices each one needs. */
-export const TraceSankey: React.FC<TraceSankeyProps> = ({ batch, aggregate, graph, bundles, ruleSets, outcomes, onSelect, highlight }) => {
+export const TraceSankey: React.FC<TraceSankeyProps> = ({ batch, aggregate, graph, bundles, ruleSets, outcomes, onSelect, highlight, focus }) => {
   const id = useId();
   const [view, setView] = useState<View>('rulesets');
   const [outcome, setOutcome] = useState<string | null>(null);
   const [ruleSet, setRuleSet] = useState<string | null>(null);
   const [variable, setVariable] = useState<string | null>(null);
   const [everyStep, setEveryStep] = useState(false);
+  useEffect(() => {
+    if (!focus) return;
+    setView('inside');
+    setRuleSet(focus.ruleSetId);
+  }, [focus]);
 
   const watched = useMemo(() => watchedVariables(aggregate), [aggregate]);
   const shownOutcome = outcome && outcomes.includes(outcome) ? outcome : (outcomes[0] ?? null);

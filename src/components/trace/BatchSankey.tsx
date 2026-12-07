@@ -27,6 +27,8 @@ interface BatchSankeyProps {
   aggregate: TraceAggregate;
   /** The decision revision's graph the records were replayed on. */
   graph: FlowGraph;
+  /** Asks for "Inside a rule set" on this rule set; a new seq asks again. */
+  focus?: { ruleSetId: string; seq: number } | null;
 }
 
 interface Playing {
@@ -38,7 +40,7 @@ interface Playing {
   from: RecordSelection | null;
 }
 
-export const BatchSankey: React.FC<BatchSankeyProps> = ({ batch, aggregate, graph }) => {
+export const BatchSankey: React.FC<BatchSankeyProps> = ({ batch, aggregate, graph, focus = null }) => {
   const { ruleSets, bundles } = useCoverageRuleSets(graph, true);
   const outcomes = useMemo(() => outcomeChoicesOf(batch).map(([name]) => name), [batch]);
   const [selection, setSelection] = useState<RecordSelection | null>(null);
@@ -98,6 +100,7 @@ export const BatchSankey: React.FC<BatchSankeyProps> = ({ batch, aggregate, grap
           outcomes={outcomes}
           onSelect={(s) => setSelection({ kind: 'records', ...s })}
           highlight={highlight}
+          focus={focus}
         />
         <p className="trace-pop__hint">
           Select a node or a link to list its rows, and play one from the list to follow it through the view.

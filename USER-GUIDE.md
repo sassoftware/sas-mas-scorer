@@ -456,6 +456,15 @@ Sorting, filtering and selection apply to the whole result set, not just the vis
 
 **View: Table, Paths on the decision or Sankey:** a traced batch's results can be shown three ways, all on the Execute page, picked with the **View** switch above the table. **Paths on the decision** puts the decision revision the rows ran on where the table was, with every row drawn on it as on the flow page (see [Flow of Records](#flow-of-records)) and the summary, outcomes, distinct paths, funnel and rule coverage under it. Select a node or a link to list its rows and play one; the player steps it through the diagram, with previous and next row. **Sankey** puts the Sankey views (see [Flow of Records](#flow-of-records)) where the table was. Select a node or a link to list its rows, or **Play a row…** to pick from all of them; playing a row steps it through the view with the same player as on the flow, its way drawn strong up to the step the player is at and lighter ahead, the node it is at ringed and tagged *Now*, and everything else faded. Previous and next row move through the list it was played from. **Table** brings the table back.
 
+**Inside a rule set:** on **Paths on the decision** (and on the **Path on the decision** card of a single run), select a rule set node to open a panel under the diagram with its rules, in the order of the rule set version the decision uses:
+- the rules are framed as their IF / ELSE IF chains (at most one rule of a chain fires); an OR rule is listed under the rule it belongs to, and the rules that only write trace rows are left out;
+- for a batch, how many rows reached the step, how many have the rule set's row in their trace, and for how many no rule fired; each rule shows how many of those rows it fired for, with a bar, and **Never fired** when none did. Select the count to list those rows; **List these rows** lists every row at the step;
+- while a row (or the single run) is played, the rules it fired are marked **✓ Fired**, in firing order, with the reason and value the trace wrote, the others **Did not fire**, and the watched values after the step are listed. **Follow the player** (on by default) moves the panel to each rule set step the player reaches;
+- **Conditions and actions** under each rule shows them as the rule set version has them;
+- **Show the chains as a Sankey** opens the Sankey view **Inside a rule set** on the same rule set.
+
+What fired comes from the trace; the order, the chains and the conditions and actions are the rule set's metadata. *Did not fire* means the trace has no row for the rule: its conditions were not met, or it was not reached; the trace does not say which, and neither does the panel. A rule the trace names that this version does not have is listed in a note. Selecting any other node works as before.
+
 If an output value is a datagrid, the cell shows a **DataGrid(rows × columns)** link instead of the raw structure — click it to open the grid in a modal viewer with sticky headers, paging at 200 rows, and a **Copy JSON** button.
 
 **Actions:**

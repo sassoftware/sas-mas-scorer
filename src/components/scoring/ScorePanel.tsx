@@ -1894,14 +1894,21 @@ title;`;
               <BatchResults
                 results={batchRuns.batch.results}
                 trace={fileTrace}
-                renderPaths={fileBatchHere ? (play, backToTable) => (
+                renderPaths={fileBatchHere ? (play, backToTable, openInsideSankey) => (
                   <Suspense fallback={<Loading size="small" message="Loading the diagram…" />}>
-                    <TraceWorkbench sourceURI={fileBatchHere.sourceURI} batch={fileBatchHere} bare playRequest={play} onBackToTable={backToTable} />
+                    <TraceWorkbench
+                      sourceURI={fileBatchHere.sourceURI}
+                      batch={fileBatchHere}
+                      bare
+                      playRequest={play}
+                      onBackToTable={backToTable}
+                      onOpenInsideSankey={openInsideSankey}
+                    />
                   </Suspense>
                 ) : undefined}
-                sankey={fileBatchHere && fileTrace.aggregate && fileTrace.graph ? (
+                renderSankey={fileBatchHere && fileTrace.aggregate && fileTrace.graph ? (focus) => (
                   <Suspense fallback={<Loading size="small" message="Loading the Sankey…" />}>
-                    <BatchSankey batch={fileBatchHere} aggregate={fileTrace.aggregate} graph={fileTrace.graph} />
+                    <BatchSankey batch={fileBatchHere} aggregate={fileTrace.aggregate!} graph={fileTrace.graph!} focus={focus} />
                   </Suspense>
                 ) : undefined}
                 parameters={step.outputs ?? []}
@@ -1948,14 +1955,21 @@ title;`;
               <BatchResults
                 results={batchRuns.casTable.results}
                 trace={casTrace}
-                renderPaths={casBatchHere ? (play, backToTable) => (
+                renderPaths={casBatchHere ? (play, backToTable, openInsideSankey) => (
                   <Suspense fallback={<Loading size="small" message="Loading the diagram…" />}>
-                    <TraceWorkbench sourceURI={casBatchHere.sourceURI} batch={casBatchHere} bare playRequest={play} onBackToTable={backToTable} />
+                    <TraceWorkbench
+                      sourceURI={casBatchHere.sourceURI}
+                      batch={casBatchHere}
+                      bare
+                      playRequest={play}
+                      onBackToTable={backToTable}
+                      onOpenInsideSankey={openInsideSankey}
+                    />
                   </Suspense>
                 ) : undefined}
-                sankey={casBatchHere && casTrace.aggregate && casTrace.graph ? (
+                renderSankey={casBatchHere && casTrace.aggregate && casTrace.graph ? (focus) => (
                   <Suspense fallback={<Loading size="small" message="Loading the Sankey…" />}>
-                    <BatchSankey batch={casBatchHere} aggregate={casTrace.aggregate} graph={casTrace.graph} />
+                    <BatchSankey batch={casBatchHere} aggregate={casTrace.aggregate!} graph={casTrace.graph!} focus={focus} />
                   </Suspense>
                 ) : undefined}
                 parameters={step.outputs ?? []}

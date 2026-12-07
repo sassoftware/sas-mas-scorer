@@ -1506,3 +1506,171 @@
     order: -1;
   }
 }
+
+/* ---- Rule set panel on the paths ---- */
+
+.rs-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-md);
+  background: var(--sas-white);
+}
+
+.rs-panel__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rs-panel__title {
+  margin: 0;
+  font-size: var(--font-size-lg);
+}
+
+.rs-panel__title:focus-visible {
+  outline: 2px solid var(--sas-blue-primary);
+  outline-offset: 2px;
+}
+
+.rs-panel__spacer {
+  flex: 1;
+}
+
+.rs-panel__follow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-size-sm);
+}
+
+.rs-panel__summary,
+.rs-panel__played {
+  margin: 0;
+}
+
+.rs-panel__played {
+  padding: var(--space-2) var(--space-3);
+  background: var(--sas-gray-50);
+  border-left: 3px solid var(--sas-blue-primary);
+}
+
+.rs-panel__chains,
+.rs-panel__rules {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* An IF / ELSE IF chain: its rules framed together, with what that means in words. */
+.rs-panel__chain--multi {
+  padding: var(--space-2);
+  border: 1px dashed var(--sas-gray-300);
+  border-radius: var(--radius-md);
+}
+
+.rs-panel__chain-title {
+  display: block;
+  margin-bottom: var(--space-2);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--sas-gray-700);
+}
+
+.rs-panel__rule {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-sm);
+}
+
+/* Fired for the played row: a thicker green edge and the "✓ Fired" badge, never colour alone. */
+.rs-panel__rule--fired {
+  border-left: 4px solid var(--sas-success-dark);
+}
+
+.rs-panel__rule-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rs-panel__keyword {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--sas-gray-700);
+}
+
+.rs-panel__rule-name {
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.rs-panel__not {
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.rs-panel__reason {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-sm);
+}
+
+.rs-panel__count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  font-size: var(--font-size-sm);
+}
+
+.rs-panel__bar {
+  display: inline-block;
+  width: 120px;
+  height: 8px;
+  background: var(--sas-gray-100);
+  border: 1px solid var(--sas-gray-300);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.rs-panel__bar span {
+  display: block;
+  height: 100%;
+  background: var(--sas-blue-primary);
+}
+
+.rs-panel__logic {
+  margin-top: var(--space-1);
+  font-size: var(--font-size-sm);
+}
+
+.rs-panel__logic summary {
+  cursor: pointer;
+  color: var(--sas-gray-700);
+}
+
+.rs-panel__line {
+  font-family: var(--font-family-mono);
+  overflow-wrap: anywhere;
+}
+
+.rs-panel__lead {
+  font-family: var(--font-family-primary);
+  font-weight: var(--font-weight-semibold);
+  color: var(--sas-gray-700);
+}
+
+.rs-panel__foot {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}

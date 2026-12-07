@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { Button } from '../common';
 import type { RuleSetBundle } from '../../api/rulesets';
 import type { TraceAggregate } from '../../utils/trace/aggregate';
@@ -45,6 +45,8 @@ interface TracePopulationProps {
   onJumpToNode: (nodeId: string) => void;
   /** Leaves out the Sankey tab, where the Sankey is a view of its own (the batch results). */
   hideSankey?: boolean;
+  /** Asks for the Sankey tab on "Inside a rule set" for this rule set; a new seq asks again. */
+  sankeyFocus?: { ruleSetId: string; seq: number } | null;
 }
 
 const pct = (n: number, total: number): string =>
@@ -85,11 +87,16 @@ const TABS: Array<{ id: PopulationTab; label: string }> = [
  * A batch's traced records at a glance: how many, the outcome counts, the
  * distinct paths and the rules that fired. Every count opens its records.
  */
-export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggregate, graph, bundles, ruleSets, revision, onShowRecords, onJumpToNode, hideSankey = false }) => {
+export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggregate, graph, bundles, ruleSets, revision, onShowRecords, onJumpToNode, hideSankey = false, sankeyFocus = null }) => {
   const tabs = hideSankey ? TABS.filter((t) => t.id !== 'sankey') : TABS;
   const outcomeId = useId();
   const tabsId = useId();
   const [tab, setTab] = useState<PopulationTab>('summary');
+  useEffect(() => {
+    if (!sankeyFocus || hideSankey) return;
+    setTab('sankey');
+    document.getElementById(`${tabsId}-sankey`)?.focus();
+  }, [sankeyFocus, hideSankey, tabsId]);
   const total = aggregate.total;
   const failed = batch.records.filter((r) => !r.outputs).length;
 
@@ -162,6 +169,7 @@ export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggrega
             ruleSets={ruleSets}
             outcomes={outcomeNames}
             onSelect={pick}
+            focus={sankeyFocus}
           />
         )}
         {tab === 'funnel' && (

@@ -55,12 +55,17 @@ interface BatchResultsProps {
    * play a row (by index into `results`); a new `seq` plays it again.
    * `backToTable` returns to the table, at the row last played.
    */
-  renderPaths?: (play: PlayRequest | null, backToTable: (record: number) => void) => React.ReactNode;
+  renderPaths?: (
+    play: PlayRequest | null,
+    backToTable: (record: number) => void,
+    openInsideSankey: (ruleSetId: string) => void,
+  ) => React.ReactNode;
   /**
    * The traced rows as a Sankey, with records played through it: shown in
-   * place of the table when the Sankey view is picked.
+   * place of the table when the Sankey view is picked. `focus` asks for the
+   * view "Inside a rule set" on a rule set (from its panel on the paths).
    */
-  sankey?: React.ReactNode;
+  renderSankey?: (focus: { ruleSetId: string; seq: number } | null) => React.ReactNode;
 }
 
 /**
@@ -233,7 +238,7 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
   retryOutcome,
   trace,
   renderPaths,
-  sankey,
+  renderSankey,
 }) => {
   const traced = !!trace?.traced;
   const [shownAs, setShownAs] = useState<ResultsView>('table');
@@ -241,12 +246,20 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
   const views: [ResultsView, string][] = [
     ['table', 'Table'],
     ...(traced && renderPaths ? [['paths', 'Paths on the decision'] as [ResultsView, string]] : []),
-    ...(sankey ? [['sankey', 'Sankey'] as [ResultsView, string]] : []),
+    ...(renderSankey ? [['sankey', 'Sankey'] as [ResultsView, string]] : []),
   ];
   const shown: ResultsView = views.some(([id]) => id === shownAs) ? shownAs : 'table';
+  const [sankeyFocus, setSankeyFocus] = useState<{ ruleSetId: string; seq: number } | null>(null);
   const showView = (view: ResultsView) => {
     setPlayRequest(null);
+    setSankeyFocus(null);
     setShownAs(view);
+  };
+  // A rule set's panel on the paths asks for its chains as a Sankey.
+  const openInsideSankey = (ruleSetId: string) => {
+    setPlayRequest(null);
+    setSankeyFocus(prev => ({ ruleSetId, seq: (prev?.seq ?? 0) + 1 }));
+    setShownAs('sankey');
   };
   // Replay leaves the table for the paths on the decision, playing that row.
   const replayRow = (index: number, list?: number[]) => {
@@ -862,7 +875,7 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
           </p>
         )}
 
-        {shown === 'sankey' ? sankey : shown === 'paths' && renderPaths ? renderPaths(playRequest, backToTable) : (
+        {shown === 'sankey' && renderSankey ? renderSankey(sankeyFocus) : shown === 'paths' && renderPaths ? renderPaths(playRequest, backToTable, openInsideSankey) : (
         <>
         {/* Filter by status */}
         <div className="batch-results__toolbar">

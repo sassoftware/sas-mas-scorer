@@ -26,6 +26,7 @@ import TracePlayer from './TracePlayer';
 import TracePopulation, { type RecordSelection } from './TracePopulation';
 import RecordsDialog from './RecordsDialog';
 import TraceScenarioSave from './TraceScenarioSave';
+import RuleSetPanel, { type RuleSetVisit } from './RuleSetPanel';
 import { useCoverageRuleSets, useTracePlayback } from './useTraceViews';
 
 export interface TraceWorkbenchProps {
@@ -52,13 +53,15 @@ export interface TraceWorkbenchProps {
   onBackToTable?: (record: number) => void;
   /** A single run: move the player to this node's step; a new seq moves it again. */
   stepRequest?: { nodeId: string; seq: number } | null;
+  /** Opens the Sankey view "Inside a rule set" on a rule set, where the Sankey is a view of its own (bare). */
+  onOpenInsideSankey?: (ruleSetId: string) => void;
 }
 
 type Load = { state: 'loading' } | { state: 'done'; trace: TraceFlow } | { state: 'failed'; message: string };
 
 const NO_REFS: ReadonlySet<string> = new Set();
 
-export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, batch, onOpenFlowPage, bare = false, playRequest = null, onBackToTable, stepRequest = null }) => {
+export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, batch, onOpenFlowPage, bare = false, playRequest = null, onBackToTable, stepRequest = null, onOpenInsideSankey }) => {
   const bodyId = useId();
   const [open, setOpen] = useState(true);
   const [load, setLoad] = useState<Load>({ state: 'loading' });
@@ -188,16 +191,58 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
   }, [playing, onBackToTable]);
   const closeLabel = playing?.fromTable && onBackToTable ? 'Back to the table' : playing?.from ? 'Back to the list' : 'Stop playing';
 
-  // A batch: a node opens its records. A run: the player moves to that node.
+  /* ---- Rule set panel ---- */
+
+  // The rule set step a node stands for, when it is one (trace steps left out).
+  const ruleSetNode = useCallback((nodeId: string) => {
+    const n = flowGraph?.nodes.find((x) => x.id === nodeId);
+    const rs = n && n.data.nodeType === 'ruleset' && !isMarkerNode(n.data) ? n.data.step?.ruleset : null;
+    return n && rs ? { nodeId, label: n.data.label, ruleSetId: rs.id, versionId: rs.versionId ?? null } : null;
+  }, [flowGraph]);
+  const [panel, setPanel] = useState<{ nodeId: string; focusSeq: number } | null>(null);
+  const [followPlayer, setFollowPlayer] = useState(true);
+  const [sankeyFocus, setSankeyFocus] = useState<{ ruleSetId: string; seq: number } | null>(null);
+  useEffect(() => { setPanel(null); }, [batch, run]);
+  // While following, the panel shows the rule set step the player is at.
+  const panelNodeId = panel
+    ? (followPlayer && frame && ruleSetNode(frame.nodeId) ? frame.nodeId : panel.nodeId)
+    : null;
+  const panelInfo = panelNodeId ? ruleSetNode(panelNodeId) : null;
+  const panelPlayed = useMemo(() => {
+    if (!panelNodeId || !replayResult || !activeRun) return null;
+    const visits: RuleSetVisit[] = replayResult.steps
+      .filter((st) => st.nodeId === panelNodeId)
+      .map((st) => ({ traced: !!st.ruleset?.row, rules: st.ruleset?.rules ?? [], values: st.values }));
+    const rec = playing && batch ? batch.records[playing.list[playing.pos]] : null;
+    return { label: rec ? `Row ${rec.row}` : 'This run', visits };
+  }, [panelNodeId, replayResult, activeRun, playing, batch]);
+  const openPanel = useCallback((nodeId: string) => {
+    setPanel((prev) => ({ nodeId, focusSeq: (prev?.focusSeq ?? 0) + 1 }));
+  }, []);
+  const openInside = useCallback((ruleSetId: string) => {
+    if (onOpenInsideSankey) onOpenInsideSankey(ruleSetId);
+    else setSankeyFocus((prev) => ({ ruleSetId, seq: (prev?.seq ?? 0) + 1 }));
+  }, [onOpenInsideSankey]);
+
+  // A rule set node opens its panel (and moves a played run there). Another
+  // node: a batch lists its records; a run moves the player to it.
   const handleNodeSelect = useCallback((_data: SidNodeData, nodeId: string, via: SelectVia) => {
     if (via !== 'pointer' && via !== 'keyboard') return;
+    if (ruleSetNode(nodeId)) {
+      openPanel(nodeId);
+      if (!population) {
+        const at = frames.findIndex((f) => f.nodeId === nodeId);
+        if (at >= 0) setPlayIndex(at);
+      }
+      return;
+    }
     if (population) {
       setRecordsSelection({ kind: 'node', nodeId });
       return;
     }
     const at = frames.findIndex((f) => f.nodeId === nodeId);
     if (at >= 0) setPlayIndex(at);
-  }, [population, frames]);
+  }, [population, frames, ruleSetNode, openPanel]);
 
   const playingRecord = playing && batch ? batch.records[playing.list[playing.pos]] : null;
   const revision = trace ? `${trace.flow.majorRevision}.${trace.flow.minorRevision}` : '';
@@ -215,8 +260,8 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
           <p className="trace-bench__note">
             Revision {revision} of {trace.flow.name}: the one {batch ? 'these rows' : 'this run'} ran on.{' '}
             {batch
-              ? 'Select a node or a link to list its rows, and play one from the list.'
-              : 'Step through the path with the player, or select a node on it.'}
+              ? 'Select a node or a link to list its rows, and play one from the list; select a rule set to see its rules.'
+              : 'Step through the path with the player, or select a node on it; select a rule set to see its rules.'}
             {traceStepCount > 0 && ' The steps Add tracing put in are hidden unless Show trace steps is on.'}
           </p>
           {open && (
@@ -263,6 +308,19 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
               />
             </div>
           )}
+          {panelInfo && (
+            <RuleSetPanel
+              {...panelInfo}
+              aggregate={batch ? aggregate : null}
+              played={panelPlayed}
+              focusSeq={panel?.focusSeq}
+              follow={followPlayer}
+              onFollow={setFollowPlayer}
+              onShowRecords={batch && aggregate ? setRecordsSelection : undefined}
+              onOpenInside={batch && aggregate ? openInside : undefined}
+              onClose={() => setPanel(null)}
+            />
+          )}
           {batch && aggregate && flowGraph && (
             <div hidden={!!playing}>
               <TracePopulation
@@ -275,6 +333,7 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
                 onShowRecords={setRecordsSelection}
                 onJumpToNode={reveal}
                 hideSankey={bare}
+                sankeyFocus={sankeyFocus}
               />
             </div>
           )}
