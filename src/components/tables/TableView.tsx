@@ -1,0 +1,366 @@
+// Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * One open table on the Tables page: what it is, its rows (filter, search,
+ * sort, select, copy) and the CSV download. A CAS table that is only saved
+ * in its caslib can be loaded into the page's own CAS session (asked first;
+ * nothing is promoted, no one else sees it).
+ */
+
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Alert, Button, Loading, Modal, ProgressBar } from '../common';
+import { readerFor, type RowQuery } from '../../api/tables/tableReader';
+import { casLoadForViewer } from '../../api/tables/casViewer';
+import type { TableRef } from '../../utils/tables/tableKey';
+import { tablePath } from '../../utils/tables/tableKey';
+import { andWhere, quickFilterTerm, searchTerm, type GridColumn, type QuickFilter, type SortKey } from '../../utils/tables/where';
+import { toCsv } from '../../utils/tables/clipboard';
+import { saveTextFile } from '../../utils/download';
+import { formatBytes } from './format';
+import { ProviderBadge, SourceTypeIcon } from './tableIcons';
+import { TableGrid } from './TableGrid';
+import type { TableMeta } from './SourceTree';
+
+interface Props {
+  table: TableRef;
+  meta: TableMeta;
+  displayName: string;
+}
+
+const DOWNLOAD_CHUNK = 2000;
+/** Byte order mark, so Excel reads the CSV as UTF-8. */
+const BOM = String.fromCharCode(0xfeff);
+const DOWNLOAD_CAPS = [10_000, 100_000, 1_000_000];
+
+export const TableView: React.FC<Props> = ({ table, meta, displayName }) => {
+  const gridId = useId().replace(/:/g, '');
+  const reader = useMemo(() => readerFor(table), [table]);
+  const [loaded, setLoaded] = useState(meta.loaded);
+  const [columns, setColumns] = useState<GridColumn[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+  const [filterDraft, setFilterDraft] = useState('');
+  const [search, setSearch] = useState('');
+  const [searchDraft, setSearchDraft] = useState('');
+  const [sort, setSort] = useState<SortKey[]>([]);
+  const [showLabels, setShowLabels] = useState(false);
+  const [total, setTotal] = useState<number | null>(null);
+  const [allRows, setAllRows] = useState<number | null>(null);
+  const [countError, setCountError] = useState<string | null>(null);
+  const [status, setStatus] = useState('');
+  const [copyRequest, setCopyRequest] = useState(0);
+  const [selRows, setSelRows] = useState(0);
+  const [askLoad, setAskLoad] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [download, setDownload] = useState<null | { cap: number; done: number; total: number; running: boolean; error?: string }>(null);
+  const stopDownload = useRef(false);
+
+  // Columns, once the table can be read.
+  useEffect(() => {
+    if (!loaded) return;
+    let active = true;
+    setColumns(null);
+    setError(null);
+    reader
+      .columns()
+      .then((c) => active && setColumns(c))
+      .catch((e) => active && setError((e as Error).message));
+    return () => {
+      active = false;
+    };
+  }, [reader, loaded]);
+
+  const where = useMemo(() => (columns ? andWhere(filter, searchTerm(search, columns)) : ''), [filter, search, columns]);
+  const query = useMemo<RowQuery>(() => ({ where, sort }), [where, sort]);
+
+  // The count under the filter; the unfiltered count once.
+  useEffect(() => {
+    if (!columns) return;
+    let active = true;
+    setTotal(null);
+    setCountError(null);
+    reader
+      .count(query)
+      .then((n) => {
+        if (!active) return;
+        setTotal(n);
+        if (!where) setAllRows(n);
+      })
+      .catch((e) => active && setCountError((e as Error).message));
+    return () => {
+      active = false;
+    };
+  }, [reader, columns, query, where]);
+
+  useEffect(() => {
+    if (!columns || allRows !== null || !where) return;
+    reader.count({ where: '', sort: [] }).then(setAllRows).catch(() => undefined);
+  }, [reader, columns, allRows, where]);
+
+  const applyFilter = (text: string) => {
+    setFilter(text.trim());
+    setFilterDraft(text.trim());
+  };
+
+  const onQuickFilter = useCallback((f: QuickFilter) => {
+    const next = andWhere(filter, quickFilterTerm(f));
+    setFilter(next);
+    setFilterDraft(next);
+  }, [filter]);
+
+  // The row search runs when typing pauses, or at once on Enter.
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(searchDraft), 700);
+    return () => clearTimeout(t);
+  }, [searchDraft]);
+
+  const doLoad = async () => {
+    setAskLoad(false);
+    if (table.provider !== 'cas' || !meta.sourceTableName) return;
+    setLoading(true);
+    try {
+      await casLoadForViewer(table.server, table.caslib, table.name, meta.sourceTableName);
+      setLoaded(true);
+      setStatus(`${table.name} is loaded into this page's CAS session.`);
+    } catch (e) {
+      setError(`The table could not be loaded: ${(e as Error).message}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const runDownload = async (cap: number) => {
+    if (!columns) return;
+    const want = Math.min(cap, total ?? cap);
+    stopDownload.current = false;
+    setDownload({ cap, done: 0, total: want, running: true });
+    const rows: string[][] = [];
+    try {
+      for (let start = 0; start < want; start += DOWNLOAD_CHUNK) {
+        if (stopDownload.current) break;
+        const block = await reader.rows(query, start, Math.min(DOWNLOAD_CHUNK, want - start), columns);
+        rows.push(...block);
+        setDownload((d) => d && { ...d, done: rows.length });
+        if (block.length === 0) break;
+      }
+      const csv = toCsv(columns.map((c) => c.name), rows);
+      saveTextFile(`${BOM}${csv}`, `${table.name}.csv`, 'text/csv;charset=utf-8');
+      setDownload(null);
+      setStatus(`Saved ${rows.length.toLocaleString()} rows as ${table.name}.csv${stopDownload.current ? ' (stopped early)' : ''}.`);
+    } catch (e) {
+      setDownload((d) => d && { ...d, running: false, error: (e as Error).message });
+    }
+  };
+
+  const typeLabel = meta.sourceType;
+  const filtered = !!where;
+
+  return (
+    <section className="tview" aria-label={`Table ${displayName}`}>
+      <header className="tview__head">
+        <div className="tview__title">
+          <h2 className="tview__name">{displayName}</h2>
+          <ProviderBadge provider={table.provider} />
+          {typeLabel && <SourceTypeIcon type={typeLabel} />}
+          {!loaded && <span className="tables-chip tables-chip--muted">not loaded</span>}
+          {meta.view && <span className="tables-chip">view</span>}
+        </div>
+        <p className="tview__path">{tablePath(table)}</p>
+        <p className="tview__facts">
+          {allRows !== null && <span>{allRows.toLocaleString()} rows</span>}
+          {columns && <span>{columns.length.toLocaleString()} columns</span>}
+          {meta.size !== undefined && <span>{formatBytes(meta.size)}</span>}
+          {meta.sourceTableName && <span>source {meta.sourceTableName}</span>}
+        </p>
+      </header>
+
+      {!loaded && (
+        <div className="tview__notice">
+          <Alert variant="info" title="This table is not loaded into memory">
+            It is saved in its caslib as {meta.sourceTableName ?? 'a source table'}
+            {meta.size !== undefined ? ` (${formatBytes(meta.size)})` : ''}. To read its rows, load it into this page&rsquo;s own CAS
+            session: no one else sees it, nothing is promoted, and it goes when the session ends.
+          </Alert>
+          <div>
+            <Button onClick={() => setAskLoad(true)} loading={loading} disabled={!meta.sourceTableName || table.provider !== 'cas'}>
+              Load into memory…
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {error && <Alert variant="error">{error}</Alert>}
+
+      {loaded && !columns && !error && <Loading message="Reading the columns…" />}
+
+      {loaded && columns && (
+        <>
+          <div className="tview__toolbar">
+            <form
+              className="tview__filter"
+              onSubmit={(e) => {
+                e.preventDefault();
+                applyFilter(filterDraft);
+              }}
+            >
+              <label htmlFor={`${gridId}-where`}>Filter (WHERE)</label>
+              <input
+                id={`${gridId}-where`}
+                className="sas-input tview__where"
+                value={filterDraft}
+                onChange={(e) => setFilterDraft(e.target.value)}
+                placeholder="e.g. BAD = 1 and LOAN > 10000"
+                spellCheck={false}
+              />
+              <Button type="submit" size="small" variant="secondary" disabled={filterDraft.trim() === filter}>
+                Apply
+              </Button>
+              {filter && (
+                <Button type="button" size="small" variant="tertiary" onClick={() => applyFilter('')}>
+                  Clear
+                </Button>
+              )}
+            </form>
+            <div className="tview__search">
+              <label htmlFor={`${gridId}-search`}>Search rows</label>
+              <input
+                id={`${gridId}-search`}
+                type="search"
+                className="sas-input"
+                value={searchDraft}
+                onChange={(e) => setSearchDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') setSearch(searchDraft);
+                }}
+                placeholder="Text in any text column"
+                title="Finds rows where any text column contains the text (case ignored)."
+              />
+            </div>
+          </div>
+
+          <div className="tview__bar">
+            <span className="tview__count" aria-live="polite">
+              {countError
+                ? `Rows could not be counted: ${countError}`
+                : total === null
+                  ? 'Counting rows…'
+                  : filtered
+                    ? `${total.toLocaleString()} of ${allRows?.toLocaleString() ?? '…'} rows match`
+                    : `${total.toLocaleString()} rows`}
+            </span>
+            {sort.length > 0 && (
+              <span className="tview__sorts">
+                Sorted by{' '}
+                {sort.map((s, i) => (
+                  <span key={s.column} className="tables-chip">
+                    {s.column} {s.descending ? '▼' : '▲'}
+                    <button type="button" aria-label={`Remove the sort on ${s.column}`} onClick={() => setSort(sort.filter((_, k) => k !== i))}>
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </span>
+            )}
+            <span className="tview__spacer" />
+            <label className="tview__check">
+              <input type="checkbox" checked={showLabels} onChange={(e) => setShowLabels(e.target.checked)} />
+              Show labels
+            </label>
+            <Button size="small" variant="secondary" onClick={() => setCopyRequest((n) => n + 1)} title="Copies the selected cells (Ctrl+C in the grid)">
+              Copy{selRows > 1 ? ` ${selRows.toLocaleString()} rows` : ''}
+            </Button>
+            <Button size="small" variant="secondary" onClick={() => setDownload({ cap: 100_000, done: 0, total: 0, running: false })} disabled={total === 0}>
+              Download CSV…
+            </Button>
+          </div>
+
+          <TableGrid
+            gridId={gridId}
+            reader={reader}
+            columns={columns}
+            query={query}
+            total={total}
+            showLabels={showLabels}
+            onSort={setSort}
+            onQuickFilter={onQuickFilter}
+            onStatus={setStatus}
+            onSelection={(_, n) => setSelRows(n)}
+            copyRequest={copyRequest}
+          />
+          <p className="tview__hint">
+            Scroll on: rows are fetched as you go. Click a header to sort (Shift+click adds a key), right-click it for more. Select cells
+            by dragging, Shift+click or Shift+arrows; Ctrl+C copies them for Excel and Teams.
+          </p>
+        </>
+      )}
+
+      <p className="sr-only" role="status" aria-live="polite">{status}</p>
+      {status && <p className="tview__status">{status}</p>}
+
+      {askLoad && (
+        <Modal
+          title={`Load ${table.name} into memory?`}
+          onClose={() => setAskLoad(false)}
+          size="small"
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setAskLoad(false)}>Cancel</Button>
+              <Button onClick={() => void doLoad()}>Load</Button>
+            </>
+          }
+        >
+          <p>
+            {meta.sourceTableName}
+            {meta.size !== undefined ? `, ${formatBytes(meta.size)} on disk,` : ''} is loaded into this page&rsquo;s CAS session. It uses
+            CAS memory until you sign out or the session ends after 30 idle minutes. Nothing is promoted or shared.
+          </p>
+        </Modal>
+      )}
+
+      {download && (
+        <Modal
+          title={`Download ${table.name} as CSV`}
+          onClose={() => {
+            stopDownload.current = true;
+            setDownload(null);
+          }}
+          size="small"
+          footer={
+            download.running ? (
+              <Button variant="secondary" onClick={() => { stopDownload.current = true; }}>Stop and save what is read</Button>
+            ) : (
+              <>
+                <Button variant="secondary" onClick={() => setDownload(null)}>Cancel</Button>
+                <Button onClick={() => void runDownload(download.cap)}>Download</Button>
+              </>
+            )
+          }
+        >
+          {download.running ? (
+            <ProgressBar value={download.done} max={Math.max(1, download.total)} phase="Reading rows…" count={`${download.done.toLocaleString()} of ${download.total.toLocaleString()}`} />
+          ) : (
+            <>
+              <p>
+                {filtered || sort.length ? 'The rows as filtered and sorted now' : 'All rows'}, every column, formatted as shown.
+                {total !== null ? ` ${total.toLocaleString()} rows.` : ''}
+              </p>
+              <fieldset className="tview__caps">
+                <legend>At most</legend>
+                {DOWNLOAD_CAPS.map((c) => (
+                  <label key={c}>
+                    <input type="radio" name={`${gridId}-cap`} checked={download.cap === c} onChange={() => setDownload({ ...download, cap: c })} />
+                    {c.toLocaleString()} rows
+                  </label>
+                ))}
+              </fieldset>
+              {download.error && <Alert variant="error">{download.error}</Alert>}
+            </>
+          )}
+        </Modal>
+      )}
+    </section>
+  );
+};
+
+export default TableView;

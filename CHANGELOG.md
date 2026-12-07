@@ -2,6 +2,16 @@
 
 All notable changes to the SAS MAS Scorer will be documented in this file.
 
+## [3.4.0] - Unreleased
+
+### Added
+
+- **Tables** — a new sidebar page to browse every CAS table (loaded or not) on every CAS server, and every table the compute session sees, and to read their rows. The sources are a tree: CAS servers with their caslibs, and the compute context with its libraries, each with an icon for its source type (file system, database, cloud storage and so on, with a two-letter mark) and a CAS or Compute badge. Long lists load the next part as they are scrolled. Open tables are tabs, named by the shortest qualifier that tells same-named tables apart (`HMEQ · Public` and `HMEQ · WORK`, adding the server or context only when needed)
+- **Endless scrolling of rows** — a table's rows scroll without pages: the grid fetches the rows just ahead of the scroll and jumps straight to any row from the scrollbar or Ctrl+End. Filter with a SAS WHERE expression (quick filters from a column's menu write into it), search the text columns, and sort on up to three columns (click a header, Shift+click adds a key). Values are shown formatted
+- **Copy and download** — select cells like a spreadsheet (drag, Shift+click, Shift+arrows, Ctrl+A, Ctrl+Space for a column) and copy them with Ctrl+C or **Copy**: they paste into Excel as cells and into Teams, Outlook and Word as a table. **Download CSV** saves the rows as filtered and sorted, up to a chosen number of rows
+- **Compute context** — Compute tables are read through one compute session in the context shown in the page header (SAS Studio compute context unless another is picked there). It starts in the background when the page opens and is ended on sign-out
+- **Load into memory** — a CAS table that is only saved in its caslib can be loaded into the page's own CAS session to read it; nothing is promoted and no one else sees it
+
 ## [3.3.0] - Unreleased
 
 ### Added

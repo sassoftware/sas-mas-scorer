@@ -1,0 +1,241 @@
+// Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Tables: browse every CAS table (loaded or not) and every table the
+ * compute session sees, and read their rows. The sources are on the left;
+ * open tables are tabs on the right, named by the shortest qualifier that
+ * tells same-named tables apart. The compute context is shown in the header
+ * and can be changed there.
+ */
+
+import React, { useEffect, useMemo, useState } from 'react';
+import { Button, Modal } from '../common';
+import { PageHeader } from '../layout/Layout';
+import {
+  chooseContext, DEFAULT_CONTEXT_NAME, endComputeSession, listComputeContexts, onSessionStatus, pickContext,
+  sessionStatus, warmUp, type ComputeContext, type SessionStatus,
+} from '../../api/tables/computeViewer';
+import { endCasViewerSessions } from '../../api/tables/casViewer';
+import { displayNames, tableKey, tablePath, type TableRef } from '../../utils/tables/tableKey';
+import { SourceTree, type TableMeta } from './SourceTree';
+import { TableView } from './TableView';
+import { ProviderBadge } from './tableIcons';
+
+const MAX_OPEN = 8;
+
+interface OpenTable {
+  ref: TableRef;
+  meta: TableMeta;
+}
+
+// Sessions are best-effort ended when the window goes; their idle timeouts end the rest.
+let unloadHooked = false;
+function hookUnload() {
+  if (unloadHooked) return;
+  unloadHooked = true;
+  window.addEventListener('pagehide', () => {
+    endComputeSession();
+    endCasViewerSessions();
+  });
+}
+
+const STATE_TEXT: Record<SessionStatus['state'], string> = {
+  off: 'not started',
+  starting: 'starting…',
+  ready: 'ready',
+  busy: 'busy',
+  failed: 'failed',
+};
+
+export const TablesPage: React.FC = () => {
+  const [compute, setCompute] = useState<SessionStatus>(sessionStatus());
+  const [contexts, setContexts] = useState<ComputeContext[] | null>(null);
+  const [contextError, setContextError] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [pick, setPick] = useState<string>('');
+  const [open, setOpen] = useState<OpenTable[]>([]);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+
+  useEffect(() => onSessionStatus(setCompute), []);
+  useEffect(hookUnload, []);
+
+  // The compute context: the saved one, else SAS Studio compute context. The
+  // session starts in the background so the Compute side is ready sooner.
+  useEffect(() => {
+    let active = true;
+    listComputeContexts()
+      .then((all) => {
+        if (!active) return;
+        setContexts(all);
+        const c = sessionStatus().context ?? pickContext(all);
+        if (c) {
+          chooseContext(c);
+          warmUp();
+        }
+      })
+      .catch((e) => active && setContextError((e as Error).message));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const names = useMemo(() => displayNames(open.map((o) => o.ref)), [open]);
+
+  const openTable = (ref: TableRef, meta: TableMeta) => {
+    const key = tableKey(ref);
+    setOpen((list) => {
+      if (list.some((o) => tableKey(o.ref) === key)) return list;
+      const next = [...list, { ref, meta }];
+      return next.length > MAX_OPEN ? next.slice(next.length - MAX_OPEN) : next;
+    });
+    setActiveKey(key);
+  };
+
+  const closeTable = (key: string) => {
+    setOpen((list) => {
+      const i = list.findIndex((o) => tableKey(o.ref) === key);
+      const next = list.filter((o) => tableKey(o.ref) !== key);
+      if (activeKey === key) setActiveKey(next.length ? tableKey(next[Math.min(i, next.length - 1)].ref) : null);
+      return next;
+    });
+  };
+
+  const onTabKey = (e: React.KeyboardEvent, i: number) => {
+    const go = (j: number) => {
+      const o = open[(j + open.length) % open.length];
+      if (!o) return;
+      setActiveKey(tableKey(o.ref));
+      requestAnimationFrame(() => document.getElementById(`tables-tab-${(j + open.length) % open.length}`)?.focus());
+    };
+    if (e.key === 'ArrowRight') go(i + 1);
+    else if (e.key === 'ArrowLeft') go(i - 1);
+    else if (e.key === 'Delete') closeTable(tableKey(open[i].ref));
+    else return;
+    e.preventDefault();
+  };
+
+  const applyContext = () => {
+    const c = contexts?.find((x) => x.id === pick);
+    setPicking(false);
+    if (!c || c.id === compute.context?.id) return;
+    // Compute tables of the old context close with it.
+    setOpen((list) => list.filter((o) => o.ref.provider === 'cas'));
+    if (activeKey?.startsWith('compute:')) setActiveKey(null);
+    chooseContext(c);
+    warmUp();
+  };
+
+  const chip = (
+    <button
+      type="button"
+      className={`tables-session tables-session--${compute.state}`}
+      onClick={() => {
+        setPick(compute.context?.id ?? '');
+        setPicking(true);
+      }}
+      title="The compute context the Compute tables are read in. Click to change it."
+      disabled={!contexts}
+    >
+      <ProviderBadge provider="compute" />
+      <span className="tables-session__name">{compute.context?.name ?? (contextError ? 'unavailable' : 'Loading contexts…')}</span>
+      <span className="tables-session__state">{STATE_TEXT[compute.state]}</span>
+    </button>
+  );
+
+  return (
+    <div className="tables-page">
+      <PageHeader title="Tables" subtitle="Browse CAS and Compute tables and read their rows." actions={chip} />
+      {compute.message && (
+        <p className="tables-page__note" role="status">
+          {compute.message}
+        </p>
+      )}
+      <div className="tables-page__body">
+        <aside className="tables-page__sources" aria-label="Sources">
+          <SourceTree compute={compute} activeKey={activeKey} onOpen={openTable} />
+        </aside>
+        <div className="tables-page__main">
+          {open.length === 0 ? (
+            <div className="tables-page__empty">
+              <h2>Open a table</h2>
+              <p>
+                Choose a table on the left. CAS servers list their caslibs, and the compute context lists the libraries its session sees.
+                Tables that are not loaded into CAS are marked; you can load one into this page&rsquo;s own session to read it.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div role="tablist" aria-label="Open tables" className="tables-tabs">
+                {open.map((o, i) => {
+                  const key = tableKey(o.ref);
+                  const selected = key === activeKey;
+                  return (
+                    <div key={key} className={`tables-tabs__tab${selected ? ' tables-tabs__tab--active' : ''}`}>
+                      <button
+                        type="button"
+                        role="tab"
+                        id={`tables-tab-${i}`}
+                        aria-selected={selected}
+                        aria-controls={`tables-panel-${i}`}
+                        tabIndex={selected ? 0 : -1}
+                        onClick={() => setActiveKey(key)}
+                        onKeyDown={(e) => onTabKey(e, i)}
+                        title={tablePath(o.ref)}
+                      >
+                        <ProviderBadge provider={o.ref.provider} compact />
+                        {names.get(key)}
+                      </button>
+                      <button type="button" className="tables-tabs__close" aria-label={`Close ${names.get(key)}`} onClick={() => closeTable(key)}>
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              {open.map((o, i) => {
+                const key = tableKey(o.ref);
+                return (
+                  <div key={key} role="tabpanel" id={`tables-panel-${i}`} aria-labelledby={`tables-tab-${i}`} hidden={key !== activeKey} className="tables-page__panel">
+                    <TableView table={o.ref} meta={o.meta} displayName={names.get(key) ?? o.ref.name} />
+                  </div>
+                );
+              })}
+            </>
+          )}
+        </div>
+      </div>
+
+      {picking && contexts && (
+        <Modal
+          title="Compute context for Tables"
+          onClose={() => setPicking(false)}
+          size="small"
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setPicking(false)}>Cancel</Button>
+              <Button onClick={applyContext} disabled={!pick}>Use this context</Button>
+            </>
+          }
+        >
+          <label htmlFor="tables-context" className="tables-field-label">Context</label>
+          <select id="tables-context" className="sas-input" value={pick} onChange={(e) => setPick(e.target.value)}>
+            {contexts.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}{c.name === DEFAULT_CONTEXT_NAME ? ' (default)' : ''}
+              </option>
+            ))}
+          </select>
+          <p className="tables-field-hint">
+            The Tables page reads Compute tables through one session in this context; it sees the libraries the context assigns.
+            {compute.state !== 'off' && pick !== compute.context?.id
+              ? ' Changing it ends the current session: WORK tables in it are lost, and open Compute tables close.'
+              : ''}
+          </p>
+        </Modal>
+      )}
+    </div>
+  );
+};
+
+export default TablesPage;

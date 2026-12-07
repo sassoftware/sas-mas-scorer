@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Module } from '../../types';
 import { UIDefinitionSummary } from '../../types/uiBuilder';
 
-export type ViewType = 'modules' | 'module-details' | 'score' | 'ui-apps' | 'ui-app-run' | 'ui-app-edit' | 'ui-app-new' | 'flows' | 'flow-detail' | 'segtrees' | 'segtree-detail' | 'coverage' | 'publishing-overview' | 'job-monitoring' | 'job-detail' | 'schema-builder' | 'rules-import' | 'scr' | 'scr-detail';
+export type ViewType = 'modules' | 'module-details' | 'score' | 'ui-apps' | 'ui-app-run' | 'ui-app-edit' | 'ui-app-new' | 'flows' | 'flow-detail' | 'segtrees' | 'segtree-detail' | 'coverage' | 'publishing-overview' | 'job-monitoring' | 'job-detail' | 'schema-builder' | 'rules-import' | 'scr' | 'scr-detail' | 'tables';
 
 interface SidebarProps {
   activeView: ViewType;
@@ -157,6 +157,21 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
                   <path d="M7 8v8h7M7 12h7" />
                 </svg>
                 <span>Segmentation Trees</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                className={`sas-sidebar__menu-item ${
+                  activeView === 'tables' ? 'sas-sidebar__menu-item--active' : ''
+                }`}
+                onClick={() => onNavigate('tables')}
+              title={collapsed ? 'Tables' : undefined}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <rect x="3" y="4" width="18" height="16" rx="1.5" />
+                  <path d="M3 9h18M3 14h18M9 9v11" />
+                </svg>
+                <span>Tables</span>
               </button>
             </li>
             <li>
