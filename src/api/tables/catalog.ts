@@ -25,6 +25,7 @@
 import { sasViyaClient } from '../client';
 import type { TableRef } from '../../utils/tables/tableKey';
 import { registerViewCache } from '../../utils/viewCaches';
+import type { GlossaryTerm } from './glossary';
 
 const REL_TYPE = 'application/vnd.sas.metadata.instance.relationship+json';
 const ENTITY_TYPE = 'application/vnd.sas.metadata.instance.entity+json';
@@ -33,6 +34,8 @@ const TAG_TYPE = 'application/vnd.sas.metadata.tag+json';
 export interface CatalogInstance {
   id: string;
   name: string;
+  /** A column's SAS label (columns only). */
+  label?: string;
   type: string;
   description?: string;
   resourceId?: string;
@@ -199,7 +202,7 @@ async function contactsFor(tableId: string): Promise<ContactRef[]> {
 }
 
 // All tags with their members, read in one call and kept for a minute.
-interface FullTag {
+export interface FullTag {
   id: string;
   name: string;
   members?: { type?: string; template?: string; resources?: string[] };
@@ -256,6 +259,27 @@ export async function searchTerms(text: string): Promise<CatalogInstance[]> {
   const t = text.trim();
   if (!t) return [];
   return instances(`and(eq(type,'glossaryTerm'),contains(name,${q(t)}))`, 25);
+}
+
+/**
+ * Glossary terms whose name contains the text (all terms, by name, when it is
+ * empty), from the glossary service, with how many match in all.
+ */
+export async function searchGlossary(text: string, limit = 50): Promise<{ items: GlossaryTerm[]; total: number }> {
+  const t = text.trim();
+  const r = await sasViyaClient.get('/glossary/terms', {
+    params: { ...(t ? { filter: `contains(name,${q(t)})` } : {}), sortBy: 'name', limit },
+    headers: { Accept: 'application/json' },
+  });
+  const items = (r.data?.items ?? []) as GlossaryTerm[];
+  return { items, total: Number(r.data?.count ?? items.length) };
+}
+
+/** Assigns a glossary term (from the glossary service) to a table or column, through the catalog's entry for the term. */
+export async function assignGlossaryTerm(g: GlossaryTerm, assetId: string): Promise<void> {
+  const c = await catalogTermFor(g);
+  if (!c) throw new Error(`the catalog has no entry for the term ${g.name} yet`);
+  await assignTerm(c.id, assetId);
 }
 
 export interface Identity {
@@ -441,13 +465,27 @@ export function reviewStatuses(): Promise<ReviewStatusOption[]> {
   return reviewCache;
 }
 
-/** Sets an attribute of an instance (json-patch `add` sets an existing value). */
-export async function setAttribute(instanceId: string, name: string, value: string): Promise<void> {
+/** Patches an instance (json-patch `add` / `remove`), against its current ETag. */
+async function patchInstance(instanceId: string, ops: Array<{ op: 'add' | 'remove'; path: string; value?: string }>): Promise<void> {
   const head = await sasViyaClient.get(`/catalog/instances/${encodeURIComponent(instanceId)}`, { headers: { Accept: ENTITY_TYPE } });
   const etag = head.headers?.etag ?? head.headers?.ETag;
-  await sasViyaClient.patch(`/catalog/updates/instances/${encodeURIComponent(instanceId)}`, [{ op: 'add', path: `/attributes/${name}`, value }], {
+  await sasViyaClient.patch(`/catalog/updates/instances/${encodeURIComponent(instanceId)}`, ops, {
     headers: { 'Content-Type': 'application/json-patch+json', Accept: ENTITY_TYPE, ...(etag ? { 'If-Match': etag } : {}) },
   });
+}
+
+/** Sets an attribute of an instance (json-patch `add` sets an existing value). */
+export async function setAttribute(instanceId: string, name: string, value: string): Promise<void> {
+  await patchInstance(instanceId, [{ op: 'add', path: `/attributes/${name}`, value }]);
+}
+
+/**
+ * Sets the description of a table's record (the catalog keeps it in every
+ * record version); an empty text removes it.
+ */
+export async function setDescription(instanceId: string, text: string): Promise<void> {
+  const value = text.trim();
+  await patchInstance(instanceId, value ? [{ op: 'add', path: '/description', value }] : [{ op: 'remove', path: '/description' }]);
 }
 
 export const setReviewStatus = (tableId: string, status: ReviewStatus) => setAttribute(tableId, 'reviewStatus', status);

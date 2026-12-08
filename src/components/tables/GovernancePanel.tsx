@@ -3,36 +3,51 @@
 
 /**
  * What SAS Information Catalog holds about a table, and the edits it allows:
- * glossary terms on the table and its columns, tags, contacts, notes, review
- * status, and a new analysis. Every edit is made as the signed-in user, so
- * the catalog's own permissions decide what goes through; a refusal is shown
- * as it comes back.
+ * review status, description, tags, contacts, notes, glossary terms on the
+ * table and its columns, column classifications, and a new analysis. Every
+ * edit is made as the signed-in user, so the catalog's own permissions
+ * decide what goes through; a refusal is shown as it comes back.
  */
 
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Alert, Button, IconButton, Loading, Modal } from '../common';
 import {
-  addContact, addNote, addTag, allTags, analysisJob, analysisJobs, assignTerm, deleteNote, jobFailed, profileTime,
-  removeRelationship, removeTag, reviewLabel, reviewStatuses, runAnalysis, searchIdentities, searchTerms, setReviewStatus, tagSize,
-  type AnalysisJob, type CatalogInstance, type Governance, type Identity, type NoteRef, type ReviewStatusOption,
+  addContact, addNote, addTag, allTags, analysisJob, analysisJobs, assignGlossaryTerm, deleteNote, jobFailed, profileTime,
+  removeRelationship, removeTag, reviewLabel, reviewStatuses, runAnalysis, searchGlossary, searchIdentities, setDescription,
+  setReviewStatus, tagSize,
+  type AnalysisJob, type FullTag, type Governance, type Identity, type NoteRef, type ReviewStatusOption,
 } from '../../api/tables/catalog';
+import { glossaryTerm, type GlossaryTerm } from '../../api/tables/glossary';
+import { byPosition, str } from '../../api/tables/profile';
 import { tableKey, type TableRef } from '../../utils/tables/tableKey';
 import { formatBytes, formatStat, formatWhen } from './format';
 import { CloseIcon } from './tableIcons';
 import { HistorySection } from './HistorySection';
 import { TermChip } from './GlossaryTerm';
+import { ClassificationChip, GovernanceLink, PrivacyBadge, SampleNote } from './catalogBits';
+import { ClassificationDialog } from './ClassificationDialog';
+import { Combobox, Highlight, rankMatches, type ComboOption, type ComboResult } from './Combobox';
+import { ReviewStatusSelect } from './ReviewStatusSelect';
+import type { CatalogProfile } from './useCatalogProfile';
 
-/** A mark per review status, so the status never rests on color alone. */
-const REVIEW_MARK: Record<string, string> = { approved: '✓', review: '?', flagged: '⚑', warning: '!', other: '•' };
+const POLL_MS = 5000;
+const ANALYSIS_LIMIT_MS = 30 * 60_000;
+const RUNS_SHOWN = 5;
 
-const ReviewChip: React.FC<{ value: string }> = ({ value }) => (
-  <span className={`tables-chip tgov__review tgov__review--${/^[a-z]+$/.test(value) ? value : 'other'}`}>
-    {REVIEW_MARK[value] && <span aria-hidden="true">{REVIEW_MARK[value]} </span>}
-    {reviewLabel(value)}
-  </span>
+// --- Small icons (decorative; the text next to them says the same) ---
+
+const Svg: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <svg className="tgov__icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    {children}
+  </svg>
 );
+const HashIcon = () => <Svg><path d="M6 2 4.5 14M11.5 2 10 14M2.5 5.5h11M2 10.5h11" /></Svg>;
+const TermIcon = () => <Svg><path d="M2 2.5h6l6 6-5.5 5.5-6.5-6.5z" /><circle cx="5.5" cy="5.5" r="1" /></Svg>;
+const UserIcon = () => <Svg><circle cx="8" cy="5" r="2.75" /><path d="M2.5 14c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5" /></Svg>;
+const GroupIcon = () => <Svg><circle cx="5.5" cy="5.5" r="2.25" /><circle cx="11" cy="6" r="1.75" /><path d="M1.5 13.5c.5-2.6 2-3.8 4-3.8s3.5 1.2 4 3.8M10 9.6c2 0 3.6.9 4 3.4" /></Svg>;
+const PlusIcon = () => <Svg><path d="M8 3v10M3 8h10" /></Svg>;
 
-/** Moves to a card of the panel and puts the focus on its heading. */
+/** Moves to a card and puts the focus on its heading. */
 const jumpTo = (id: string) => {
   const el = document.getElementById(id);
   if (!el) return;
@@ -40,117 +55,94 @@ const jumpTo = (id: string) => {
   el.focus({ preventScroll: true });
 };
 
-const POLL_MS = 5000;
-const ANALYSIS_LIMIT_MS = 30 * 60_000;
-
-/** A search box whose results are buttons; Enter on a result picks it. */
-function Picker<T>({ label, placeholder, search, render, onPick, disabled }: {
-  label: string;
-  placeholder: string;
-  search: (text: string) => Promise<T[]>;
-  render: (item: T) => React.ReactNode;
-  onPick: (item: T) => void;
-  disabled?: boolean;
-}) {
-  const id = useId();
-  const [text, setText] = useState('');
-  const [items, setItems] = useState<T[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
+/** A glossary term's parent, by name once read (the glossary keeps only its id). */
+const TermParent: React.FC<{ id?: string; prefix?: string }> = ({ id, prefix = 'in ' }) => {
+  const [name, setName] = useState('');
   useEffect(() => {
-    const q = text.trim();
-    if (q.length < 2) {
-      setItems(null);
-      return;
-    }
+    if (!id) return;
     let active = true;
-    const timer = setTimeout(() => {
-      search(q)
-        .then((r) => active && setItems(r))
-        .catch((e) => active && setError((e as Error).message));
-    }, 300);
+    glossaryTerm(id)
+      .then((p) => active && setName(p.name))
+      .catch(() => undefined);
     return () => {
       active = false;
-      clearTimeout(timer);
     };
-  }, [text, search]);
+  }, [id]);
+  return name ? <>{prefix}{name}</> : null;
+};
 
-  return (
-    <div className="tgov__picker">
-      <label htmlFor={id} className="sr-only">{label}</label>
-      <input
-        id={id}
-        type="search"
-        className="sas-input"
-        placeholder={placeholder}
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          setError(null);
-        }}
-        disabled={disabled}
-        aria-describedby={`${id}-n`}
-      />
-      <span id={`${id}-n`} className="sr-only" aria-live="polite">
-        {items ? `${items.length} found` : ''}
-      </span>
-      {error && <p className="tgov__error">{error}</p>}
-      {items && (
-        <ul className="tgov__results">
-          {items.length === 0 && <li className="tstats__muted">Nothing found.</li>}
-          {items.map((it, i) => (
-            <li key={i}>
-              <button
-                type="button"
-                onClick={() => {
-                  onPick(it);
-                  setText('');
-                  setItems(null);
-                }}
-              >
-                {render(it)}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+const Card: React.FC<{ id: string; title: string; count?: number; wide?: boolean; tools?: React.ReactNode; children: React.ReactNode }> = ({
+  id, title, count, wide, tools, children,
+}) => (
+  <section className={`tgov__box${wide ? ' tgov__box--wide' : ''}`} aria-labelledby={id}>
+    <div className="tgov__box-head">
+      <h3 id={id} tabIndex={-1}>
+        {title}
+        {count !== undefined && <span className="tgov__count">{count.toLocaleString()}</span>}
+      </h3>
+      {tools}
     </div>
-  );
-}
+    {children}
+  </section>
+);
 
 interface Props {
   table: TableRef;
   governance: Governance | null;
   loadError: string | null;
+  /** The shared catalog profile of the table (versions, classifications). */
+  catalog: CatalogProfile;
   onChanged: () => void;
+  /** Opens a column's view on the Profile tab. */
+  onOpenColumn?: (name: string) => void;
 }
 
 type Confirm = { title: string; body: string; action: string; run: () => Promise<void> };
+type TagPick = { name: string; create?: boolean };
 
-export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadError, onChanged }) => {
-  const formId = useId();
+export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadError, catalog, onChanged, onOpenColumn }) => {
+  /** A column name that opens its profile when the Profile tab can show it. */
+  const colLink = (name: string, className?: string) =>
+    onOpenColumn ? (
+      <button type="button" className={`tables-link ${className ?? ''}`} onClick={() => onOpenColumn(name)} title={`Open the profile of ${name}`}>
+        {name}
+      </button>
+    ) : (
+      <span className={className} title={name}>{name}</span>
+    );
+  const formId = useId().replace(/:/g, '');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState('');
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [termTarget, setTermTarget] = useState('');
+  const [noteOpen, setNoteOpen] = useState(false);
   const [noteTarget, setNoteTarget] = useState('');
   const [noteText, setNoteText] = useState('');
-  const [tagText, setTagText] = useState('');
-  const [tagNames, setTagNames] = useState<string[]>([]);
+  const [descEdit, setDescEdit] = useState(false);
+  const [descText, setDescText] = useState('');
+  const [tags, setTags] = useState<FullTag[] | null>(null);
+  const [glossaryTotal, setGlossaryTotal] = useState<number | null>(null);
   const [analysis, setAnalysis] = useState<null | { started: number; job?: AnalysisJob; error?: string }>(null);
   const [jobs, setJobs] = useState<AnalysisJob[] | null>(null);
   const [jobsError, setJobsError] = useState<string | null>(null);
+  const [allRuns, setAllRuns] = useState(false);
   const [statuses, setStatuses] = useState<ReviewStatusOption[] | null>(null);
+  const [classFor, setClassFor] = useState<{ id: string; name: string; label?: string } | null>(null);
 
   const t = g?.table ?? null;
   const a = (t?.attributes ?? {}) as Record<string, unknown>;
+  const id = (s: string) => `${formId}-${s}`;
 
-  // Tag names for type-ahead.
+  // Every tag with its member count (for the picker and the chips).
   useEffect(() => {
     if (!t) return;
-    allTags().then((all) => setTagNames(all.map((x) => x.name).sort((x, y) => x.localeCompare(y)))).catch(() => undefined);
-  }, [t]);
+    let active = true;
+    allTags().then((x) => active && setTags(x)).catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [t, g]);
 
   // The review statuses the catalog accepts.
   useEffect(() => {
@@ -160,6 +152,16 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
       active = false;
     };
   }, []);
+
+  // How many terms the glossary holds (for the picker's hint).
+  useEffect(() => {
+    if (!t) return;
+    let active = true;
+    searchGlossary('', 1).then((r) => active && setGlossaryTotal(r.total)).catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [t]);
 
   // Earlier analysis jobs.
   useEffect(() => {
@@ -172,15 +174,18 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
     };
   }, [table.name, analysis?.job?.id]);
 
-  const assets = useMemo(() => {
-    if (!t || !g) return [];
-    return [
-      { id: t.id, label: 'The table' },
-      ...g.columns.map((c) => ({ id: c.instance.id, label: `Column ${c.instance.name}` })).sort((x, y) => x.label.localeCompare(y.label)),
-    ];
-  }, [t, g]);
+  const columns = useMemo(
+    () => byPosition((g?.columns ?? []).map((c) => ({ name: c.instance.name, attributes: c.instance.attributes, col: c }))),
+    [g],
+  );
 
-  const act = async (label: string, fn: () => Promise<void>, message: string) => {
+  const assets = useMemo(() => {
+    if (!t) return [];
+    return [{ id: t.id, label: 'the table' }, ...columns.map((c) => ({ id: c.col.instance.id, label: `column ${c.name}` }))];
+  }, [t, columns]);
+  const assetLabel = (target: string) => assets.find((s) => s.id === target)?.label ?? 'the table';
+
+  const act = async (label: string, fn: () => Promise<void>, message: string, reload = false) => {
     setBusy(label);
     setError(null);
     setDone('');
@@ -188,8 +193,11 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
       await fn();
       setDone(message);
       onChanged();
+      if (reload) catalog.reload();
+      return true;
     } catch (e) {
       setError(`${label} failed: ${(e as Error).message}`);
+      return false;
     } finally {
       setBusy(null);
     }
@@ -214,8 +222,9 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
         if (Date.now() - started > ANALYSIS_LIMIT_MS) throw new Error('no new profile after 30 minutes; check the job in SAS Information Catalog');
       }
       setAnalysis(null);
-      setDone('The analysis finished; the profile below is the new one.');
+      setDone('The analysis finished; the profile is the new one.');
       onChanged();
+      catalog.reload();
     } catch (e) {
       setAnalysis((x) => x && { ...x, error: (e as Error).message });
     }
@@ -229,7 +238,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
         title: `Remove the tag ${name}?`,
         body: `This table is the only one with the tag ${name}. The catalog deletes a tag when its last table is removed, so the tag will be gone.`,
         action: 'Remove and delete the tag',
-        run: () => act('Removing the tag', run, `Removed the tag ${name}; the catalog deleted it.`),
+        run: () => act('Removing the tag', run, `Removed the tag ${name}; the catalog deleted it.`).then(() => undefined),
       });
     } else {
       void act('Removing the tag', run, `Removed the tag ${name}.`);
@@ -241,8 +250,110 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
       title: 'Delete this note?',
       body: `The note on ${where} is deleted from the catalog for everyone. It cannot be undone.`,
       action: 'Delete the note',
-      run: () => act('Deleting the note', () => deleteNote(n), 'Deleted the note.'),
+      run: () => act('Deleting the note', () => deleteNote(n), 'Deleted the note.').then(() => undefined),
     });
+
+  // --- Pickers ---
+
+  const memberCount = (x: FullTag) => x.members?.resources?.length;
+
+  const searchTags = useCallback(
+    (text: string): ComboResult<TagPick> => {
+      const have = new Set((g?.tags ?? []).map((x) => x.id));
+      const q = text.trim();
+      const ranked = rankMatches((tags ?? []).filter((x) => !have.has(x.id)), q, (x) => x.name);
+      const options: ComboOption<TagPick>[] = ranked.slice(0, 50).map((x) => {
+        const n = memberCount(x);
+        return {
+          key: x.id,
+          value: { name: x.name },
+          label: `${x.name}${n !== undefined ? `, ${n} ${n === 1 ? 'table' : 'tables'}` : ''}`,
+          icon: <HashIcon />,
+          main: <Highlight text={x.name} q={q} />,
+          sub: n !== undefined ? `${n.toLocaleString()} ${n === 1 ? 'table' : 'tables'}` : 'tables: not reported',
+        };
+      });
+      const exists = (tags ?? []).some((x) => x.name.toLowerCase() === q.toLowerCase());
+      if (q && !exists) {
+        options.unshift({ key: '__create', value: { name: q, create: true }, label: `Create tag ${q}`, icon: <PlusIcon />, main: <>Create tag &ldquo;{q}&rdquo;</>, sub: 'a new tag', create: true });
+      }
+      return { options, total: ranked.length };
+    },
+    [tags, g],
+  );
+
+  const searchTermOptions = useCallback(async (text: string): Promise<ComboResult<GlossaryTerm>> => {
+    const q = text.trim();
+    const r = await searchGlossary(q, 50);
+    return {
+      total: r.total,
+      // The glossary matched them all (kept); names that start with the text come first.
+      options: rankMatches(r.items, q, (x) => x.name, () => q).map((x) => ({
+        key: x.id,
+        value: x,
+        label: [x.name, x.termTypeLabel, x.status].filter(Boolean).join(', '),
+        icon: <TermIcon />,
+        main: <Highlight text={x.name} q={q} />,
+        sub: (
+          <>
+            {[x.termTypeLabel, x.status].filter(Boolean).join(' · ')}
+            {x.parentId && <> · <TermParent id={x.parentId} /></>}
+          </>
+        ),
+      })),
+    };
+  }, []);
+
+  const searchContacts = useCallback(
+    async (text: string): Promise<ComboResult<Identity>> => {
+      const q = text.trim();
+      if (!q) return { options: [], total: 0 };
+      const have = new Set((g?.contacts ?? []).map((c) => c.name.toLowerCase()));
+      const list = (await searchIdentities(q)).filter((x) => !have.has(x.id.toLowerCase()));
+      return {
+        total: list.length,
+        options: list.map((x) => ({
+          key: `${x.kind}:${x.id}`,
+          value: x,
+          label: `${x.name}, ${x.kind}`,
+          icon: x.kind === 'group' ? <GroupIcon /> : <UserIcon />,
+          main: <Highlight text={x.name} q={q} />,
+          sub: x.kind === 'group' ? 'group' : <>user · <Highlight text={x.id} q={q} /></>,
+        })),
+      };
+    },
+    [g],
+  );
+
+  const termCard = (x: GlossaryTerm) => (
+    <>
+      <strong className="tgov__card-title">{x.name}</strong>
+      <span className="tgov__card-meta">
+        {[x.termTypeLabel, x.status].filter(Boolean).join(' · ')}
+        {x.parentId && <> · <TermParent id={x.parentId} prefix="parent: " /></>}
+      </span>
+      <p className="tgov__card-def">{x.definition || 'No definition.'}</p>
+      {x.assetCount !== undefined && <span className="tgov__card-meta">Used on {x.assetCount.toLocaleString()} {x.assetCount === 1 ? 'asset' : 'assets'}</span>}
+    </>
+  );
+
+  // --- Review status: did the last analysis reset it? ---
+
+  const review = String(a.reviewStatus ?? 'none') || 'none';
+  const reviewNote = useMemo(() => {
+    const vs = catalog.versions;
+    for (let i = 0; i < vs.length - 1; i++) {
+      const v = vs[i];
+      const p = vs[i + 1];
+      const now = v.reviewStatus || 'none';
+      const was = p.reviewStatus || 'none';
+      if (now === was) continue;
+      const byAnalysis = v.kind === 'analysis' || (p.kind === 'analysis' && v.analysedAt === p.analysedAt && v.kind !== 'edit');
+      if (!byAnalysis || now !== review) return '';
+      return `Changed from ${reviewLabel(was)} to ${reviewLabel(now)} ${v.kind === 'analysis' ? 'by' : 'right after'} the analysis of ${formatWhen(v.analysedAt)} (record version of ${formatWhen(v.recordedAt)}).`;
+    }
+    return '';
+  }, [catalog.versions, review]);
 
   if (loadError) return <Alert variant="error">The catalog could not be read: {loadError}</Alert>;
   if (!g) return <Loading message="Reading the catalog…" />;
@@ -255,7 +366,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
       disabled={table.provider !== 'cas' || (!!analysis && !analysis.error)}
       title={table.provider !== 'cas' ? 'Run the analysis of a compute table in SAS Information Catalog' : undefined}
     >
-      {t ? 'Run a new analysis' : 'Run an analysis'}
+      {analysis && !analysis.error ? 'Analysis running…' : t ? 'Run a new analysis' : 'Run an analysis'}
     </Button>
   );
 
@@ -286,321 +397,443 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
   }
 
   const completeness = Number(a.completenessPercent);
-  const review = String(a.reviewStatus ?? 'none') || 'none';
-  const reviewOptions = statuses && !statuses.some((s) => s.value === review) ? [...statuses, { value: review, label: reviewLabel(review) }] : statuses;
   const termCount = g.tableTerms.length + g.columns.reduce((n, c) => n + c.terms.length, 0);
   const noteCount = g.tableNotes.length + g.columns.reduce((n, c) => n + c.notes.length, 0);
-  const important = String(a.mostImportantFields ?? '').split(/[,;]\s*/).filter(Boolean);
+  const important = String(a.mostImportantFields ?? '').split(/[,;]\s*/).map((x) => x.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
   const attrRows = Object.entries(a).filter(([, v]) => v !== null && v !== '' && typeof v !== 'object').sort(([x], [y]) => x.localeCompare(y));
-  const columnNotes = g.columns.filter((c) => c.notes.length > 0);
-  const columnTerms = g.columns.filter((c) => c.terms.length > 0);
+  const columnTerms = columns.filter((c) => c.col.terms.length > 0);
+  const notes = [
+    ...g.tableNotes.map((n) => ({ n, col: '' })),
+    ...columns.flatMap((c) => c.col.notes.map((n) => ({ n, col: c.name }))),
+  ];
+  const tagInfo = new Map((tags ?? []).map((x) => [x.id, memberCount(x)]));
+  const runs = jobs ? (allRuns ? jobs : jobs.slice(0, RUNS_SHOWN)) : [];
+
+  const pill = (target: string, label: string, value: React.ReactNode) => (
+    <li>
+      <button type="button" className="tgov__pill" onClick={() => jumpTo(id(target))}>
+        <span className="tgov__pill-label">{label}</span>
+        <span className="tgov__pill-value">{value}</span>
+      </button>
+    </li>
+  );
+
+  const termTo = termTarget || t.id;
+  const noteTo = noteTarget || t.id;
+  const assetSelect = (selId: string, value: string, onChange: (v: string) => void, label: string) => (
+    <span className="tgov__field">
+      <label htmlFor={selId}>{label}</label>
+      <select id={selId} className="sas-input" value={value} onChange={(e) => onChange(e.target.value)}>
+        {assets.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+      </select>
+    </span>
+  );
 
   return (
-    <div className="tgov">
-      {/* Summary: every figure jumps to its card. */}
-      <div className="tgov__summary">
-        <ul className="tgov__tiles" aria-label="Summary">
-          <li>
-            <button type="button" onClick={() => jumpTo(`${formId}-review`)}>
-              <span className="tgov__tile-label">Review status</span>
-              <ReviewChip value={review} />
-            </button>
-          </li>
-          <li>
-            <button type="button" onClick={() => jumpTo(`${formId}-about`)}>
-              <span className="tgov__tile-label">Profile</span>
-              <span className="tgov__tile-value tgov__tile-value--small">
-                {a.analysisTimeStamp ? formatWhen(String(a.analysisTimeStamp)) : 'Not profiled yet'}
-              </span>
-            </button>
-          </li>
-          {Number.isFinite(completeness) && (
-            <li>
-              <button type="button" onClick={() => jumpTo(`${formId}-about`)}>
-                <span className="tgov__tile-label">Completeness</span>
-                <span className="tgov__tile-value">{formatStat(completeness)}%</span>
-                <span className="tgov__meter" aria-hidden="true"><span style={{ width: `${Math.max(0, Math.min(100, completeness))}%` }} /></span>
-              </button>
-            </li>
-          )}
-          {([
-            ['terms', 'Terms', termCount],
-            ['tags', 'Tags', g.tags.length],
-            ['contacts', 'Contacts', g.contacts.length],
-            ['notes', 'Notes', noteCount],
-          ] as const).map(([id, label, n]) => (
-            <li key={id}>
-              <button type="button" onClick={() => jumpTo(`${formId}-${id}`)}>
-                <span className="tgov__tile-label">{label}</span>
-                <span className="tgov__tile-value">{n.toLocaleString()}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-        {runButton}
-      </div>
-      {g.stale && (
-        <Alert variant="warning">The table changed after its last profile, so the profile may not match the data. Run a new analysis to refresh it.</Alert>
-      )}
-      {g.fromOtherContext && (
-        <p className="tstats__muted">This catalog record was made in the compute context {g.fromOtherContext}; it describes the same library and table.</p>
-      )}
-      {analysisLine}
-      {error && <Alert variant="error">{error}</Alert>}
-      <p className="sr-only" role="status" aria-live="polite">{busy ? `${busy}…` : done}</p>
-      {done && !busy && <p className="tview__status">{done}</p>}
-
-      <div className="tgov__grid">
-        {/* About */}
-        <section className="tgov__card" aria-labelledby={`${formId}-about`}>
-          <h3 id={`${formId}-about`} tabIndex={-1}>About</h3>
-          {t.description && <p>{t.description}</p>}
-          <dl className="tdetails__list">
-            {a.rowCount !== undefined && <div><dt>Rows</dt><dd>{formatStat(Number(a.rowCount))}</dd></div>}
-            {a.columnCount !== undefined && <div><dt>Columns</dt><dd>{formatStat(Number(a.columnCount))}</dd></div>}
-            {a.dataSize !== undefined && <div><dt>Size</dt><dd>{formatBytes(Number(a.dataSize))}</dd></div>}
-            {a.dateModified !== undefined && <div><dt>Data changed</dt><dd>{formatWhen(String(a.dateModified))}</dd></div>}
-            {t.createdBy && <div><dt>In the catalog since</dt><dd>{formatWhen(t.creationTimeStamp)} by {t.createdBy}</dd></div>}
-          </dl>
-          {important.length > 0 && (
-            <>
-              <h4>Most important columns</h4>
-              <p>{important.map((c) => <span key={c} className="tables-chip">{c}</span>)}</p>
-            </>
-          )}
-        </section>
-
-        {/* Review status */}
-        <section className="tgov__card" aria-labelledby={`${formId}-review`}>
-          <h3 id={`${formId}-review`} tabIndex={-1}>Review status</h3>
-          <p className="tgov__hint">A data steward&rsquo;s verdict on the table, as SAS Information Catalog shows it.</p>
-          {!reviewOptions && <Loading size="small" />}
-          {reviewOptions && (
-            <div className="tgov__radios" role="radiogroup" aria-labelledby={`${formId}-review`}>
-              {reviewOptions.map((r) => (
-                <label key={r.value} className={`tgov__radio${review === r.value ? ' tgov__radio--on' : ''}`}>
-                  <input
-                    type="radio"
-                    name={`${formId}-review`}
-                    checked={review === r.value}
-                    disabled={!!busy}
-                    aria-describedby={r.description ? `${formId}-rv-${r.value}` : undefined}
-                    onChange={() => void act('Setting the review status', () => setReviewStatus(t.id, r.value), `Review status set to ${r.label}.`)}
-                  />
-                  <span className="tgov__radio-text">
-                    <ReviewChip value={r.value} />
-                    {r.description && <span id={`${formId}-rv-${r.value}`} className="tgov__radio-desc">{r.description}</span>}
-                  </span>
-                </label>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Terms */}
-        <section className="tgov__card tgov__card--wide" aria-labelledby={`${formId}-terms`}>
-          <h3 id={`${formId}-terms`} tabIndex={-1}>Glossary terms <span className="tgov__count">{termCount}</span></h3>
-          <p className="tgov__hint">Point at a term for a summary; select it for everything about it, its parent and child terms.</p>
-          <h4>On the table</h4>
-          <ul className="tgov__chips" aria-label="Terms of the table">
-            {g.tableTerms.length === 0 && <li className="tstats__muted">No term on the table.</li>}
-            {g.tableTerms.map((x) => (
-              <TermChip
-                key={x.relId}
-                as="li"
-                term={x}
-                disabled={!!busy}
-                onRemove={() => void act('Removing the term', () => removeRelationship(x.relId), `Removed the term ${x.name}.`)}
-              />
-            ))}
+    <div className="tgov tgov--compact">
+      {/* Header: review status, figures that jump to their card, the analysis. */}
+      <section className="tgov__head" aria-labelledby={id('h')}>
+        <div className="tgov__head-top">
+          <div>
+            <h2 id={id('h')} className="tgov__title">Governance</h2>
+            <p className="tgov__sub">What SAS Information Catalog holds about the table. Changes are made as you, with your catalog permissions.</p>
+          </div>
+          <div className="tgov__head-tools">
+            {runButton}
+            <GovernanceLink instanceId={t.id} title="Opens the table in SAS Data Governance in a new window" />
+          </div>
+        </div>
+        <div className="tgov__head-row">
+          <ReviewStatusSelect
+            value={review}
+            options={statuses}
+            disabled={!!busy}
+            onChange={(v) => void act('Setting the review status', () => setReviewStatus(t.id, v), `Review status set to ${reviewLabel(v)}.`, true)}
+          />
+          <ul className="tgov__pills" aria-label="Summary">
+            {pill('about', 'Profiled', a.analysisTimeStamp ? formatWhen(String(a.analysisTimeStamp)) : 'not yet')}
+            {Number.isFinite(completeness) && pill('about', 'Complete', `${formatStat(completeness)}%`)}
+            {pill('terms', 'Terms', termCount.toLocaleString())}
+            {pill('tags', 'Tags', g.tags.length.toLocaleString())}
+            {pill('contacts', 'Contacts', g.contacts.length.toLocaleString())}
+            {pill('notes', 'Notes', noteCount.toLocaleString())}
           </ul>
-          <h4>On columns{columnTerms.length > 0 ? ` (${columnTerms.length})` : ''}</h4>
-          {columnTerms.length === 0 && <p className="tstats__muted">No term on a column.</p>}
-          {columnTerms.length > 0 && (
-            <ul className="tgov__colterms">
-              {columnTerms.map((c) => (
-                <li key={c.instance.id}>
-                  <span className="tgov__colname">{c.instance.name}</span>
-                  <span className="tgov__colchips">
-                    {c.terms.map((x) => (
-                      <TermChip
-                        key={x.relId}
-                        term={x}
-                        disabled={!!busy}
-                        removeLabel={`Remove the term ${x.name} from ${c.instance.name}`}
-                        onRemove={() => void act('Removing the term', () => removeRelationship(x.relId), `Removed the term ${x.name} from ${c.instance.name}.`)}
-                      />
-                    ))}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="tgov__add">
-            <label htmlFor={`${formId}-tt`} className="tables-field-label">Assign a term to</label>
-            <select id={`${formId}-tt`} className="sas-input" value={termTarget || t.id} onChange={(e) => setTermTarget(e.target.value)}>
-              {assets.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-            </select>
-            <Picker<CatalogInstance>
-              label="Find a glossary term"
-              placeholder="Find a term (2+ letters)"
-              search={searchTerms}
+        </div>
+        {reviewNote && (
+          <p className="tgov__info">
+            <span aria-hidden="true">ⓘ </span>
+            {reviewNote}
+          </p>
+        )}
+        {g.stale && (
+          <Alert variant="warning">The table changed after its last profile, so the profile may not match the data. Run a new analysis to refresh it.</Alert>
+        )}
+        {g.fromOtherContext && (
+          <p className="tstats__muted">This catalog record was made in the compute context {g.fromOtherContext}; it describes the same library and table.</p>
+        )}
+        {analysisLine}
+        {error && <Alert variant="error">{error}</Alert>}
+        <p className="sr-only" role="status" aria-live="polite">{busy ? `${busy}…` : done}</p>
+        {done && !busy && <p className="tview__status">{done}</p>}
+      </section>
+
+      <div className="tgov__cols">
+        <div className="tgov__stack">
+          {/* Description */}
+          <Card
+            id={id('desc')}
+            title="Description"
+            tools={!descEdit && (
+              <button type="button" className="tables-link" disabled={!!busy} onClick={() => { setDescText(t.description ?? ''); setDescEdit(true); }}>
+                <span aria-hidden="true">✎ </span>Edit<span className="sr-only"> the description</span>
+              </button>
+            )}
+          >
+            {descEdit ? (
+              <form
+                className="tgov__inline"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (descText.trim() === (t.description ?? '').trim()) {
+                    setDescEdit(false);
+                    return;
+                  }
+                  void act('Saving the description', () => setDescription(t.id, descText), 'Saved the description.', true).then((ok) => ok && setDescEdit(false));
+                }}
+              >
+                <label htmlFor={id('desc-text')} className="sr-only">Description</label>
+                <textarea
+                  id={id('desc-text')}
+                  className="sas-input tgov__grow"
+                  rows={2}
+                  value={descText}
+                  autoFocus
+                  onChange={(e) => setDescText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.stopPropagation();
+                      setDescEdit(false);
+                    }
+                  }}
+                />
+                <Button type="submit" size="small" disabled={!!busy}>Save</Button>
+                <Button type="button" size="small" variant="tertiary" onClick={() => setDescEdit(false)}>Cancel</Button>
+              </form>
+            ) : (
+              <p className={t.description ? 'tgov__desc-text' : 'tgov__empty'}>{t.description || 'No description.'}</p>
+            )}
+            <p className="tgov__note">Kept in every record version, so the Profile tab can compare it.</p>
+          </Card>
+
+          {/* Tags */}
+          <Card id={id('tags')} title="Tags" count={g.tags.length}>
+            {g.tags.length === 0 ? (
+              <p className="tgov__empty">No tag.</p>
+            ) : (
+              <ul className="tgov__chiprow" aria-label="Tags">
+                {g.tags.map((x) => {
+                  const n = tagInfo.get(x.id);
+                  return (
+                    <li key={x.id} className="tables-chip tgov__chip" title={n !== undefined ? `On ${n} ${n === 1 ? 'table' : 'tables'}` : undefined}>
+                      <HashIcon />
+                      {x.name}
+                      {n !== undefined && <span className="tgov__chip-n"><span className="sr-only">, on </span>{n}<span className="sr-only"> {n === 1 ? 'table' : 'tables'}</span></span>}
+                      <IconButton size="small" aria-label={`Remove the tag ${x.name}`} disabled={!!busy} onClick={() => void removeTagAsk(x.id, x.name)}>
+                        <CloseIcon />
+                      </IconButton>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <Combobox<TagPick>
+              label="Add a tag"
+              hideLabel
+              placeholder={`Find or create a tag${tags ? ` (${tags.length.toLocaleString()} exist)` : ''}`}
+              noun={['tag', 'tags']}
+              search={searchTags}
               disabled={!!busy}
-              render={(x) => (
-                <>
-                  <strong>{x.name}</strong>
-                  {x.attributes?.status ? <span className="tstats__muted"> · {String(x.attributes.status)}</span> : null}
-                  {x.description && <span className="tgov__desc">{x.description}</span>}
-                </>
+              onPick={(v) => act('Adding the tag', () => addTag(t.id, v.name), v.create ? `Created the tag ${v.name} and added it.` : `Added the tag ${v.name}.`)}
+            />
+            <p className="tgov__note">The number on a tag is how many tables have it.</p>
+          </Card>
+
+          {/* Contacts */}
+          <Card id={id('contacts')} title="Contacts" count={g.contacts.length}>
+            {g.contacts.length === 0 ? (
+              <p className="tgov__empty">No contact.</p>
+            ) : (
+              <ul className="tgov__chiprow" aria-label="Contacts">
+                {g.contacts.map((x) => (
+                  <li key={x.relId} className="tables-chip tgov__chip" title={x.addedBy ? `Added by ${x.addedBy}${x.addedAt ? `, ${formatWhen(x.addedAt)}` : ''}` : undefined}>
+                    {x.principalType === 'group' ? <GroupIcon /> : <UserIcon />}
+                    {x.name}
+                    <span className="sr-only">, {x.principalType === 'group' ? 'group' : 'user'}</span>
+                    <IconButton size="small" aria-label={`Remove the contact ${x.name}`} disabled={!!busy}
+                      onClick={() => void act('Removing the contact', () => removeRelationship(x.relId), `Removed the contact ${x.name}.`)}>
+                      <CloseIcon />
+                    </IconButton>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <Combobox<Identity>
+              label="Add a contact"
+              hideLabel
+              placeholder="Find a user or group"
+              noun={['user or group', 'users and groups']}
+              prompt="Type a name or user ID."
+              search={searchContacts}
+              disabled={!!busy}
+              onPick={(x) => act('Adding the contact', () => addContact(t.id, x), `Added ${x.name} as a contact.`)}
+            />
+          </Card>
+
+          {/* Notes */}
+          <Card id={id('notes')} title="Notes" count={noteCount}>
+            {notes.length > 0 && (
+              <ul className="tgov__notelist">
+                {notes.map(({ n, col }) => {
+                  const where = col ? `column ${col}` : 'the table';
+                  return (
+                    <li key={n.relId}>
+                      {col ? colLink(col, 'tgov__note-on') : <span className="tgov__note-on">Table</span>}
+                      <span className="tgov__note-body">{n.contents}</span>
+                      <span className="tgov__note-by">{n.createdBy}{n.createdAt ? `, ${formatWhen(n.createdAt)}` : ''}</span>
+                      <IconButton size="small" variant="danger" aria-label={`Delete the note on ${where}`} disabled={!!busy} onClick={() => deleteNoteAsk(n, where)}>
+                        <CloseIcon />
+                      </IconButton>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {noteOpen ? (
+              <form
+                className="tgov__inline tgov__inline--wrap"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const text = noteText.trim();
+                  if (!text) return;
+                  void act('Adding the note', () => addNote(noteTo, text), `Added a note to ${assetLabel(noteTo)}.`).then((ok) => {
+                    if (ok) {
+                      setNoteText('');
+                      setNoteOpen(false);
+                    }
+                  });
+                }}
+              >
+                {assetSelect(id('nt'), noteTo, setNoteTarget, 'On')}
+                <span className="tgov__field tgov__grow">
+                  <label htmlFor={id('ntext')}>Note</label>
+                  <textarea
+                    id={id('ntext')}
+                    className="sas-input"
+                    rows={2}
+                    autoFocus
+                    value={noteText}
+                    onChange={(e) => setNoteText(e.target.value)}
+                    placeholder="What should the next person know?"
+                  />
+                </span>
+                <span className="tgov__inline-actions">
+                  <Button type="submit" size="small" disabled={!noteText.trim() || !!busy}>Add</Button>
+                  <Button type="button" size="small" variant="tertiary" onClick={() => setNoteOpen(false)}>Cancel</Button>
+                </span>
+              </form>
+            ) : (
+              <p className="tgov__empty">
+                {notes.length === 0 && 'No notes. '}
+                <button type="button" className="tables-link tgov__linkbtn" disabled={!!busy} onClick={() => setNoteOpen(true)}>Add a note</button>
+              </p>
+            )}
+          </Card>
+        </div>
+
+        <div className="tgov__stack">
+          {/* About the profile */}
+          <Card id={id('about')} title="About the profile">
+            <dl className="tgov__facts">
+              {a.rowCount !== undefined && <div><dt>Rows</dt><dd>{formatStat(Number(a.rowCount))}</dd></div>}
+              {a.columnCount !== undefined && <div><dt>Columns</dt><dd>{formatStat(Number(a.columnCount))}</dd></div>}
+              {a.dataSize !== undefined && <div><dt>Size</dt><dd>{formatBytes(Number(a.dataSize))}</dd></div>}
+              {a.dateModified !== undefined && <div><dt>Data changed</dt><dd>{formatWhen(String(a.dateModified))}</dd></div>}
+              <div><dt>Profiled</dt><dd>{a.analysisTimeStamp ? formatWhen(String(a.analysisTimeStamp)) : 'not yet'}</dd></div>
+              {t.createdBy && <div><dt>In the catalog since</dt><dd>{formatWhen(t.creationTimeStamp)} by {t.createdBy}</dd></div>}
+              {important.length > 0 && <div><dt>Most important columns</dt><dd>{important.join(', ')}</dd></div>}
+            </dl>
+            <details className="tgov__more">
+              <summary>All catalog attributes ({attrRows.length})</summary>
+              <dl className="tgov__facts tgov__facts--attrs">
+                {attrRows.map(([k, v]) => (
+                  <div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>
+                ))}
+              </dl>
+            </details>
+          </Card>
+
+          {/* Analysis runs */}
+          <Card id={id('runs')} title="Analysis runs" count={jobs?.length}>
+            {jobsError && <p className="tgov__error">{jobsError}</p>}
+            {!jobs && !jobsError && <Loading size="small" />}
+            {jobs && jobs.length === 0 && <p className="tgov__empty">No analysis job found.</p>}
+            {jobs && jobs.length > 0 && (
+              <table className="tgov__table">
+                <caption className="sr-only">Analysis jobs</caption>
+                <thead>
+                  <tr><th scope="col">Started</th><th scope="col">By</th><th scope="col">Status</th></tr>
+                </thead>
+                <tbody>
+                  {runs.map((j) => (
+                    <tr key={j.id}>
+                      <th scope="row">{formatWhen(j.creationTimeStamp)}</th>
+                      <td>{j.createdBy}</td>
+                      <td>{j.status ? j.status : <span className="tstats__muted">not reported</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {jobs && jobs.length > RUNS_SHOWN && (
+              <button type="button" className="tables-link tgov__linkbtn" aria-expanded={allRuns} onClick={() => setAllRuns((x) => !x)}>
+                {allRuns ? 'Show fewer' : `Show all ${jobs.length}`}
+              </button>
+            )}
+            <p className="tgov__note">The catalog names its jobs by table name only, so these are the jobs for any table named {table.name}.</p>
+          </Card>
+
+          {/* History */}
+          <Card id={id('hist')} title="Record history">
+            <HistorySection tableKey={tableKey(table)} governance={g} />
+          </Card>
+        </div>
+
+        {/* Glossary terms */}
+        <Card id={id('terms')} title="Glossary terms" count={termCount} wide>
+          <div className="tgov__lines">
+            <div className="tgov__line">
+              <span className="tgov__line-k">Table</span>
+              {g.tableTerms.length === 0 ? (
+                <span className="tgov__empty">none</span>
+              ) : (
+                <ul className="tgov__chiprow" aria-label="Terms of the table">
+                  {g.tableTerms.map((x) => (
+                    <TermChip
+                      key={x.relId}
+                      as="li"
+                      term={x}
+                      disabled={!!busy}
+                      removeLabel={`Remove the term ${x.name} from the table`}
+                      onRemove={() => void act('Removing the term', () => removeRelationship(x.relId), `Removed the term ${x.name}.`)}
+                    />
+                  ))}
+                </ul>
               )}
+            </div>
+            {columnTerms.map((c) => (
+              <div key={c.col.instance.id} className="tgov__line">
+                {colLink(c.name, 'tgov__line-k')}
+                <ul className="tgov__chiprow" aria-label={`Terms of column ${c.name}`}>
+                  {c.col.terms.map((x) => (
+                    <TermChip
+                      key={x.relId}
+                      as="li"
+                      term={x}
+                      disabled={!!busy}
+                      removeLabel={`Remove the term ${x.name} from ${c.name}`}
+                      onRemove={() => void act('Removing the term', () => removeRelationship(x.relId), `Removed the term ${x.name} from ${c.name}.`)}
+                    />
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+          <div className="tgov__inline tgov__inline--wrap tgov__assign">
+            {assetSelect(id('tt'), termTo, setTermTarget, 'Assign to')}
+            <Combobox<GlossaryTerm>
+              className="tgov__grow"
+              label="Glossary term"
+              placeholder={`Find a term${glossaryTotal !== null ? ` (${glossaryTotal.toLocaleString()} in the glossary)` : ''}`}
+              noun={['term', 'terms']}
+              search={searchTermOptions}
+              showAllOnFocus={false}
+              disabled={!!busy}
+              card={termCard}
               onPick={(x) => {
-                const target = termTarget || t.id;
-                const label = assets.find((s) => s.id === target)?.label.toLowerCase() ?? 'the table';
-                void act('Assigning the term', () => assignTerm(x.id, target).then(() => undefined), `Assigned ${x.name} to ${label}.`);
+                const on = termTo === t.id ? g.tableTerms : g.columns.find((c) => c.instance.id === termTo)?.terms ?? [];
+                if (on.some((r) => r.name === x.name)) {
+                  setError(null);
+                  setDone(`${x.name} is already assigned to ${assetLabel(termTo)}.`);
+                  return;
+                }
+                return act('Assigning the term', () => assignGlossaryTerm(x, termTo), `Assigned ${x.name} to ${assetLabel(termTo)}.`);
               }}
             />
           </div>
-        </section>
+          <p className="tgov__note">Point at a term for a summary; select it for everything about it.</p>
+        </Card>
 
-        {/* Tags */}
-        <section className="tgov__card" aria-labelledby={`${formId}-tags`}>
-          <h3 id={`${formId}-tags`} tabIndex={-1}>Tags <span className="tgov__count">{g.tags.length}</span></h3>
-          <ul className="tgov__chips" aria-label="Tags">
-            {g.tags.length === 0 && <li className="tstats__muted">No tag.</li>}
-            {g.tags.map((x) => (
-              <li key={x.id} className="tables-chip">
-                {x.name}
-                <IconButton size="small" aria-label={`Remove the tag ${x.name}`} disabled={!!busy} onClick={() => void removeTagAsk(x.id, x.name)}>
-                  <CloseIcon />
-                </IconButton>
-              </li>
-            ))}
-          </ul>
-          <form
-            className="tgov__add tgov__add--row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const name = tagText.trim();
-              if (!name) return;
-              void act('Adding the tag', () => addTag(t.id, name), `Added the tag ${name}.`).then(() => setTagText(''));
-            }}
-          >
-            <label htmlFor={`${formId}-tag`} className="sr-only">Tag</label>
-            <input id={`${formId}-tag`} className="sas-input" list={`${formId}-tags-list`} value={tagText} onChange={(e) => setTagText(e.target.value)} placeholder="Add a tag (new or existing)" />
-            <datalist id={`${formId}-tags-list`}>{tagNames.map((n) => <option key={n} value={n} />)}</datalist>
-            <Button type="submit" size="small" variant="secondary" disabled={!tagText.trim() || !!busy}>Add</Button>
-          </form>
-        </section>
-
-        {/* Contacts */}
-        <section className="tgov__card" aria-labelledby={`${formId}-contacts`}>
-          <h3 id={`${formId}-contacts`} tabIndex={-1}>Contacts <span className="tgov__count">{g.contacts.length}</span></h3>
-          <ul className="tgov__chips" aria-label="Contacts">
-            {g.contacts.length === 0 && <li className="tstats__muted">No contact.</li>}
-            {g.contacts.map((x) => (
-              <li key={x.relId} className="tables-chip" title={x.addedBy ? `Added by ${x.addedBy}` : undefined}>
-                {x.name}{x.principalType === 'group' ? ' (group)' : ''}
-                <IconButton size="small" aria-label={`Remove the contact ${x.name}`} disabled={!!busy}
-                  onClick={() => void act('Removing the contact', () => removeRelationship(x.relId), `Removed the contact ${x.name}.`)}>
-                  <CloseIcon />
-                </IconButton>
-              </li>
-            ))}
-          </ul>
-          <div className="tgov__add">
-            <Picker<Identity>
-              label="Find a user or group"
-              placeholder="Find a user or group (2+ letters)"
-              search={searchIdentities}
-              disabled={!!busy}
-              render={(x) => (
-                <>
-                  <strong>{x.name}</strong> <span className="tstats__muted">{x.kind === 'group' ? 'group' : x.id}</span>
-                </>
-              )}
-              onPick={(x) => void act('Adding the contact', () => addContact(t.id, x), `Added ${x.name} as a contact.`)}
-            />
+        {/* Column classifications */}
+        <Card id={id('cls')} title="Column classifications" wide>
+          <p className="tgov__note">
+            The classification each column shows, and its privacy. One set by a user wins over the suggestions and stays after a new
+            analysis. <SampleNote />
+          </p>
+          {catalog.loading && catalog.classes.size === 0 && <Loading size="small" message="Reading the classifications…" />}
+          <div className="tgov__cls-scroll">
+            <table className="tgov__table tgov__table--cls">
+              <caption className="sr-only">Column classifications</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Column</th>
+                  <th scope="col">Label</th>
+                  <th scope="col">Classification</th>
+                  <th scope="col">Privacy</th>
+                  <th scope="col"><span className="sr-only">Action</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {columns.map((c) => {
+                  const link = catalog.classification(c.name);
+                  const privacy = link?.userAssigned ? link.privacy : str(c.attributes?.informationPrivacy) || link?.privacy;
+                  return (
+                    <tr key={c.col.instance.id}>
+                      <th scope="row">{colLink(c.name)}</th>
+                      <td>{catalog.columnLabel(c.name) ?? ''}</td>
+                      <td>{link ? <ClassificationChip link={link} /> : <span className="tstats__muted">none</span>}</td>
+                      <td><PrivacyBadge value={privacy} showNone /></td>
+                      <td className="tgov__cls-act">
+                        <button
+                          type="button"
+                          className="tables-link"
+                          disabled={!!busy}
+                          aria-label={`Change the classification of ${c.name}`}
+                          onClick={() => setClassFor({ id: c.col.instance.id, name: c.name, label: catalog.columnLabel(c.name) })}
+                        >
+                          Change…
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-        </section>
-
-        {/* Notes */}
-        <section className="tgov__card tgov__card--wide" aria-labelledby={`${formId}-notes`}>
-          <h3 id={`${formId}-notes`} tabIndex={-1}>Notes <span className="tgov__count">{noteCount}</span></h3>
-          {g.tableNotes.length === 0 && columnNotes.length === 0 && <p className="tstats__muted">No notes.</p>}
-          <ul className="tgov__notes">
-            {[
-              ...g.tableNotes.map((n) => ({ n, where: 'the table' })),
-              ...columnNotes.flatMap((c) => c.notes.map((n) => ({ n, where: `column ${c.instance.name}` }))),
-            ].map(({ n, where }) => (
-              <li key={n.relId}>
-                <div className="tgov__note-head">
-                  <span className="tgov__colname">{where === 'the table' ? 'Table' : where.replace(/^column /, '')}</span>
-                  <span className="tstats__muted">{n.createdBy}{n.createdAt ? `, ${formatWhen(n.createdAt)}` : ''}</span>
-                  <IconButton size="small" variant="danger" aria-label={`Delete the note on ${where}`} disabled={!!busy} onClick={() => deleteNoteAsk(n, where)}>
-                    <CloseIcon />
-                  </IconButton>
-                </div>
-                <p className="tgov__note-text">{n.contents}</p>
-              </li>
-            ))}
-          </ul>
-          <form
-            className="tgov__add"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const text = noteText.trim();
-              if (!text) return;
-              const target = noteTarget || t.id;
-              const label = assets.find((s) => s.id === target)?.label.toLowerCase() ?? 'the table';
-              void act('Adding the note', () => addNote(target, text), `Added a note to ${label}.`).then(() => setNoteText(''));
-            }}
-          >
-            <label htmlFor={`${formId}-nt`} className="tables-field-label">Add a note to</label>
-            <select id={`${formId}-nt`} className="sas-input" value={noteTarget || t.id} onChange={(e) => setNoteTarget(e.target.value)}>
-              {assets.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-            </select>
-            <label htmlFor={`${formId}-ntext`} className="sr-only">Note</label>
-            <textarea id={`${formId}-ntext`} className="sas-input" rows={3} value={noteText} onChange={(e) => setNoteText(e.target.value)} placeholder="What should the next person know?" />
-            <div><Button type="submit" size="small" variant="secondary" disabled={!noteText.trim() || !!busy}>Add the note</Button></div>
-          </form>
-        </section>
-
-        {/* History */}
-        <section className="tgov__card tgov__card--wide" aria-labelledby={`${formId}-hist`}>
-          <h3 id={`${formId}-hist`}>History</h3>
-          <HistorySection tableKey={tableKey(table)} governance={g} />
-        </section>
-
-        {/* Analysis runs */}
-        <section className="tgov__card" aria-labelledby={`${formId}-runs`}>
-          <h3 id={`${formId}-runs`}>Analysis runs</h3>
-          <p className="tstats__muted">The catalog names its jobs by table name only, so these are the jobs for any table named {table.name}.</p>
-          {jobsError && <p className="tgov__error">{jobsError}</p>}
-          {!jobs && !jobsError && <Loading size="small" />}
-          {jobs && jobs.length === 0 && <p className="tstats__muted">No analysis job found.</p>}
-          {jobs && jobs.length > 0 && (
-            <ul className="tgov__runs">
-              {jobs.map((j) => (
-                <li key={j.id}>
-                  {formatWhen(j.creationTimeStamp)} <span className="tstats__muted">by {j.createdBy}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        {/* All attributes */}
-        <section className="tgov__card" aria-labelledby={`${formId}-attrs`}>
-          <details>
-            <summary><h3 id={`${formId}-attrs`}>All catalog attributes ({attrRows.length})</h3></summary>
-            <dl className="tdetails__list">
-              {attrRows.map(([k, v]) => (
-                <div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>
-              ))}
-            </dl>
-          </details>
-        </section>
+        </Card>
       </div>
+
+      {classFor && (
+        <ClassificationDialog
+          column={classFor}
+          links={catalog.classificationLinks(classFor.name)}
+          onClose={() => setClassFor(null)}
+          onSaved={() => {
+            setError(null);
+            setDone(`Saved the classification of ${classFor.name}.`);
+            catalog.reload();
+          }}
+        />
+      )}
 
       {confirm && (
         <Modal

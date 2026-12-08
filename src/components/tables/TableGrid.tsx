@@ -15,15 +15,23 @@
  * copied as the rows and columns they cover, with the cells between them
  * left empty.
  *
+ * Right-click a cell (or Shift+F10) for quick filters on its value; the
+ * header menu has them too. Missing values show as "∅ missing" in italics,
+ * and the row search's text is marked in the text columns it searches.
+ * Under each header, an optional strip shows what the catalog's profile
+ * says about the column.
+ *
  * ARIA grid: the grid holds the focus and names the active cell with
  * aria-activedescendant; aria-rowcount gives the full row count.
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MenuButton, type MenuItem } from '../common/MenuButton';
 import { FIRST_BLOCK, type RawRow, type RowQuery, type TableReader } from '../../api/tables/tableReader';
-import type { GridColumn, QuickFilter, SortKey } from '../../utils/tables/where';
+import type { GridColumn, SortKey } from '../../utils/tables/where';
 import { nextSort } from '../../utils/tables/where';
+import { valueFilter, type FilterDraft } from '../../utils/tables/filterModel';
+import { marked } from './FilterBuilder';
 import { copyCells, toCsv, toMarkdown } from '../../utils/tables/clipboard';
 import { copyText } from '../../utils/apiErrors';
 import { buildDataStep } from '../../utils/tables/dataStep';
@@ -31,6 +39,9 @@ import { buildDataStep } from '../../utils/tables/dataStep';
 export const BLOCK = FIRST_BLOCK;
 const ROW_H = 28;
 const HEADER_H = 34;
+/** Extra header height for the column name under its label, and for the profile strip. */
+const SUB_H = 14;
+const STRIP_H = 38;
 const NUM_W = 64;
 /** Browsers cap element heights; beyond this the scroll is scaled. */
 const MAX_PX = 8_000_000;
@@ -56,7 +67,16 @@ interface Props {
   total: number | null;
   showLabels: boolean;
   onSort: (sort: SortKey[]) => void;
-  onQuickFilter: (f: QuickFilter) => void;
+  /** Adds a filter (the menus' quick filters). */
+  onFilter: (d: FilterDraft) => void;
+  /** Opens the filter editor on a column. */
+  onAddFilter?: (column: string) => void;
+  /** Opens the catalog's profile of a column. */
+  onOpenProfile?: (column: string) => void;
+  /** The profile strip under a header; the strip row shows when given. */
+  strip?: (c: GridColumn, width: number) => React.ReactNode;
+  /** The row search's text, marked in the text cells. */
+  highlight?: string;
   onStatus: (text: string) => void;
   /** Rows and columns the selection covers (a single cell: 1 and 1). */
   onSelection?: (rows: number, cols: number) => void;
@@ -71,6 +91,96 @@ interface Props {
 }
 
 export type CopyFormat = 'cells' | 'csv' | 'markdown' | 'datastep';
+
+/** A shown value that is missing: blank text, or a number shown as a dot. */
+export const isMissingShown = (c: GridColumn, v: string): boolean => v === '' || (c.kind === 'num' && v === '.');
+
+/**
+ * A menu opened at the pointer (a cell's right-click menu): arrows, Home and
+ * End move, Escape closes it and gives the focus back, Tab or a press outside
+ * closes it.
+ */
+const ContextMenu: React.FC<{ x: number; y: number; label: string; title: React.ReactNode; items: MenuItem[]; onClose: (refocus: boolean) => void }> = ({
+  x, y, label, title, items, onClose,
+}) => {
+  const ref = useRef<HTMLDivElement>(null);
+  const enabled = items.map((it, i) => (it.disabled ? -1 : i)).filter((i) => i >= 0);
+  const [focus, setFocus] = useState(enabled[0] ?? 0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.left = `${Math.max(8, Math.min(window.innerWidth - el.offsetWidth - 8, x))}px`;
+    el.style.top = `${Math.max(8, Math.min(window.innerHeight - el.offsetHeight - 8, y))}px`;
+  }, [x, y]);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLElement>(`[data-mi="${focus}"]`)?.focus();
+  }, [focus]);
+  useEffect(() => {
+    const down = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose(false);
+    };
+    const away = () => onClose(false);
+    document.addEventListener('mousedown', down);
+    window.addEventListener('resize', away);
+    return () => {
+      document.removeEventListener('mousedown', down);
+      window.removeEventListener('resize', away);
+    };
+  }, [onClose]);
+  const move = (d: number) => {
+    const at = enabled.indexOf(focus);
+    setFocus(enabled[(at + d + enabled.length) % enabled.length] ?? focus);
+  };
+  return (
+    <div
+      ref={ref}
+      role="menu"
+      aria-label={label}
+      className="sas-menu-button__menu tgrid__ctx"
+      style={{ position: 'fixed', left: x, top: y }}
+      onKeyDown={(e) => {
+        switch (e.key) {
+          case 'ArrowDown': move(1); break;
+          case 'ArrowUp': move(-1); break;
+          case 'Home': setFocus(enabled[0] ?? 0); break;
+          case 'End': setFocus(enabled[enabled.length - 1] ?? 0); break;
+          case 'Escape': e.stopPropagation(); onClose(true); break;
+          case 'Tab': onClose(false); return;
+          default: return;
+        }
+        e.preventDefault();
+      }}
+    >
+      <p className="tgrid__ctx-title" aria-hidden="true">{title}</p>
+      {items.map((it, i) => (
+        <React.Fragment key={it.id}>
+          {it.group && it.group !== items[i - 1]?.group && (
+            <>
+              <div role="separator" className="sas-menu-button__separator" />
+              <div className="sas-menu-button__heading" aria-hidden="true">{it.group}</div>
+            </>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            data-mi={i}
+            tabIndex={i === focus ? 0 : -1}
+            aria-disabled={it.disabled || undefined}
+            className="sas-menu-button__item"
+            onClick={() => {
+              if (it.disabled) return;
+              onClose(!/^(stats|add)/.test(it.id));
+              it.onSelect();
+            }}
+          >
+            <span className="sas-menu-button__item-label">{it.label}</span>
+            {it.description && <span className="sas-menu-button__item-desc">{it.description}</span>}
+          </button>
+        </React.Fragment>
+      ))}
+    </div>
+  );
+};
 
 /** Sorted, merged row intervals of the ranges. */
 function rowIntervals(ranges: readonly Selection[]): Array<[number, number]> {
@@ -99,10 +209,14 @@ const colWidth = (c: GridColumn, showLabel: boolean) => {
 };
 
 export const TableGrid: React.FC<Props> = ({
-  gridId, reader, columns, query, total, showLabels, onSort, onQuickFilter, onStatus, onSelection, copyRequest, copyAs = 'cells', dataStep, onColumnStats,
+  gridId, reader, columns, query, total, showLabels, onSort, onFilter, onAddFilter, onOpenProfile, strip, highlight, onStatus, onSelection, copyRequest,
+  copyAs = 'cells', dataStep, onColumnStats,
 }) => {
+  const headH = HEADER_H + (showLabels && columns.some((c) => c.label && c.label !== c.name) ? SUB_H : 0) + (strip ? STRIP_H : 0);
+  const [ctx, setCtx] = useState<{ x: number; y: number; r: number; c: number } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
+  const [scrollLeft, setScrollLeft] = useState(0);
   const [viewH, setViewH] = useState(400);
   const [blocks, setBlocks] = useState<Map<number, string[][]>>(new Map());
   const [failed, setFailed] = useState<string | null>(null);
@@ -137,7 +251,10 @@ export const TableGrid: React.FC<Props> = ({
     if (scrollFrame.current) return;
     scrollFrame.current = requestAnimationFrame(() => {
       scrollFrame.current = 0;
-      if (scrollRef.current) setScrollTop(scrollRef.current.scrollTop);
+      if (scrollRef.current) {
+        setScrollTop(scrollRef.current.scrollTop);
+        setScrollLeft(scrollRef.current.scrollLeft);
+      }
     });
   }, []);
   useEffect(() => () => cancelAnimationFrame(scrollFrame.current), []);
@@ -149,7 +266,7 @@ export const TableGrid: React.FC<Props> = ({
   const rowCount = total ?? exactFromBlocks ?? (lastBlock >= 0 ? (lastBlock + 2) * BLOCK : 0);
   const atLeast = total === null && exactFromBlocks === null;
 
-  const bodyH = Math.max(ROW_H, viewH - HEADER_H);
+  const bodyH = Math.max(ROW_H, viewH - headH);
   const fullPx = rowCount * ROW_H;
   const virtPx = Math.min(fullPx, MAX_PX);
   const scale = fullPx > virtPx ? (fullPx - bodyH) / Math.max(1, virtPx - bodyH) : 1;
@@ -297,7 +414,9 @@ export const TableGrid: React.FC<Props> = ({
     return { rows: out, cols, capped };
   }, [blocks, reader, query, columns]);
 
-  const copySelection = useCallback(async () => {
+  /** Copies the selection; Ctrl+C and the menus copy cells, the toolbar asks for its format. */
+  const copySelection = useCallback(async (as: CopyFormat = 'cells') => {
+    const copyAs = as;
     const whole = copyAs === 'datastep' && dataStep?.whole;
     const sels: Selection[] = whole
       ? [{ r0: 0, r1: Math.max(0, (total ?? COPY_CAP) - 1), c0: 0, c1: columns.length - 1 }]
@@ -331,11 +450,68 @@ export const TableGrid: React.FC<Props> = ({
     } catch (e) {
       onStatus(`The rows could not be fetched: ${(e as Error).message}`);
     }
-  }, [allSel, active, columns, gatherCells, onStatus, copyAs, dataStep, total]);
+  }, [allSel, active, columns, gatherCells, onStatus, dataStep, total]);
 
   useEffect(() => {
-    if (copyRequest) void copySelection();
+    if (copyRequest) void copySelection(copyAs);
   }, [copyRequest]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** "Only this value" / "Exclude this value" for a cell: compared as stored, not as formatted. */
+  const filterOnValue = async (r: number, ci: number, exclude: boolean) => {
+    const c = columns[ci];
+    const shown = cell(r, ci);
+    if (!c || shown === undefined) return;
+    let raw: string | number | null | undefined;
+    try {
+      raw = (await reader.rawRows(query, r, 1, columns))[0]?.[ci];
+    } catch {
+      raw = undefined;
+    }
+    const missing = raw === null || (typeof raw === 'string' && raw.trim() === '') || (raw === undefined && isMissingShown(c, shown));
+    if (missing) {
+      onFilter({ column: c.name, op: exclude ? 'notmissing' : 'missing', values: [] });
+      return;
+    }
+    const d = valueFilter(c, shown, raw, exclude);
+    if (d) onFilter(d);
+    else onStatus(`The shown value ${shown} of ${c.name} cannot be filtered on exactly. Use Add filter and enter the value.`);
+  };
+
+  const shownAt = (r: number, ci: number): string | undefined => {
+    const v = cell(r, ci);
+    return v === undefined || !columns[ci] ? undefined : isMissingShown(columns[ci], v) ? '∅ missing' : v;
+  };
+
+  /** The filter part of the header and cell menus. `r` is the row whose value is used. */
+  const filterItems = (ci: number, r: number): MenuItem[] => {
+    const c = columns[ci];
+    const shown = shownAt(r, ci);
+    const has = shown !== undefined;
+    const what = has ? `Row ${(r + 1).toLocaleString()}: ${shown.length > 40 ? `${shown.slice(0, 39)}…` : shown}` : 'Select a cell in this column first';
+    return [
+      { id: 'only', label: 'Only this value', description: what, group: 'Filter', disabled: !has, onSelect: () => void filterOnValue(r, ci, false) },
+      { id: 'exclude', label: 'Exclude this value', description: what, group: 'Filter', disabled: !has, onSelect: () => void filterOnValue(r, ci, true) },
+      { id: 'missing', label: 'Only missing', group: 'Filter', onSelect: () => onFilter({ column: c.name, op: 'missing', values: [] }) },
+      { id: 'notmissing', label: 'Hide missing', group: 'Filter', onSelect: () => onFilter({ column: c.name, op: 'notmissing', values: [] }) },
+      ...(onAddFilter ? [{ id: 'addfilter', label: `Add a filter on ${c.name}…`, group: 'Filter', onSelect: () => onAddFilter(c.name) }] : []),
+    ];
+  };
+
+  const cellMenu = (ci: number, r: number): MenuItem[] => [
+    { id: 'copy', label: 'Copy', description: 'Ctrl+C, for Excel and Teams', onSelect: () => void copySelection('cells') },
+    ...(onColumnStats ? [{ id: 'stats', label: 'Column statistics', description: columns[ci].name, onSelect: () => onColumnStats(columns[ci]) }] : []),
+    ...filterItems(ci, r),
+  ];
+
+  const openCellMenu = (r: number, c: number, x: number, y: number) => {
+    if (c < 0 || r < 0 || r >= rowCount) return;
+    setCtx({ r, c, x, y });
+  };
+
+  const closeCellMenu = useCallback((refocus: boolean) => {
+    setCtx(null);
+    if (refocus) scrollRef.current?.focus({ preventScroll: true });
+  }, []);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     const page = Math.max(1, Math.floor(bodyH / ROW_H) - 1);
@@ -371,8 +547,16 @@ export const TableGrid: React.FC<Props> = ({
       case 'c':
       case 'C':
         if (!ctrl) return;
-        void copySelection();
+        void copySelection('cells');
         break;
+      case 'ContextMenu':
+      case 'F10': {
+        if (e.key === 'F10' && !e.shiftKey) return;
+        const el = document.getElementById(cellId(active.r, active.c));
+        const box = (el ?? scrollRef.current)?.getBoundingClientRect();
+        if (box) openCellMenu(active.r, active.c, box.left + 8, box.bottom + 2);
+        break;
+      }
       case 'Escape':
         if (!anchor && ranges.length === 0) return;
         setAnchor(null);
@@ -457,16 +641,12 @@ export const TableGrid: React.FC<Props> = ({
 
   const headerMenu = (c: GridColumn): MenuItem[] => [
     ...(onColumnStats ? [{ id: 'stats', label: 'Column statistics', description: 'On the rows the filter keeps', onSelect: () => onColumnStats(c) }] : []),
+    ...(onOpenProfile ? [{ id: 'profile', label: 'Open the full profile', description: 'The catalog\u2019s profile of the column', onSelect: () => onOpenProfile(c.name) }] : []),
     { id: 'asc', label: 'Sort ascending', onSelect: () => onSort([{ column: c.name, descending: false }]) },
     { id: 'desc', label: 'Sort descending', onSelect: () => onSort([{ column: c.name, descending: true }]) },
     { id: 'add', label: 'Add as next sort key', description: 'Up to 3 keys', onSelect: () => onSort(nextSort(query.sort, c.name, true)), disabled: query.sort.length >= 3 && !sortOf(c.name) },
     { id: 'clear', label: 'Clear the sort', onSelect: () => onSort([]), disabled: query.sort.length === 0 },
-    { id: 'missing', label: 'Show only missing', group: 'Filter', onSelect: () => onQuickFilter({ kind: 'missing', column: c.name, missing: true }) },
-    { id: 'notmissing', label: 'Hide missing', group: 'Filter', onSelect: () => onQuickFilter({ kind: 'missing', column: c.name, missing: false }) },
-    {
-      id: 'equals', label: 'Only the selected value', group: 'Filter', disabled: cell(active.r, columns.indexOf(c)) === undefined,
-      onSelect: () => onQuickFilter({ kind: 'equals', column: c.name, value: cell(active.r, columns.indexOf(c)) ?? '', numeric: c.kind === 'num' }),
-    },
+    ...filterItems(columns.indexOf(c), active.r),
     {
       id: 'select', label: 'Select the column', group: 'Select', onSelect: () => selectColumn(columns.indexOf(c), false),
     },
@@ -492,6 +672,7 @@ export const TableGrid: React.FC<Props> = ({
         {columns.map((c, ci) => {
           const v = loaded?.[ci];
           const isActive = active.r === r && active.c === ci;
+          const miss = v !== undefined && isMissingShown(c, v);
           return (
             <div
               key={c.name}
@@ -505,7 +686,9 @@ export const TableGrid: React.FC<Props> = ({
               style={{ left: lefts.out[ci], width: widths[ci] }}
               title={v && v.length > 30 ? v : undefined}
             >
-              {v === undefined ? '' : v}
+              {v === undefined ? '' : miss ? (
+                <span className="tgrid__miss"><span aria-hidden="true">∅ </span>missing</span>
+              ) : highlight && c.kind === 'char' ? marked(v, highlight) : v}
             </div>
           );
         })}
@@ -537,8 +720,20 @@ export const TableGrid: React.FC<Props> = ({
         onKeyDown={onKeyDown}
         onMouseDown={onMouseDown}
         onMouseMove={onMouseMove}
+        onContextMenu={(e) => {
+          const at = cellAt(e);
+          if (!at || at.c < 0) return;
+          e.preventDefault();
+          scrollRef.current?.focus({ preventScroll: true });
+          if (!inSel(at.r, at.c)) {
+            setRanges([]);
+            setAnchor(null);
+            setActive(at);
+          }
+          openCellMenu(at.r, at.c, e.clientX, e.clientY);
+        }}
       >
-        <div role="row" aria-rowindex={1} className="tgrid__head" style={{ width: lefts.width, height: HEADER_H }}>
+        <div role="row" aria-rowindex={1} className="tgrid__head" style={{ width: lefts.width, height: headH }}>
           <div role="columnheader" className="tgrid__num tgrid__num--head" style={{ width: NUM_W }}>
             <span className="sr-only">Row</span>#
           </div>
@@ -550,7 +745,7 @@ export const TableGrid: React.FC<Props> = ({
                 role="columnheader"
                 aria-colindex={ci + 2}
                 aria-sort={s ? (s.descending ? 'descending' : 'ascending') : undefined}
-                className={`tgrid__hcell${c.kind === 'num' ? ' tgrid__hcell--num' : ''}`}
+                className={`tgrid__hcell${c.kind === 'num' ? ' tgrid__hcell--num' : ''}${strip ? ' tgrid__hcell--strip' : ''}`}
                 style={{ left: lefts.out[ci], width: widths[ci] }}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -569,7 +764,12 @@ export const TableGrid: React.FC<Props> = ({
                   }}
                   title={`${c.name}${c.label ? ` — ${c.label}` : ''}${c.format ? ` (format ${c.format})` : ''}\nClick to sort, Shift+click to add a sort key, Ctrl+click to select the column. Right-click for more.`}
                 >
-                  <span className="tgrid__hname">{showLabels && c.label ? c.label : c.name}</span>
+                  <span className="tgrid__hnames">
+                    <span className="tgrid__hname">{showLabels && c.label ? c.label : c.name}</span>
+                    {headH - (strip ? STRIP_H : 0) > HEADER_H && (
+                      <span className="tgrid__hsub">{showLabels && c.label && c.label !== c.name ? c.name : ' '}</span>
+                    )}
+                  </span>
                   {s && (
                     <span className="tgrid__sortmark" aria-hidden="true">
                       {s.descending ? '▼' : '▲'}
@@ -578,8 +778,17 @@ export const TableGrid: React.FC<Props> = ({
                   )}
                 </button>
                 <span className="tgrid__menu">
-                  <MenuButton label="⋮" ariaLabel={`Column ${c.name} actions`} items={headerMenu(c)} hideChevron floating triggerClassName="tgrid__menu-trigger" />
+                  <MenuButton
+                    label="⋮"
+                    ariaLabel={`Column ${c.name} actions`}
+                    items={headerMenu(c)}
+                    hideChevron
+                    floating
+                    alignEnd={lefts.out[ci] + widths[ci] - scrollLeft > 320}
+                    triggerClassName="tgrid__menu-trigger"
+                  />
                 </span>
+                {strip && <span className="tgrid__strip">{strip(c, widths[ci])}</span>}
                 <span className="tgrid__resize" aria-hidden="true" onMouseDown={(e) => startResize(ci, e)} />
               </div>
             );
@@ -588,7 +797,18 @@ export const TableGrid: React.FC<Props> = ({
         <div className="tgrid__body" style={{ height: virtPx, width: lefts.width }}>
           {rowsOut}
         </div>
+        {total === 0 && <p className="tgrid__empty">No rows match. Change the filters or the search.</p>}
       </div>
+      {ctx && columns[ctx.c] && (
+        <ContextMenu
+          x={ctx.x}
+          y={ctx.y}
+          label={`Cell in ${columns[ctx.c].name}`}
+          title={columns[ctx.c].name}
+          items={cellMenu(ctx.c, ctx.r)}
+          onClose={closeCellMenu}
+        />
+      )}
     </div>
   );
 };

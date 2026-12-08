@@ -1878,20 +1878,21 @@ Compute tables are read through one compute session in the context shown in the 
 
 ### Reading Rows
 
-An open table is a tab; tabs of tables with the same name add the shortest qualifier that tells them apart (`HMEQ · Public` and `HMEQ · WORK`). Each table has four views: **Data**, **Columns**, **Details** and **Governance**.
+An open table is a tab; tabs of tables with the same name add the shortest qualifier that tells them apart (`HMEQ · Public` and `HMEQ · WORK`). Each table has five views: **Data**, **Columns**, **Profile**, **Details** and **Governance**. The header shows the table's rows, columns and size, with **Favorite**, **Refresh** and **Open in SAS Data Governance** (when the catalog knows the table).
 
-**Data** shows the rows in a grid that scrolls without pages: rows are fetched just ahead of the scroll, and the scrollbar or **Ctrl+End** jumps to any row. Values are shown formatted; **Show labels** puts column labels in the headers.
+**Data** shows the rows in a grid that scrolls without pages: rows are fetched just ahead of the scroll, and the scrollbar or **Ctrl+End** jumps to any row. Values are shown formatted; **Show labels** puts the SAS column labels in the headers. Missing values show as *∅ missing*.
 
-- **Filter (WHERE)** takes a SAS WHERE expression, for example `BAD = 1 and LOAN > 10000`. The count line says how many rows match.
-- **Search rows** finds rows where any text column contains the text (case ignored).
-- Click a column header to sort; **Shift+Click** adds it as the next sort key (up to three). Right-click a header, or use its **⋮** button, for **Column statistics**, sorting, and quick filters (only missing, hide missing, only the selected value), which are written into the WHERE box.
+- **Filters** — **+ Add filter**, pick a column (search by name, label or classification), then a condition that fits its type: for text *is*, *is not*, *contains*, *starts with*, *ends with*, *is one of*, *is missing*; for numbers *=*, *≠*, *<*, *≤*, *>*, *≥*, *between*; for dates *on*, *before*, *after*, *between* and quick ranges such as the last 30 days. When the catalog has profiled the table, the most frequent values are offered with their counts and the range of a number or date column is shown. Text conditions can ignore case. Each filter becomes a chip you can select to change or remove; **All** or **Any** sets how they combine, and the count line says how many rows match. The SAS WHERE expression they make is shown under the filters; **Edit as WHERE** lets you type one, and simple expressions turn back into chips (anything else stays one *Custom WHERE* chip).
+- **Search rows** finds rows where any text column contains the text (case ignored) and marks the matches.
+- Click a column header to sort; **Shift+Click** adds it as the next sort key (up to three). Right-click a header or a cell (or press **Shift+F10**), or use a header's **⋮** button, for **Column statistics**, sorting and quick filters (**Only this value**, **Exclude this value**, **Only missing**, **Hide missing**).
+- **Profile strip** shows under each header what SAS Information Catalog says about the column: a completeness bar (filled, missing, blank), its classification and its privacy suggestion. Switch it off with the check box above the grid.
 - **Refresh** reads the table again.
 
 A CAS table that is only saved in its caslib shows **Load into memory…**. It is loaded into the page's own CAS session: no one else sees it, nothing is promoted, and it goes when the session ends.
 
 ### Column Statistics
 
-**Column statistics** opens beside the grid: values, missing, distinct, and for a number column its minimum, maximum, mean, standard deviation and percentiles, plus the 20 most frequent values with a bar each. Click a value to filter to it. The statistics are computed where the table lives (CAS actions, or PROC SQL and PROC MEANS in the compute session) on the rows the current filter keeps. **Open as SAS code** shows exactly what ran; **Copy** pastes the statistics as a table.
+**Column statistics** opens beside the grid. When the catalog has profiled the table, its metrics for the column come first, with **Open the full profile**. Below them are the statistics computed where the table lives (CAS actions, or PROC SQL and PROC MEANS in the compute session) on the rows the current filter keeps: values, missing, distinct, and for a number column its minimum, maximum, mean, standard deviation and percentiles, plus the 20 most frequent values with a bar each. Click a value to filter to it. **Open as SAS code** shows exactly what ran; **Copy** pastes the statistics as a table.
 
 ### Selecting, Copying and Downloading
 
@@ -1904,32 +1905,44 @@ Select cells as in a spreadsheet: drag, **Shift+Click** to extend, **Ctrl+Click*
 - **Excel workbook (.xlsx)** — one sheet with a frozen header row. Plain numbers become Excel numbers and a SAS missing value an empty cell; dates, currency and other formatted values stay as shown. Excel holds at most 1,048,575 rows below the header.
 - **CSV** — UTF-8, readable by Excel.
 
-### Columns and Details
+### Columns
 
-**Columns** lists every column with its type, length, format, label and the catalog's terms and notes on it (point at a term for a summary, select it for its details). **Profile all columns** counts missing and distinct values of every column at once (on the rows the filter keeps), with the range and mean of number columns. Click a column name for its full statistics.
+**Columns** lists every column with its type, length, format and SAS label. For the latest catalog analysis it also shows the completeness bar, missing and distinct values, the classification, the privacy suggestion, the glossary terms (with their term type; point at one for a summary) and notes, with a mark where a figure changed since the analysis before. Select a column name to open its view on the **Profile** tab. **Count on the current rows** counts missing and distinct values of every column again, on the rows the filter keeps.
 
-**Details** shows what the server reports about the table (for CAS, table information and memory use), with the code behind it.
+### Profile
+
+**Profile** shows the profile SAS Information Catalog made of the table — its own figures, nothing computed again — for the latest analysis, with **Up to date** or **Table changed since analysis**:
+
+- **Table at a glance**: rows, columns, completeness, size, languages and when it was analysed, each with a mark when it changed since the analysis before; a warning when the table holds private data (with **Show private columns**); the catalog's most important columns.
+- **Governance**: the description and review status, and how many terms, notes, contacts and tags the table has (point at a number to list them).
+- **Coverage**: the languages found in the text, the time period the dates cover (with the number of date columns and how often rows are recorded), and the areas covered, worked out from the columns the catalog classified as country, region, city, postal code or latitude and longitude.
+- **Columns** as cards or as a table, to find (name, label or classification), filter (changed, with issues, private, with terms or notes) and sort. A card shows the classification, privacy, completeness (filled, missing, blank), the chart the catalog recommends and a trend line.
+- Select a column for its **column view**: every metric with the catalog's own name and description, distribution, most and least frequent values, patterns, classification and privacy, sentiment, keywords and languages of text, related columns, terms and notes, and its history over the analyses. **Previous** and **Next** (or the arrow keys) step through the columns. **Change classification…** sets the column's classification, as SAS Data Governance does: the catalog keeps its suggestions and marks your choice, which stays after a new analysis (this needs the catalog's reclassification permission). Classification, privacy and patterns are worked out from a sample of rows (500 by default).
+- **Compare with an earlier version…** lists every version of the catalog record the catalog kept (each analysis, reload and edit, with the table's rows and columns and its review status then) and compares any one with the latest: what changed in the table, its columns and its description and review status; which terms, notes and contacts were added since (the catalog does not keep removed ones); the column quality grid (white where nothing changed); every column across every analysis; and charts over time.
+- **Save history as CAS table…** writes the history as a table with a row per analysis and column (and one per analysis for the table), with every metric, the classification, privacy, label, terms and notes, to a caslib you choose; **Download as CSV** saves the same rows.
+- **Copy** on each block pastes its values into Excel or Teams, and **Open in SAS Data Governance** opens the table or column there.
+
+### Details
+
+**Details** shows what the server reports about the table in cards — the table, its memory use, its source file and its caslib for a CAS table — and the catalog record (when it was analysed, how many versions are kept, its review status and ID). Each card has **Copy**; **Open as SAS code** shows the code that reads the same information.
 
 ### Governance
 
-**Governance** shows what SAS Information Catalog holds about the table: when it was profiled, its completeness and review status, the most important columns, glossary terms on the table and its columns, tags, contacts, notes and every catalog attribute. The tiles at the top sum it up; each one moves to its section. A warning shows when the data changed after the last profile.
+**Governance** shows what SAS Information Catalog holds about the table and lets you change it, under your own catalog permissions. The header has the **review status** (a list with every status the catalog defines and its description: **No status**, **Approved**, **Needs review**, **Flagged**, **Warning**, **Other**), a line when a new analysis reset it, and counts that move to their section. A warning shows when the data changed after the last analysis.
 
-**Glossary terms** — point at a term (or move the focus to it) for a short card: the definition, term type, status, parent term and how often it is used. Select it for everything about it: its place in the glossary (each level above it can be opened), the definition and every attribute (custom ones under their term type's labels), who created and last changed it, its parent term, its child terms (with a find box; the list grows as you scroll), related terms with the kind of link, and **Where it is used**: the tables and columns it is assigned to, each table opening in a tab. Terms opened from there show in the same dialog, and **Back** returns.
+- **Description** — edit it in place; the catalog keeps it in every version of the record, so the Profile tab can compare it.
+- **Tags** — find one of the catalog's tags (with how many tables have it) or create one; remove one (a tag is deleted by the catalog when its last table is removed, so you are asked first).
+- **Contacts** — find users and groups, add and remove them.
+- **Notes** — add notes to the table or a column, and delete them (asked first; a deleted note is gone for everyone).
+- **Glossary terms** — find a term in the glossary (with its type, status and parent) and assign it to the table or a column, or remove one. Point at a term (or move the focus to it) for a short card: the definition, term type, status, parent term and how often it is used. Select it for everything about it: its place in the glossary (each level above it can be opened), the definition and every attribute (custom ones under their term type's labels), who created and last changed it, its parent term, its child terms (with a find box; the list grows as you scroll), related terms with the kind of link, and **Where it is used**: the tables and columns it is assigned to, each table opening in a tab. Terms opened from there show in the same dialog, and **Back** returns.
+- **Column classifications** — every column with its classification and privacy suggestion, and **Change…** for each.
+- **Run a new analysis** of a CAS table; the page waits for the new profile and shows it. Compute tables are analysed from SAS Information Catalog. **Analysis runs** lists the analysis jobs for tables of this name.
 
-From here you can, under your own catalog permissions:
-
-- assign a glossary term to the table or a column, and remove one;
-- add and remove tags (a tag is deleted by the catalog when its last table is removed, so you are asked first);
-- add and remove contacts (users or groups);
-- add notes to the table or a column, and delete them (asked first; a deleted note is gone for everyone);
-- set the review status: **No status**, **Approved** (reviewed and approved by a data steward), **Needs review**, **Flagged** (data has issues), **Warning** (use with caution) or **Other**. The list and its descriptions are read from the catalog's own definition;
-- **Run a new analysis** of a CAS table; the page waits for the new profile and shows it. Compute tables are analysed from SAS Information Catalog.
-
-**Analysis runs** lists the analysis jobs for tables of this name.
+Column names in the Governance view open the column on the **Profile** tab. **Open in SAS Data Governance** opens the table there.
 
 ### Table History
 
-The catalog keeps only a table's latest profile: each analysis overwrites the last. To see how a table changes, switch on **Record the history of the tables I open** under **History** and choose a caslib. Whenever SAS MAS Scorer sees a table's catalog record change (rows, columns, completeness, review status, terms, tags, contacts), it appends a snapshot to `MAS_SCORER_TABLE_HISTORY` in that caslib and saves it there. **CASUSER** keeps a history only you see; a shared caslib makes it a history the whole team adds to. The history shows small charts of rows, columns and completeness and a list of changes. It starts at the first snapshot and says so; nothing earlier is shown.
+The catalog keeps the last few versions of a table's record (the **Profile** tab compares them), and reloads and edits use those versions up too. To follow a table for longer, switch on **Record the history of the tables I open** under **Record history** and choose a caslib. Whenever SAS MAS Scorer sees a table's catalog record change (rows, columns, completeness, column profiles, review status, terms, tags, contacts), it appends a snapshot to `MAS_SCORER_TABLE_HISTORY` in that caslib and saves it there. **CASUSER** keeps a history only you see; a shared caslib makes it a history the whole team adds to. The Profile tab adds these snapshots to the analyses it compares. The history starts at the first snapshot and says so; nothing earlier is shown.
 
 ---
 

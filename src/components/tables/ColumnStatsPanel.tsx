@@ -2,23 +2,29 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Statistics of one column, beside the grid: counts, missing, distinct, the
- * range and percentiles of a number column, and its most frequent values.
- * Computed where the table lives, on the rows the current filter keeps.
- * Results are kept per table, column and filter, so opening a column again
- * is instant.
+ * Statistics of one column, beside the grid. First what SAS Information
+ * Catalog's last analysis says (classification, privacy, completeness and
+ * its metrics, over all rows at that time), with a way into the full
+ * profile; then figures computed now, where the table lives, on the rows the
+ * current filter keeps: counts, missing, distinct, the range and percentiles
+ * of a number column, and its most frequent values. Computed results are
+ * kept per table, column and filter, so opening a column again is instant.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Button, IconButton, Loading } from '../common';
 import { columnStats, type ColumnStats } from '../../api/tables/stats';
 import { tableKey, type TableRef } from '../../utils/tables/tableKey';
-import type { GridColumn, QuickFilter } from '../../utils/tables/where';
+import type { GridColumn } from '../../utils/tables/where';
 import { copyCells, type Cell } from '../../utils/tables/clipboard';
 import { registerViewCache } from '../../utils/viewCaches';
-import { formatPct, formatStat } from './format';
+import { formatDay, isoFromSasDate, isoFromSasDatetime, kindOf, KIND_LABEL, valueFilter, type FilterDraft } from '../../utils/tables/filterModel';
+import { num, str } from '../../api/tables/profile';
+import { formatPct, formatStat, formatWhen } from './format';
 import { CodeModal } from './CodeModal';
 import { CloseIcon } from './tableIcons';
+import { ClassificationChip, CompletenessBar, PrivacyBadge } from './catalogBits';
+import type { CatalogProfile } from './useCatalogProfile';
 
 const cache = new Map<string, Promise<ColumnStats>>();
 registerViewCache('tablesColumnStats', () => cache.clear());
@@ -65,16 +71,76 @@ interface Props {
   table: TableRef;
   column: GridColumn;
   where: string;
+  catalog: CatalogProfile;
   onClose: () => void;
-  onQuickFilter: (f: QuickFilter) => void;
+  /** Adds a filter (a click on a frequent value). */
+  onFilter: (d: FilterDraft) => void;
+  /** Opens the Profile tab on this column. */
+  onOpenProfile: (column: string) => void;
+  /** Says something in the status line. */
+  onStatus?: (text: string) => void;
 }
 
-export const ColumnStatsPanel: React.FC<Props> = ({ table, column, where, onClose, onQuickFilter }) => {
+/** What the catalog's last analysis says about the column; nothing when it has no profile of it. */
+const CatalogFacts: React.FC<{ column: GridColumn; catalog: CatalogProfile; onOpenProfile: (column: string) => void }> = ({ column, catalog, onOpenProfile }) => {
+  const at = catalog.latest;
+  const x = at?.columns.get(column.name.toUpperCase())?.attributes;
+  if (!at || !x) {
+    return catalog.columns.size > 0 ? <p className="tstats__muted">The catalog has no profile of this column.</p> : null;
+  }
+  const kind = kindOf(column);
+  const rows = num(at.table.rowCount);
+  const miss = num(x.missingCount);
+  const value = (k: string): string => {
+    const v = num(x[k]);
+    if (v === null) return '';
+    if (kind === 'date') return formatDay(isoFromSasDate(v));
+    if (kind === 'datetime') return formatDay(isoFromSasDatetime(Math.round(v)));
+    return formatStat(v);
+  };
+  const facts: Array<[string, string]> = [
+    ['Rows', rows === null ? '' : formatStat(rows)],
+    ['Missing', miss === null ? '' : `${formatStat(miss)}${rows ? ` (${formatPct(miss, rows)})` : ''}`],
+    ['Distinct', num(x.cardinalityCount) === null ? '' : formatStat(num(x.cardinalityCount))],
+  ];
+  if (kind === 'text') {
+    facts.push(['Blank', num(x.blankValueCount) === null ? '' : formatStat(num(x.blankValueCount))]);
+    if (num(x.mismatchedCount) !== null) facts.push(['Mismatched', formatStat(num(x.mismatchedCount))]);
+  } else {
+    facts.push(['Minimum', value('min')], ['Maximum', value('max')], ['Mean', value('mean')], ['Median', value('median') || value('quantiles50')]);
+    if (kind === 'number') facts.push(['Std deviation', value('standardDeviation')]);
+  }
+  const shown = facts.filter(([, v]) => v !== '');
+  const cls = catalog.classification(column.name);
+  return (
+    <section className="tstats__cat" aria-label="In the catalog profile">
+      <h4 className="tstats__h">In the catalog profile</h4>
+      <p className="tstats__muted">From the analysis of {formatWhen(at.analysedAt) || at.analysedAt}, over the rows the table had then.</p>
+      <div className="tstats__chips">
+        <ClassificationChip link={cls} fallbackId={cls ? undefined : str(x.semanticTypeId) || undefined} />
+        <PrivacyBadge value={str(x.informationPrivacy)} />
+      </div>
+      <CompletenessBar rows={rows} missing={miss} blank={num(x.blankValueCount)} percent={num(x.completenessPercent)} width={180} />
+      <dl className="tstats__facts">
+        {shown.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+      </dl>
+      <div>
+        <Button size="small" variant="secondary" onClick={() => onOpenProfile(column.name)}>Open the full profile</Button>
+      </div>
+    </section>
+  );
+};
+
+export const ColumnStatsPanel: React.FC<Props> = ({ table, column, where, catalog, onClose, onFilter, onOpenProfile, onStatus }) => {
   const [stats, setStats] = useState<ColumnStats | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fresh, setFresh] = useState(0);
   const [showCode, setShowCode] = useState(false);
   const [copied, setCopied] = useState('');
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
+  // Opened from a menu: the focus moves to the panel.
+  useEffect(() => titleRef.current?.focus(), [column.name]);
 
   useEffect(() => {
     let active = true;
@@ -94,13 +160,17 @@ export const ColumnStatsPanel: React.FC<Props> = ({ table, column, where, onClos
   return (
     <aside className="tstats" aria-label={`Statistics of ${column.name}`}>
       <header className="tstats__head">
-        <h3 className="tstats__title">
+        <h3 ref={titleRef} className="tstats__title" tabIndex={-1}>
           {column.name}
-          <span className="tables-chip">{column.kind === 'num' ? 'number' : 'text'}</span>
+          <span className="tables-chip">{KIND_LABEL[kindOf(column)].toLowerCase()}</span>
         </h3>
         <IconButton aria-label="Close the statistics" onClick={onClose} size="small"><CloseIcon /></IconButton>
       </header>
       {column.label && column.label !== column.name && <p className="tstats__label">{column.label}</p>}
+
+      <CatalogFacts column={column} catalog={catalog} onOpenProfile={onOpenProfile} />
+
+      <h4 className="tstats__h">Computed now</h4>
       <p className="tstats__scope">{where ? <>On the rows matching <code>{where}</code></> : 'On all rows'}</p>
 
       {error && <Alert variant="error">{error}</Alert>}
@@ -153,13 +223,13 @@ export const ColumnStatsPanel: React.FC<Props> = ({ table, column, where, onClos
                         type="button"
                         className="tstats__value"
                         title={missing ? 'Show only rows where it is missing' : 'Show only rows with this value'}
-                        onClick={() =>
-                          onQuickFilter(
-                            missing
-                              ? { kind: 'missing', column: column.name, missing: true }
-                              : { kind: 'equals', column: column.name, value: t.value, numeric: column.kind === 'num' },
-                          )
-                        }
+                        onClick={() => {
+                          const d: FilterDraft | null = missing
+                            ? { column: column.name, op: 'missing', values: [] }
+                            : valueFilter(column, t.value, undefined, false);
+                          if (d) onFilter(d);
+                          else onStatus?.(`The shown value ${t.value} cannot be filtered on exactly. Use Add filter and enter the value.`);
+                        }}
                       >
                         <span className={`tstats__v${missing ? ' tstats__v--missing' : ''}`}>{missing ? '(missing)' : t.value}</span>
                         <span className="tstats__n">

@@ -3,9 +3,9 @@
 
 /**
  * How a table's catalog record changed over time, as far as SAS MAS Scorer
- * recorded it. The catalog keeps only the latest profile, so this history
- * starts at the first snapshot the app took and says so; nothing earlier is
- * shown or guessed. Recording is opt-in and goes to a CAS table the user
+ * recorded it. The catalog keeps only the last few versions of a record, so
+ * this history starts at the first snapshot the app took and says so;
+ * nothing earlier is shown or guessed. Recording is opt-in and goes to a CAS table the user
  * chooses the caslib of.
  */
 
@@ -118,7 +118,7 @@ export const HistorySection: React.FC<Props> = ({ tableKey, governance }) => {
 
   const form = (
     <form
-      className="thist__settings"
+      className="thist__settings thist__settings--row"
       onSubmit={(e) => {
         e.preventDefault();
         save();
@@ -128,35 +128,39 @@ export const HistorySection: React.FC<Props> = ({ tableKey, governance }) => {
         <input type="checkbox" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} />
         Record the history of the tables I open
       </label>
-      <label htmlFor={`${formId}-caslib`} className="tables-field-label">Keep it in caslib</label>
-      <input
-        id={`${formId}-caslib`}
-        className="sas-input thist__caslib"
-        value={draft.caslib}
-        onChange={(e) => setDraft({ ...draft, caslib: e.target.value })}
-        disabled={!draft.enabled}
-        spellCheck={false}
-      />
-      <p className="tables-field-hint">
-        Snapshots go to {(draft.caslib.trim() || 'CASUSER').toUpperCase()}.{HISTORY_TABLE}, saved in that caslib so they outlive a CAS
-        restart. CASUSER keeps a history only you see; a shared caslib makes it a history the whole team adds to.
-      </p>
-      <div className="thist__settings-actions">
-        <Button type="submit" size="small">Save</Button>
+      <span className="thist__caslib-field">
+        <label htmlFor={`${formId}-caslib`} className="tables-field-label">In caslib</label>
+        <input
+          id={`${formId}-caslib`}
+          className="sas-input thist__caslib"
+          value={draft.caslib}
+          onChange={(e) => setDraft({ ...draft, caslib: e.target.value })}
+          disabled={!draft.enabled}
+          spellCheck={false}
+          aria-describedby={`${formId}-hint`}
+        />
+      </span>
+      <span className="thist__settings-actions">
+        <Button type="submit" size="small" variant="secondary">Save</Button>
         {editing && <Button type="button" size="small" variant="tertiary" onClick={() => { setDraft(settings); setEditing(false); }}>Cancel</Button>}
-      </div>
+      </span>
+      <p id={`${formId}-hint`} className="tables-field-hint thist__hint">
+        Snapshots go to {(draft.caslib.trim() || 'CASUSER').toUpperCase()}.{HISTORY_TABLE}, saved so they outlive a CAS restart. CASUSER
+        keeps a history only you see; a shared caslib makes it one the team adds to.
+      </p>
     </form>
   );
 
   if (!settings.enabled || editing) {
     return (
       <div className="thist">
-        <p>
-          The catalog keeps only the latest profile of a table: each analysis overwrites the last. To see how a table&rsquo;s rows,
-          columns, completeness, terms, tags and contacts change, SAS MAS Scorer can write down a snapshot whenever it sees the
-          catalog record change. Nothing from before the first snapshot can be shown.
+        <p className="thist__intro">
+          The catalog keeps only the last few versions of a record, and reloads and edits use them up too. To follow rows, columns,
+          completeness, column profiles, terms, tags and contacts for longer, SAS MAS Scorer can write a snapshot whenever it sees the
+          record change. Nothing from before the first snapshot is added.
         </p>
         {form}
+        {!editing && <p className="tstats__muted" role="status">Not recording.</p>}
       </div>
     );
   }

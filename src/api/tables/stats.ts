@@ -236,37 +236,200 @@ async function computeProfile(t: Extract<TableRef, { provider: 'compute' }>, col
 
 // --- Details ---
 
+/** How a detail's value reads: a count, bytes, a time, yes/no, or text (mono: names, paths, ids). */
+export type DetailKind = 'text' | 'mono' | 'count' | 'bytes' | 'when' | 'yesno';
+
+export interface DetailItem {
+  label: string;
+  value: string | number | boolean | null;
+  kind?: DetailKind;
+}
+
+export interface DetailSection {
+  /** table, memory, file, caslib (CAS), or table (compute). */
+  id: string;
+  title: string;
+  items: DetailItem[];
+}
+
+/** A column as CAS reports it (table.columnInfo). */
+export interface DetailColumn {
+  id: number;
+  name: string;
+  label: string;
+  type: string;
+  length: number | null;
+  /** The format with its width and decimals, e.g. DATE9. */
+  format: string;
+}
+
 export interface TableDetails {
-  sections: Array<{ title: string; items: Array<[string, string]> }>;
+  sections: DetailSection[];
+  /** CAS only; empty for compute tables. */
+  columns: DetailColumn[];
+  /** The code that reads the same facts. */
   code: string;
 }
 
-const kv = (t: CasTable | undefined): Array<[string, string]> => {
-  const r = t?.rows?.[0];
-  if (!t || !r) return [];
-  return (t.schema ?? []).map((s, i) => [s.name, r[i] === null || r[i] === undefined ? '' : String(r[i])] as [string, string]).filter(([, v]) => v !== '');
-};
+/** The rows of a CAS result table as objects. */
+const records = (t: CasTable | undefined): Array<Record<string, unknown>> =>
+  (t?.rows ?? []).map((r) => Object.fromEntries((t?.schema ?? []).map((s, i) => [s.name, r[i]])));
+
+const has = (v: unknown) => v !== null && v !== undefined && v !== '';
 
 async function casDetails(t: Extract<TableRef, { provider: 'cas' }>): Promise<TableDetails> {
+  const opt = (p: Promise<unknown>) => p.catch(() => null) as Promise<{ results?: Record<string, CasTable> } | null>;
   const info = await casAction(t.server, 'table.tableInfo', { caslib: t.caslib, name: t.name });
-  const det = await casAction(t.server, 'table.tableDetails', { caslib: t.caslib, name: t.name });
-  const hide = /^(CreateTime|ModTime|AccessTime|SourceModTime)$/;
-  return {
-    sections: [
-      { title: 'Table', items: kv(info?.results?.TableInfo).filter(([k]) => !hide.test(k)) },
-      { title: 'Memory and blocks', items: kv(det?.results?.TableDetails) },
-    ],
-    code: `proc cas;\n  table.tableInfo / caslib=${sasString(t.caslib)} name=${sasString(t.name)};\n  table.tableDetails / caslib=${sasString(t.caslib)} name=${sasString(t.name)};\nquit;`,
-  };
+  const ti = records(info?.results?.TableInfo)[0] ?? {};
+  const [det, cols, lib] = await Promise.all([
+    opt(casAction(t.server, 'table.tableDetails', { caslib: t.caslib, name: t.name })),
+    opt(casAction(t.server, 'table.columnInfo', { table: { caslib: t.caslib, name: t.name } })),
+    opt(casAction(t.server, 'table.caslibInfo', { caslib: t.caslib, verbose: true })),
+  ]);
+  const td = records(det?.results?.TableDetails)[0];
+  const cl = records(lib?.results?.CASLibInfo)[0];
+
+  // The file the table was loaded from: its source name, else NAME.sashdat in the caslib.
+  const fileLib = has(ti.SourceCaslib) ? String(ti.SourceCaslib) : t.caslib;
+  const candidates = [...new Set([has(ti.SourceName) ? String(ti.SourceName) : '', `${t.name}.sashdat`, `${t.name.toLowerCase()}.sashdat`].filter(Boolean))];
+  let file: Record<string, unknown> | undefined;
+  let filePath = '';
+  for (const path of candidates) {
+    const r = await opt(casAction(t.server, 'table.fileInfo', { caslib: fileLib, path }));
+    const hit = records(r?.results?.FileInfo).find((f) => String(f.Name ?? '').toLowerCase() === path.toLowerCase().split('/').pop());
+    if (hit) {
+      file = hit;
+      filePath = path;
+      break;
+    }
+  }
+
+  const sections: DetailSection[] = [
+    {
+      id: 'table',
+      title: 'Table',
+      items: [
+        { label: 'Name', value: (ti.Name as string) ?? t.name, kind: 'mono' },
+        { label: 'Caslib', value: t.caslib },
+        { label: 'Server', value: t.server },
+        { label: 'Rows', value: num(ti.Rows) ?? null, kind: 'count' },
+        { label: 'Columns', value: num(ti.Columns) ?? null, kind: 'count' },
+        { label: 'Indexed columns', value: num(ti.IndexedColumns) ?? null, kind: 'count' },
+        { label: 'Encoding', value: has(ti.Encoding) ? `${ti.Encoding}${has(ti.JavaCharSet) ? ` (${ti.JavaCharSet})` : ''}` : null },
+        { label: 'Created', value: (ti.CreateTimeFormatted as string) || null, kind: 'when' },
+        { label: 'Modified', value: (ti.ModTimeFormatted as string) || null, kind: 'when' },
+        { label: 'Last accessed', value: (ti.AccessTimeFormatted as string) || null, kind: 'when' },
+        { label: 'Creator', value: (ti.Creator as string) || null },
+        { label: 'Last modified by', value: (ti.Modifier as string) || null },
+        ...(has(ti.SourceName)
+          ? [
+              { label: 'Loaded from', value: `${has(ti.SourceCaslib) ? `${ti.SourceCaslib}.` : ''}${ti.SourceName}`, kind: 'mono' as const },
+              { label: 'Source modified', value: (ti.SourceModTimeFormatted as string) || null, kind: 'when' as const },
+            ]
+          : []),
+        { label: 'Global (promoted)', value: num(ti.Global) ?? null, kind: 'yesno' },
+        { label: 'Repeated', value: num(ti.Repeated) ?? null, kind: 'yesno' },
+        { label: 'View', value: num(ti.View) ?? null, kind: 'yesno' },
+        { label: 'Multi-part', value: num(ti.MultiPart) ?? null, kind: 'yesno' },
+        { label: 'Compressed', value: num(ti.Compressed) ?? null, kind: 'yesno' },
+        { label: 'Redistribution policy', value: (ti.TableRedistUpPolicy as string) || null },
+      ],
+    },
+  ];
+  if (td) {
+    const ratio = num(td.CompressionRatio);
+    sections.push({
+      id: 'memory',
+      title: 'Memory',
+      items: [
+        { label: 'Location', value: (td.TableLocation as string) || null },
+        { label: 'Data size', value: num(td.DataSize) ?? null, kind: 'bytes' },
+        { label: 'Variable data size', value: num(td.VardataSize) ?? null, kind: 'bytes' },
+        { label: 'Index size', value: num(td.IndexSize) ?? null, kind: 'bytes' },
+        { label: 'Blocks (active)', value: has(td.Blocks) ? `${Number(td.Blocks).toLocaleString()}${has(td.Active) ? ` (${Number(td.Active).toLocaleString()})` : ''}` : null },
+        { label: 'Mapped memory', value: num(td.MappedMemory) ?? null, kind: 'bytes' },
+        { label: 'Unmapped memory', value: num(td.UnmappedMemory) ?? null, kind: 'bytes' },
+        { label: 'Allocated memory', value: num(td.AllocatedMemory) ?? null, kind: 'bytes' },
+        { label: 'Deleted rows', value: num(td.DeletedRows) ?? null, kind: 'count' },
+        ...(num(td.CompressedSize) ? [{ label: 'Compressed size', value: num(td.CompressedSize) ?? null, kind: 'bytes' as const }] : []),
+        { label: 'Compression ratio', value: ratio ? ratio.toLocaleString(undefined, { maximumFractionDigits: 2 }) : 'not compressed' },
+      ],
+    });
+  }
+  if (file) {
+    sections.push({
+      id: 'file',
+      title: 'Source file',
+      items: [
+        { label: 'File name', value: (file.Name as string) || filePath, kind: 'mono' },
+        ...(fileLib !== t.caslib ? [{ label: 'Caslib', value: fileLib }] : []),
+        { label: 'Size', value: num(file.Size) ?? null, kind: 'bytes' },
+        { label: 'Modified', value: (file.Time as string) || null, kind: 'when' },
+        { label: 'Permission', value: (file.Permission as string) || null, kind: 'mono' },
+        { label: 'Owner (uid)', value: has(file.Owner) ? String(file.Owner) : null, kind: 'mono' },
+        { label: 'Group (gid)', value: has(file.Group) ? String(file.Group) : null, kind: 'mono' },
+        { label: 'Encryption', value: (file.Encryption as string) || null },
+      ],
+    });
+  }
+  if (cl) {
+    sections.push({
+      id: 'caslib',
+      title: 'Caslib',
+      items: [
+        { label: 'Name', value: (cl.Name as string) || t.caslib, kind: 'mono' },
+        { label: 'Type', value: (cl.Type as string) || null },
+        { label: 'Path', value: (cl.Path as string) || null, kind: 'mono' },
+        { label: 'Description', value: (cl.Description as string) || null },
+        { label: 'Personal', value: num(cl.Personal) ?? null, kind: 'yesno' },
+        { label: 'Hidden', value: num(cl.Hidden) ?? null, kind: 'yesno' },
+        { label: 'Transient', value: num(cl.Transient) ?? null, kind: 'yesno' },
+        { label: 'Subdirectories', value: num(cl.Subdirs) ?? null, kind: 'yesno' },
+      ],
+    });
+  }
+
+  const columns: DetailColumn[] = records(cols?.results?.ColumnInfo).map((c) => {
+    const fmt = has(c.Format) ? `${c.Format}${num(c.FormattedLength) || num(c.NFL) || ''}.${num(c.NFD) || ''}` : '';
+    return {
+      id: num(c.ID) ?? 0,
+      name: String(c.Column ?? ''),
+      label: String(c.Label ?? ''),
+      type: String(c.Type ?? ''),
+      length: num(c.RawLength) ?? null,
+      format: fmt,
+    };
+  });
+
+  const lib0 = sasString(t.caslib);
+  const nm = sasString(t.name);
+  const code = [
+    '/* The facts on the Details tab, read with CAS actions */',
+    'proc cas;',
+    `  table.tableInfo    / caslib=${lib0} name=${nm};`,
+    `  table.tableDetails / caslib=${lib0} name=${nm};`,
+    ...(file ? [`  table.fileInfo     / caslib=${sasString(fileLib)} path=${sasString(filePath)};`] : []),
+    `  table.columnInfo   / table={caslib=${lib0}, name=${nm}};`,
+    `  table.caslibInfo   / caslib=${lib0} verbose=true;`,
+    'quit;',
+    '',
+    '/* The same as a PROC CONTENTS-style listing */',
+    'proc casutil;',
+    `  contents casdata=${nm} incaslib=${lib0};`,
+    'quit;',
+  ].join('\n');
+
+  return { sections, columns, code };
 }
 
 async function computeDetails(t: Extract<TableRef, { provider: 'compute' }>): Promise<TableDetails> {
   const info = await computeTableInfo(t.libref, t.name);
   const items = Object.entries(info)
     .filter(([k, v]) => k !== 'links' && k !== 'version' && v !== null && v !== '' && typeof v !== 'object')
-    .map(([k, v]) => [k, String(v)] as [string, string]);
+    .map(([k, v]) => ({ label: k, value: String(v) }));
   return {
-    sections: [{ title: 'Table', items }],
+    sections: [{ id: 'table', title: 'Table', items }],
+    columns: [],
     code: `proc contents data=${src(t)} varnum;\nrun;`,
   };
 }

@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * One open table on the Tables page: what it is, its rows (filter, search,
- * sort, select, copy) and the CSV download. A CAS table that is only saved
- * in its caslib can be loaded into the page's own CAS session (asked first;
- * nothing is promoted, no one else sees it).
+ * One open table on the Tables page: what it is, its rows (filters, search,
+ * sort, select, copy) and the downloads, and its Columns, Profile, Details
+ * and Governance views. The catalog profile is read once here and shared by
+ * every view: the Data tab uses it for the profile strip under the headers,
+ * the filter suggestions and the statistics panel. A CAS table that is only
+ * saved in its caslib can be loaded into the page's own CAS session (asked
+ * first; nothing is promoted, no one else sees it).
  */
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -14,7 +17,8 @@ import { forgetTable, readerFor, type RowQuery } from '../../api/tables/tableRea
 import { casLoadForViewer } from '../../api/tables/casViewer';
 import type { TableRef } from '../../utils/tables/tableKey';
 import { tablePath } from '../../utils/tables/tableKey';
-import { andWhere, quickFilterTerm, searchTerm, type GridColumn, type QuickFilter, type SortKey } from '../../utils/tables/where';
+import { andWhere, searchTerm, type GridColumn, type SortKey } from '../../utils/tables/where';
+import { EMPTY_FILTER, itemText, whereOf, type FilterDraft, type FilterState } from '../../utils/tables/filterModel';
 import { toCsv } from '../../utils/tables/clipboard';
 import { saveBlobFile, saveTextFile } from '../../utils/download';
 import { formatBytes } from './format';
@@ -27,13 +31,19 @@ import { isFavorite, onListsChange, toggleFavorite } from './tableLists';
 import { ColumnsPanel } from './ColumnsPanel';
 import { DetailsPanel } from './DetailsPanel';
 import { GovernancePanel } from './GovernancePanel';
+import { ProfilePanel } from './ProfilePanel';
 import { governanceOf } from './governanceCache';
 import type { Governance } from '../../api/tables/catalog';
+import { num, str } from '../../api/tables/profile';
+import { useCatalogProfile } from './useCatalogProfile';
+import { FilterBuilder } from './FilterBuilder';
+import { ClassificationChip, CompletenessBar, GovernanceLink, PrivacyBadge } from './catalogBits';
 
-type ViewTab = 'data' | 'columns' | 'details' | 'governance';
+type ViewTab = 'data' | 'columns' | 'profile' | 'details' | 'governance';
 const VIEW_TABS: Array<{ id: ViewTab; label: string }> = [
   { id: 'data', label: 'Data' },
   { id: 'columns', label: 'Columns' },
+  { id: 'profile', label: 'Profile' },
   { id: 'details', label: 'Details' },
   { id: 'governance', label: 'Governance' },
 ];
@@ -53,6 +63,16 @@ const DOWNLOAD_CAPS = [10_000, 100_000, 1_000_000];
 /** Excel's limit below the header row. */
 const XLSX_ROWS = 1_048_575;
 type DownloadFormat = 'csv' | 'xlsx';
+/** Remembers whether the profile strip shows under the headers. */
+const STRIP_KEY = 'tables.profileStrip';
+
+function readStrip(): boolean {
+  try {
+    return localStorage.getItem(STRIP_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
 
 export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded }) => {
   const gridId = useId().replace(/:/g, '');
@@ -71,12 +91,13 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
   const [loaded, setLoaded] = useState(meta.loaded);
   const [columns, setColumns] = useState<GridColumn[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState('');
-  const [filterDraft, setFilterDraft] = useState('');
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTER);
+  const [editRequest, setEditRequest] = useState<{ column: string; key: number } | null>(null);
   const [search, setSearch] = useState('');
   const [searchDraft, setSearchDraft] = useState('');
   const [sort, setSort] = useState<SortKey[]>([]);
   const [showLabels, setShowLabels] = useState(false);
+  const [strip, setStrip] = useState(readStrip);
   const [total, setTotal] = useState<number | null>(null);
   const [allRows, setAllRows] = useState<number | null>(null);
   const [countError, setCountError] = useState<string | null>(null);
@@ -105,10 +126,24 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
   const [governance, setGovernance] = useState<Governance | null>(null);
   const [govError, setGovError] = useState<string | null>(null);
   const [govRead, setGovRead] = useState(0);
+  const [profileFocus, setProfileFocus] = useState<string | null>(null);
+  const catalog = useCatalogProfile(table, governance);
 
   const openTab = (t: ViewTab) => {
     setTab(t);
     setVisited((v) => (v.has(t) ? v : new Set([...v, t])));
+  };
+
+  /** The Profile tab, on one column when a name is given. */
+  const openProfileColumn = (name?: string) => {
+    if (name) setProfileFocus(name);
+    openTab('profile');
+  };
+
+  /** After a change to the catalog record: read it and its profile again. */
+  const govChanged = () => {
+    setGovRead((n) => n + 1);
+    catalog.reload();
   };
 
   // The catalog record is read in the background once the rows show, so the
@@ -144,7 +179,8 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
     };
   }, [reader, loaded]);
 
-  const where = useMemo(() => (columns ? andWhere(filter, searchTerm(search, columns)) : ''), [filter, search, columns]);
+  const filterWhere = useMemo(() => (columns ? whereOf(filters, columns) : ''), [filters, columns]);
+  const where = useMemo(() => (columns ? andWhere(filterWhere, searchTerm(search, columns)) : ''), [filterWhere, search, columns]);
   const query = useMemo<RowQuery>(() => ({ where, sort }), [where, sort]);
 
   // The count under the filter; the unfiltered count once.
@@ -171,16 +207,44 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
     reader.count({ where: '', sort: [] }).then(setAllRows).catch(() => undefined);
   }, [reader, columns, allRows, where]);
 
-  const applyFilter = (text: string) => {
-    setFilter(text.trim());
-    setFilterDraft(text.trim());
+  /** Adds a filter from a menu or the statistics. */
+  const addFilter = useCallback((d: FilterDraft) => {
+    if (!columns) return;
+    setFilters((s) => ({ ...s, items: [...s.items, { ...d, id: s.items.reduce((m, i) => Math.max(m, i.id), 0) + 1 }] }));
+    setStatus(`Filter added: ${itemText(d, columns)}.`);
+  }, [columns]);
+
+  /** Rows a filter WHERE clause would leave, with the search: the filter editor's live count. */
+  const countFor = useCallback(
+    (fw: string) => (columns ? reader.count({ where: andWhere(fw, searchTerm(search, columns)), sort: [] }) : Promise.resolve(0)),
+    [reader, search, columns],
+  );
+
+  /** The profile strip of a column: completeness, classification and privacy from the catalog; nothing without a profile. */
+  const stripFor = (c: GridColumn, width: number): React.ReactNode => {
+    const at = catalog.latest;
+    const x = at?.columns.get(c.name.toUpperCase())?.attributes;
+    if (!at || !x) return null;
+    const cls = catalog.classification(c.name);
+    return (
+      <>
+        <CompletenessBar rows={num(at.table.rowCount)} missing={num(x.missingCount)} blank={num(x.blankValueCount)} percent={num(x.completenessPercent)} width={Math.max(24, width - 64)} />
+        <span className="tgrid__strip-row">
+          <ClassificationChip link={cls} fallbackId={cls ? undefined : str(x.semanticTypeId) || undefined} />
+          <PrivacyBadge value={str(x.informationPrivacy)} compact />
+        </span>
+      </>
+    );
   };
 
-  const onQuickFilter = useCallback((f: QuickFilter) => {
-    const next = andWhere(filter, quickFilterTerm(f));
-    setFilter(next);
-    setFilterDraft(next);
-  }, [filter]);
+  const toggleStrip = (on: boolean) => {
+    setStrip(on);
+    try {
+      localStorage.setItem(STRIP_KEY, on ? 'on' : 'off');
+    } catch {
+      // Not remembered where storage is blocked.
+    }
+  };
 
   // The row search runs when typing pauses, or at once on Enter.
   useEffect(() => {
@@ -249,6 +313,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
           {!loaded && <span className="tables-chip tables-chip--muted">not loaded</span>}
           {meta.view && <span className="tables-chip">view</span>}
           <span className="tview__spacer" />
+          <span className="tview__actions">
           <button
             type="button"
             className={`tview__fav${favorite ? ' tview__fav--on' : ''}`}
@@ -263,9 +328,11 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
               Refresh
             </Button>
           )}
+          <GovernanceLink instanceId={governance?.table?.id} />
+          </span>
         </div>
-        <p className="tview__path">{tablePath(table)}</p>
         <p className="tview__facts">
+          <span>{tablePath(table)}</span>
           {allRows !== null && <span>{allRows.toLocaleString()} rows</span>}
           {columns && <span>{columns.length.toLocaleString()} columns</span>}
           {meta.size !== undefined && <span>{formatBytes(meta.size)}</span>}
@@ -324,48 +391,48 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
           </div>
 
           <div role="tabpanel" id={`${gridId}-vp-data`} aria-labelledby={`${gridId}-vt-data`} hidden={tab !== 'data'} className="tview__panel">
-          <div className="tview__toolbar">
-            <form
-              className="tview__filter"
-              onSubmit={(e) => {
-                e.preventDefault();
-                applyFilter(filterDraft);
-              }}
-            >
-              <label htmlFor={`${gridId}-where`}>Filter (WHERE)</label>
-              <input
-                id={`${gridId}-where`}
-                className="sas-input tview__where"
-                value={filterDraft}
-                onChange={(e) => setFilterDraft(e.target.value)}
-                placeholder="e.g. BAD = 1 and LOAN > 10000"
-                spellCheck={false}
-              />
-              <Button type="submit" size="small" variant="secondary" disabled={filterDraft.trim() === filter}>
-                Apply
-              </Button>
-              {filter && (
-                <Button type="button" size="small" variant="tertiary" onClick={() => applyFilter('')}>
-                  Clear
-                </Button>
-              )}
-            </form>
-            <div className="tview__search">
-              <label htmlFor={`${gridId}-search`}>Search rows</label>
-              <input
-                id={`${gridId}-search`}
-                type="search"
-                className="sas-input"
-                value={searchDraft}
-                onChange={(e) => setSearchDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') setSearch(searchDraft);
-                }}
-                placeholder="Text in any text column"
-                title="Finds rows where any text column contains the text (case ignored)."
-              />
-            </div>
-          </div>
+          <FilterBuilder
+            idBase={gridId}
+            columns={columns}
+            state={filters}
+            onChange={(next, said) => {
+              setFilters(next);
+              setStatus(said);
+            }}
+            catalog={catalog}
+            countFor={countFor}
+            editRequest={editRequest}
+            search={
+              <div className="tview__search">
+                <label htmlFor={`${gridId}-search`}>Search rows</label>
+                <input
+                  id={`${gridId}-search`}
+                  type="search"
+                  className="sas-input"
+                  value={searchDraft}
+                  onChange={(e) => setSearchDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') setSearch(searchDraft);
+                    if (e.key === 'Escape' && searchDraft) {
+                      e.preventDefault();
+                      setSearchDraft('');
+                      setSearch('');
+                    }
+                  }}
+                  placeholder="Text in any text column"
+                  aria-describedby={`${gridId}-search-hint`}
+                />
+                <span id={`${gridId}-search-hint`} className="sr-only">Finds rows where a text column contains the text, case ignored. Escape clears it.</span>
+                <span className="tview__search-hint" aria-live="polite">
+                  {search && searchTerm(search, columns) === null
+                    ? 'The table has no text column to search.'
+                    : search
+                      ? total === null ? 'Searching…' : `${total.toLocaleString()} row${total === 1 ? '' : 's'} contain “${search}”, marked below`
+                      : ''}
+                </span>
+              </div>
+            }
+          />
 
           <div className="tview__bar">
             <span className="tview__count" aria-live="polite">
@@ -394,6 +461,10 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
             <label className="tview__check">
               <input type="checkbox" checked={showLabels} onChange={(e) => setShowLabels(e.target.checked)} />
               Show labels
+            </label>
+            <label className="tview__check" title="Completeness, classification and privacy from the catalog profile, under each header">
+              <input type="checkbox" checked={strip} onChange={(e) => toggleStrip(e.target.checked)} />
+              Profile strip
             </label>
             <Button size="small" variant="secondary" onClick={() => copy('cells')} title="Copies the selected cells (Ctrl+C in the grid)">
               Copy{selRows > 1 ? ` ${selRows.toLocaleString()} rows` : ''}
@@ -426,7 +497,11 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
             total={total}
             showLabels={showLabels}
             onSort={setSort}
-            onQuickFilter={onQuickFilter}
+            onFilter={addFilter}
+            onAddFilter={(column) => setEditRequest({ column, key: Date.now() })}
+            onOpenProfile={openProfileColumn}
+            strip={strip ? stripFor : undefined}
+            highlight={search}
             onStatus={setStatus}
             onSelection={(r, c) => {
               setSelRows(r);
@@ -438,12 +513,22 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
             onColumnStats={setStatsCol}
           />
           {statsCol && (
-            <ColumnStatsPanel table={table} column={statsCol} where={where} onClose={() => setStatsCol(null)} onQuickFilter={onQuickFilter} />
+            <ColumnStatsPanel
+              table={table}
+              column={statsCol}
+              where={where}
+              catalog={catalog}
+              onClose={() => setStatsCol(null)}
+              onFilter={addFilter}
+              onOpenProfile={openProfileColumn}
+              onStatus={setStatus}
+            />
           )}
           </div>
           <p className="tview__hint">
-            Scroll on: rows are fetched as you go. Click a header to sort (Shift+click adds a key), right-click it for more. Select cells
-            by dragging, Shift+click or Shift+arrows, and add more with Ctrl+click; Ctrl+C copies them for Excel and Teams.
+            Scroll on: rows are fetched as you go. Click a header to sort (Shift+click adds a key). Right-click a header or a cell (or press
+            Shift+F10) for quick filters and more. Select cells by dragging, Shift+click or Shift+arrows, and add more with Ctrl+click; Ctrl+C
+            copies them for Excel and Teams. Missing values show as <span className="tgrid__miss">∅ missing</span>.
           </p>
           </div>
 
@@ -454,21 +539,37 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
                 columns={columns}
                 where={where}
                 governance={governance}
+                catalog={catalog}
                 onOpenStats={(c) => {
                   setStatsCol(c);
                   openTab('data');
                 }}
+                onOpenProfile={openProfileColumn}
+              />
+            </div>
+          )}
+          {visited.has('profile') && (
+            <div role="tabpanel" id={`${gridId}-vp-profile`} aria-labelledby={`${gridId}-vt-profile`} hidden={tab !== 'profile'} className="tview__panel tview__panel--scroll">
+              <ProfilePanel
+                table={table}
+                governance={governance}
+                loadError={govError}
+                catalog={catalog}
+                focusColumn={profileFocus}
+                onFocusHandled={() => setProfileFocus(null)}
+                onOpenGovernance={() => openTab('governance')}
+                onChanged={govChanged}
               />
             </div>
           )}
           {visited.has('details') && (
             <div role="tabpanel" id={`${gridId}-vp-details`} aria-labelledby={`${gridId}-vt-details`} hidden={tab !== 'details'} className="tview__panel tview__panel--scroll">
-              <DetailsPanel table={table} />
+              <DetailsPanel table={table} catalog={catalog} governance={governance} />
             </div>
           )}
           {visited.has('governance') && (
             <div role="tabpanel" id={`${gridId}-vp-governance`} aria-labelledby={`${gridId}-vt-governance`} hidden={tab !== 'governance'} className="tview__panel tview__panel--scroll">
-              <GovernancePanel table={table} governance={governance} loadError={govError} onChanged={() => setGovRead((n) => n + 1)} />
+              <GovernancePanel table={table} governance={governance} loadError={govError} catalog={catalog} onChanged={govChanged} onOpenColumn={openProfileColumn} />
             </div>
           )}
         </>

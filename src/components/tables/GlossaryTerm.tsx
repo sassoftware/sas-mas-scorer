@@ -166,8 +166,21 @@ export const TermChip: React.FC<ChipProps> = ({ term, onRemove, removeLabel, dis
   const nameRef = useRef<HTMLButtonElement>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const [details, setDetails] = useState(false);
+  const [typeLabel, setTypeLabel] = useState<string | null>(null);
   const showTimer = useRef<number>();
   const hideTimer = useRef<number>();
+
+  // The term's type ("Default Term Type", …) after its name; the glossary keeps it per term type id (cached).
+  useEffect(() => {
+    if (!term.termTypeId) return;
+    let active = true;
+    termType(term.termTypeId)
+      .then((t) => active && setTypeLabel(t?.label || t?.name || null))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [term.termTypeId]);
 
   const clear = () => {
     window.clearTimeout(showTimer.current);
@@ -226,6 +239,7 @@ export const TermChip: React.FC<ChipProps> = ({ term, onRemove, removeLabel, dis
           }}
         >
           {term.name}
+          {typeLabel && <span className="tterm__type"> · {typeLabel}</span>}
         </button>
         {onRemove && (
           <IconButton size="small" aria-label={removeLabel ?? `Remove the term ${term.name}`} disabled={disabled} onClick={onRemove}>

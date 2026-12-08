@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The history of a table as SAS MAS Scorer records it. The catalog keeps one
- * profile per table (each analysis overwrites it), so "how it was before"
- * exists only where the app wrote it down: a snapshot row per analysis seen,
+ * The history of a table as SAS MAS Scorer records it. The catalog keeps only
+ * the last versions of a table's record (ten were the most seen, and reloads
+ * and edits use them up too), so a longer "how it was before" exists only
+ * where the app wrote it down: a snapshot row per change seen,
  * appended to a CAS table (CASUSER.MAS_SCORER_TABLE_HISTORY unless another
  * caslib is set; a shared caslib makes it a team history) and saved to its
  * caslib, so it outlives a CAS restart. Nothing before the first snapshot is
@@ -13,6 +14,7 @@
 
 import { casAction, casUpload, listCasServers } from './casViewer';
 import type { Governance } from './catalog';
+import { COLUMN_METRICS } from './profile';
 import { sasString } from '../../utils/tables/where';
 
 export const HISTORY_TABLE = 'MAS_SCORER_TABLE_HISTORY';
@@ -59,7 +61,10 @@ export interface Snapshot {
   tags: string;
   /** JSON: string[] of contact names. */
   contacts: string;
-  /** JSON: Array<[column, missing %, distinct]>. */
+  /**
+   * JSON: Array<[column, missing %, distinct, metrics?]>, where metrics holds
+   * the catalog's column profile metrics (COLUMN_METRICS keys) from 2026-12-08 on.
+   */
   columns: string;
 }
 
@@ -78,7 +83,17 @@ export function snapshotOf(key: string, user: string, g: Governance): Snapshot |
     .map((c) => {
       const ca = c.instance.attributes ?? {};
       const missing = num(ca.missingCount ?? ca.missingValueCount);
-      return [c.instance.name, Number.isFinite(missing) && rows > 0 ? Math.round((missing / rows) * 1000) / 10 : null, num(ca.cardinalityCount ?? ca.distinctCount)];
+      const metrics: Record<string, number> = {};
+      for (const m of COLUMN_METRICS) {
+        const v = num(ca[m.key]);
+        if (Number.isFinite(v)) metrics[m.key] = v;
+      }
+      return [
+        c.instance.name,
+        Number.isFinite(missing) && rows > 0 ? Math.round((missing / rows) * 1000) / 10 : null,
+        num(ca.cardinalityCount ?? ca.distinctCount),
+        metrics,
+      ];
     })
     .sort((x, y) => String(x[0]).localeCompare(String(y[0])));
   return {
