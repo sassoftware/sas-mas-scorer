@@ -25,6 +25,7 @@ import { CodeModal } from './CodeModal';
 import { CloseIcon } from './tableIcons';
 import { ClassificationChip, CompletenessBar, PrivacyBadge } from './catalogBits';
 import type { CatalogProfile } from './useCatalogProfile';
+import { shownPrivacy } from './profile/model';
 
 const cache = new Map<string, Promise<ColumnStats>>();
 registerViewCache('tablesColumnStats', () => cache.clear());
@@ -118,7 +119,7 @@ const CatalogFacts: React.FC<{ column: GridColumn; catalog: CatalogProfile; onOp
       <p className="tstats__muted">From the analysis of {formatWhen(at.analysedAt) || at.analysedAt}, over the rows the table had then.</p>
       <div className="tstats__chips">
         <ClassificationChip link={cls} fallbackId={cls ? undefined : str(x.semanticTypeId) || undefined} />
-        <PrivacyBadge value={str(x.informationPrivacy)} />
+        <PrivacyBadge value={shownPrivacy(catalog, column.name, x)} />
       </div>
       <CompletenessBar rows={rows} missing={miss} blank={num(x.blankValueCount)} percent={num(x.completenessPercent)} width={180} />
       <dl className="tstats__facts">

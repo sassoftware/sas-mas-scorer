@@ -16,7 +16,7 @@ import { formatBytes, formatStat, formatWhen } from '../format';
 import { Button } from '../../common';
 import type { ProfileCtx } from './context';
 import { FlagIcon, Help, LockIcon, NoteLine, Popover, ReviewBadge, Section, ShieldIcon, Since, TermLine } from './bits';
-import { dateKind, governanceItems, importantColumns, namesOf, privacyCounts, reviewChangeNote, shortDate } from './model';
+import { dateKind, governanceItems, importantColumns, namesOf, privacyCounts, reviewChangeNote, shortDate, tablePrivacy } from './model';
 
 const langCount = (t: Record<string, unknown>) => str(t.languagesIdentified).split(',').filter(Boolean).length;
 
@@ -28,7 +28,8 @@ export const Glance: React.FC<{ ctx: ProfileCtx; onShowPrivate: () => void }> = 
   const names = namesOf(latest);
   const dateCols = names.filter((n) => dateKind(latest.columns.get(n.toUpperCase())?.attributes)).length;
   const pc = privacyCounts(cat, latest);
-  const priv = str(t.informationPrivacy) === 'private' || pc.private > 0 || pc.sensitive > 0;
+  const tp = tablePrivacy(cat, latest);
+  const priv = tp === 'private' || pc.private > 0 || pc.sensitive > 0;
   const important = importantColumns(t);
   const help = (k: string) => <Help text={cat.metricHelp(k)} name={cat.metricLabel(k)} />;
 
@@ -86,7 +87,7 @@ export const Glance: React.FC<{ ctx: ProfileCtx; onShowPrivate: () => void }> = 
         </span>
         <Help
           name="private data"
-          text={`Table: ${cat.metricLabel('informationPrivacy')} = ${str(t.informationPrivacy) || 'none'}. The column counts come from each column's privacy (a classification a user set wins over the suggestion). ${cat.metricHelp('informationPrivacy') ?? ''}`}
+          text={`Table: ${cat.metricLabel('informationPrivacy')} = ${tp}. The column counts come from each column's privacy (a classification a user set wins over the suggestion). ${cat.metricHelp('informationPrivacy') ?? ''}`}
         />
         {(pc.private > 0 || pc.sensitive > 0) && (
           <button type="button" className="tables-link" onClick={onShowPrivate}>Show private columns</button>

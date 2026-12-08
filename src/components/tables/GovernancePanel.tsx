@@ -18,7 +18,7 @@ import {
   type AnalysisJob, type FullTag, type Governance, type Identity, type NoteRef, type ReviewStatusOption,
 } from '../../api/tables/catalog';
 import { glossaryTerm, type GlossaryTerm } from '../../api/tables/glossary';
-import { byPosition, str } from '../../api/tables/profile';
+import { byPosition } from '../../api/tables/profile';
 import { tableKey, type TableRef } from '../../utils/tables/tableKey';
 import { formatBytes, formatStat, formatWhen } from './format';
 import { CloseIcon } from './tableIcons';
@@ -29,6 +29,7 @@ import { ClassificationDialog } from './ClassificationDialog';
 import { Combobox, Highlight, rankMatches, type ComboOption, type ComboResult } from './Combobox';
 import { ReviewStatusSelect } from './ReviewStatusSelect';
 import type { CatalogProfile } from './useCatalogProfile';
+import { shownPrivacy } from './profile/model';
 
 const POLL_MS = 5000;
 const ANALYSIS_LIMIT_MS = 30 * 60_000;
@@ -795,7 +796,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
               <tbody>
                 {columns.map((c) => {
                   const link = catalog.classification(c.name);
-                  const privacy = link?.userAssigned ? link.privacy : str(c.attributes?.informationPrivacy) || link?.privacy;
+                  const privacy = shownPrivacy(catalog, c.name, c.attributes);
                   return (
                     <tr key={c.col.instance.id}>
                       <th scope="row">{colLink(c.name)}</th>

@@ -385,6 +385,16 @@
   flex: none;
 }
 
+/* Full screen: the view covers the app window, above the header and sidebar
+   (dialogs and popovers stay above it). */
+.tview--full {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-panel);
+  background: var(--sas-white);
+  padding: var(--space-3) var(--space-5) var(--space-3);
+}
+
 .tview__title {
   display: flex;
   align-items: center;

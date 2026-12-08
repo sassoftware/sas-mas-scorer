@@ -9,10 +9,10 @@
  * an existing table is asked for first.
  */
 
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { Alert, Button, Modal } from '../../common';
-import { casAction, listCaslibs, listCasServers } from '../../../api/tables/casViewer';
-import { SAS_NAME } from '../../../api/casSession';
+import { casAction, listCasServers } from '../../../api/tables/casViewer';
+import { useCaslibNames } from '../useCaslibNames';
 import { exportColumns, exportRows, saveExportTable, tableNameProblem, toExportCsv } from '../../../api/tables/profileExport';
 import { saveTextFile } from '../../../utils/download';
 import { formatStat, formatWhen } from '../format';
@@ -36,19 +36,7 @@ export const SaveHistory: React.FC<{ ctx: ProfileCtx; onClose: () => void }> = (
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const [caslibs, setCaslibs] = useState<string[] | null>(null);
-  const [libError, setLibError] = useState<string | null>(null);
-
-  // The server's caslibs; CASUSER(<user>) shows as CASUSER, which every user can write to.
-  useEffect(() => {
-    let live = true;
-    listCasServers()
-      .then((servers) => (servers[0] ? listCaslibs(servers[0].name) : []))
-      .then((libs) => { if (live) setCaslibs(libs.map((l) => l.name).filter((n) => SAS_NAME.test(n))); })
-      .catch((e) => { if (live) setLibError(e instanceof Error ? e.message : String(e)); });
-    return () => { live = false; };
-  }, []);
-  const libOptions = [...new Set(['CASUSER', ...(caslibs ?? []), caslib])];
+  const libs = useCaslibNames(caslib);
 
   const path = table.provider === 'cas' ? `${table.caslib}.${table.name}` : `${table.libref}.${table.name}`;
   const cols = useMemo(() => exportColumns(), []);
@@ -112,10 +100,10 @@ export const SaveHistory: React.FC<{ ctx: ProfileCtx; onClose: () => void }> = (
             aria-describedby={`${id}-lib-help`}
             onChange={(e) => { setCaslib(e.target.value); setConfirm(false); setDone(null); }}
           >
-            {libOptions.map((n) => <option key={n} value={n}>{n}</option>)}
+            {libs.options.map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
-          <span id={`${id}-lib-help`} className={libError ? 'tgov__error' : 'tprof-note'}>
-            {libError ? `Could not list the caslibs: ${libError}` : caslibs ? 'You need write access to it.' : 'Loading caslibs…'}
+          <span id={`${id}-lib-help`} className={libs.error ? 'tgov__error' : 'tprof-note'}>
+            {libs.error ? `Could not list the caslibs: ${libs.error}` : libs.loading ? 'Loading caslibs…' : 'You need write access to it.'}
           </span>
         </label>
         <label className="tprof-field tprof-field--grow" htmlFor={`${id}-name`}>

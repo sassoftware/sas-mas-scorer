@@ -12,7 +12,7 @@
  */
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Loading, MenuButton, Modal, ProgressBar } from '../common';
+import { Alert, Button, isAnyModalOpen, Loading, MenuButton, Modal, ProgressBar } from '../common';
 import { forgetTable, readerFor, type RowQuery } from '../../api/tables/tableReader';
 import { casLoadForViewer } from '../../api/tables/casViewer';
 import type { TableRef } from '../../utils/tables/tableKey';
@@ -37,6 +37,7 @@ import type { Governance } from '../../api/tables/catalog';
 import { num, str } from '../../api/tables/profile';
 import { useCatalogProfile } from './useCatalogProfile';
 import { FilterBuilder } from './FilterBuilder';
+import { shownPrivacy } from './profile/model';
 import { ClassificationChip, CompletenessBar, GovernanceLink, PrivacyBadge } from './catalogBits';
 
 type ViewTab = 'data' | 'columns' | 'profile' | 'details' | 'governance';
@@ -140,6 +141,21 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
     openTab('profile');
   };
 
+  // Full screen: the view fills the app window (the sidebar and the table tree
+  // are covered). Escape leaves it, unless a dialog, a menu or a field has it.
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    if (!full) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || isAnyModalOpen()) return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest('input, textarea, select, [role="menu"], [role="listbox"], [aria-expanded="true"]')) return;
+      setFull(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [full]);
+
   /** After a change to the catalog record: read it and its profile again. */
   const govChanged = () => {
     setGovRead((n) => n + 1);
@@ -231,7 +247,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
         <CompletenessBar rows={num(at.table.rowCount)} missing={num(x.missingCount)} blank={num(x.blankValueCount)} percent={num(x.completenessPercent)} width={Math.max(24, width - 64)} />
         <span className="tgrid__strip-row">
           <ClassificationChip link={cls} fallbackId={cls ? undefined : str(x.semanticTypeId) || undefined} />
-          <PrivacyBadge value={str(x.informationPrivacy)} compact />
+          <PrivacyBadge value={shownPrivacy(catalog, c.name, x)} compact />
         </span>
       </>
     );
@@ -304,7 +320,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
   const filtered = !!where;
 
   return (
-    <section className="tview" aria-label={`Table ${displayName}`}>
+    <section className={`tview${full ? ' tview--full' : ''}`} aria-label={`Table ${displayName}`}>
       <header className="tview__head">
         <div className="tview__title">
           <h2 className="tview__name">{displayName}</h2>
@@ -329,6 +345,15 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
             </Button>
           )}
           <GovernanceLink instanceId={governance?.table?.id} />
+          <Button
+            size="small"
+            variant="tertiary"
+            aria-pressed={full}
+            onClick={() => setFull((f) => !f)}
+            title={full ? 'Back to the normal layout (Esc)' : 'Fill the window with this table (Esc to leave)'}
+          >
+            <span aria-hidden="true">{full ? '⤡ ' : '⤢ '}</span>{full ? 'Exit full screen' : 'Full screen'}
+          </Button>
           </span>
         </div>
         <p className="tview__facts">

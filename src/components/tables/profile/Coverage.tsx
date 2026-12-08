@@ -20,7 +20,7 @@ import { Bars, BoundingBox, RangeBars } from '../profileCharts';
 import type { ProfileCtx } from './context';
 import { ClassChip, Help, Section, Was } from './bits';
 import { useColumnDetail, valueLabel } from './Columns';
-import { colOf, columnId, dateKind, inUseClass, namesOf, PRIVACY_ORDER, privacyCounts, privacyGroup, sasToMs, shownPrivacy, valueText, versionName } from './model';
+import { colOf, columnId, dateKind, inUseClass, namesOf, PRIVACY_ORDER, privacyCounts, privacyGroup, sasToMs, shownPrivacy, tablePrivacy, valueText, versionName } from './model';
 
 const LANGS: Record<string, string> = {
   en: 'English', de: 'German', fr: 'French', it: 'Italian', es: 'Spanish', nl: 'Dutch', da: 'Danish', sv: 'Swedish', pl: 'Polish', pt: 'Portuguese',
@@ -307,7 +307,7 @@ export const PrivacySection: React.FC<{ ctx: ProfileCtx }> = ({ ctx }) => {
       description={
         <>
           Each column&rsquo;s classification (formerly semantic type) and its privacy, <SampleNote what="Classification and privacy" />. A classification set
-          by a user wins over the suggestions. The table as a whole: <strong>{valueText('informationPrivacy', latest.table.informationPrivacy) || 'None'}</strong>.
+          by a user wins over the suggestions. The table as a whole: <strong>{valueText('informationPrivacy', tablePrivacy(cat, latest)) || 'None'}</strong>.
         </>
       }
       copy={() => ({

@@ -1878,7 +1878,7 @@ Compute tables are read through one compute session in the context shown in the 
 
 ### Reading Rows
 
-An open table is a tab; tabs of tables with the same name add the shortest qualifier that tells them apart (`HMEQ · Public` and `HMEQ · WORK`). Each table has five views: **Data**, **Columns**, **Profile**, **Details** and **Governance**. The header shows the table's rows, columns and size, with **Favorite**, **Refresh** and **Open in SAS Data Governance** (when the catalog knows the table).
+An open table is a tab; tabs of tables with the same name add the shortest qualifier that tells them apart (`HMEQ · Public` and `HMEQ · WORK`). Each table has five views: **Data**, **Columns**, **Profile**, **Details** and **Governance**. The header shows the table's rows, columns and size, with **Favorite**, **Refresh**, **Open in SAS Data Governance** (when the catalog knows the table) and **Full screen**, which lets the table fill the window, covering the sidebar and the table tree; **Exit full screen** or Esc goes back.
 
 **Data** shows the rows in a grid that scrolls without pages: rows are fetched just ahead of the scroll, and the scrollbar or **Ctrl+End** jumps to any row. Values are shown formatted; **Show labels** puts the SAS column labels in the headers. Missing values show as *∅ missing*.
 

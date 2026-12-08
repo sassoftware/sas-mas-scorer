@@ -214,6 +214,21 @@ export function shownPrivacy(cat: CatalogProfile, name: string, a?: Attrs): stri
 export const PRIVACY_ORDER = ['private', 'sensitive', 'candidate', 'notSensitive', 'none'];
 const privKey = (p: string) => (PRIVACY_ORDER.includes(p) ? p : 'none');
 
+/**
+ * The table's privacy. The catalog stores the strongest of its columns' at
+ * the analysis; once a user has set a column's classification, it is the
+ * strongest of the columns' shown privacy instead, so it follows the change.
+ * Older analyses keep what was stored.
+ */
+export function tablePrivacy(cat: CatalogProfile, a: ProfileVersion): string {
+  const stored = str(a.table.informationPrivacy) || 'none';
+  if (a !== cat.latest) return stored;
+  const cols = [...a.columns.values()];
+  if (!cols.some((c) => cat.classificationLinks(c.name).some((l) => l.userAssigned))) return stored;
+  const keys = cols.map((c) => privKey(shownPrivacy(cat, c.name, c.attributes)));
+  return PRIVACY_ORDER.find((k) => keys.includes(k)) ?? 'none';
+}
+
 /** Columns per privacy level in an analysis (shown privacy for the latest, the stored suggestion for older ones). */
 export function privacyCounts(cat: CatalogProfile, a: ProfileVersion | null): Record<string, number> {
   const out: Record<string, number> = Object.fromEntries(PRIVACY_ORDER.map((k) => [k, 0]));

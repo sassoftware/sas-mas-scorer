@@ -18,6 +18,7 @@ import {
 } from '../../api/tables/history';
 import { getCurrentUser } from '../../api/identities';
 import { formatStat, formatWhen } from './format';
+import { useCaslibNames } from './useCaslibNames';
 
 // One sync per table and caslib at a time, shared by every view of it.
 const syncing = new Map<string, Promise<Snapshot[]>>();
@@ -95,6 +96,7 @@ export const HistorySection: React.FC<Props> = ({ tableKey, governance }) => {
   const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState<Snapshot[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const libs = useCaslibNames(draft.caslib, !settings.enabled || editing);
 
   useEffect(() => {
     if (!settings.enabled || !governance.table) return;
@@ -130,15 +132,16 @@ export const HistorySection: React.FC<Props> = ({ tableKey, governance }) => {
       </label>
       <span className="thist__caslib-field">
         <label htmlFor={`${formId}-caslib`} className="tables-field-label">In caslib</label>
-        <input
+        <select
           id={`${formId}-caslib`}
           className="sas-input thist__caslib"
-          value={draft.caslib}
+          value={draft.caslib.trim().toUpperCase() || 'CASUSER'}
           onChange={(e) => setDraft({ ...draft, caslib: e.target.value })}
           disabled={!draft.enabled}
-          spellCheck={false}
           aria-describedby={`${formId}-hint`}
-        />
+        >
+          {libs.options.map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
       </span>
       <span className="thist__settings-actions">
         <Button type="submit" size="small" variant="secondary">Save</Button>
@@ -146,7 +149,9 @@ export const HistorySection: React.FC<Props> = ({ tableKey, governance }) => {
       </span>
       <p id={`${formId}-hint`} className="tables-field-hint thist__hint">
         Snapshots go to {(draft.caslib.trim() || 'CASUSER').toUpperCase()}.{HISTORY_TABLE}, saved so they outlive a CAS restart. CASUSER
-        keeps a history only you see; a shared caslib makes it one the team adds to.
+        keeps a history only you see; a shared caslib makes it one the team adds to, and needs write access.
+        {libs.loading && ' Loading caslibs…'}
+        {libs.error && ` Could not list the caslibs: ${libs.error}`}
       </p>
     </form>
   );
