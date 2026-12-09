@@ -158,6 +158,25 @@
 .tables-type--files { color: #6b4d00; }
 .tables-type--bigdata { color: #7a3b00; }
 
+/* A vendor's source type: its monogram on a tile of the brand colour (set inline), as wide as glyph + monogram. */
+.tables-type--brand {
+  justify-content: center;
+  width: 33px;
+  height: 16px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: var(--font-weight-bold);
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+
+@media (forced-colors: active) {
+  .tables-type--brand {
+    border: 1px solid CanvasText;
+    forced-color-adjust: auto;
+  }
+}
+
 .tables-table-icon {
   display: inline-flex;
   color: var(--sas-gray-700);
@@ -166,6 +185,26 @@
 
 .tables-table-icon--unloaded {
   color: var(--sas-gray-500);
+}
+
+/* A CAS table loaded in memory: the bolt on the table icon, and a bold name. */
+.tables-table-icon--memory {
+  position: relative;
+}
+
+.tables-table-icon--memory .tables-bolt {
+  position: absolute;
+  right: -5px;
+  bottom: -4px;
+  color: var(--sas-blue-primary);
+}
+
+.tables-tree__item--memory .tables-tree__label {
+  font-weight: var(--font-weight-semibold);
+}
+
+@media (forced-colors: active) {
+  .tables-bolt path { fill: CanvasText; stroke: Canvas; }
 }
 
 .tables-chip {
@@ -1569,18 +1608,19 @@
   align-items: center;
   gap: var(--space-1);
   min-height: var(--target-min);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--sas-gray-300);
-  border-radius: var(--radius-full);
-  background: var(--sas-white);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
   font: inherit;
   font-size: var(--font-size-sm);
-  color: var(--sas-gray-800);
+  font-weight: var(--font-weight-medium);
+  color: var(--sas-blue-primary);
   cursor: pointer;
 }
 
 .tview__fav:hover {
-  border-color: var(--sas-blue-primary);
+  background: var(--sas-blue-light);
 }
 
 .tview__fav:focus-visible {
@@ -1616,57 +1656,171 @@
   margin-right: 2px;
 }
 
-.tlib__desc {
-  margin: 2px 0 0;
-  color: var(--sas-text-muted);
+.tlib {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
   font-size: var(--font-size-sm);
+  container-type: inline-size;
+}
+
+.tlib__path {
+  font-family: var(--font-family-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 60ch;
+}
+
+.tlib__desc {
+  margin: 4px 0 0;
+  color: var(--sas-gray-800);
+  font-size: var(--font-size-sm);
+  max-width: 80ch;
 }
 
 .tlib__body {
   display: flex;
   flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* Totals and the library's settings side by side, stacked when narrow. */
+.tlib__overview {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
   gap: var(--space-3);
+  align-items: stretch;
 }
 
-.tlib__tiles {
-  list-style: none;
+@container (max-width: 760px) {
+  .tlib__overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Narrow: the source file or label column gives way first. */
+@container (max-width: 680px) {
+  .tlib__table tr > :nth-child(6) {
+    display: none;
+  }
+}
+
+@container (max-width: 560px) {
+  .tlib__table td:nth-child(5),
+  .tlib__table tbody th {
+    white-space: normal;
+  }
+}
+
+.tlib__stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(9rem, auto));
   margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.tlib__tiles li {
-  display: flex;
-  flex-direction: column;
-  min-width: 140px;
-  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--sas-gray-200);
   border-radius: var(--radius-md);
-  background: var(--sas-gray-50);
+  overflow: hidden;
 }
 
-.tlib__tile-value {
-  font-size: 1.35rem;
+.tlib__stats > div {
+  padding: var(--space-2) var(--space-3);
+  border-right: 1px solid var(--sas-gray-200);
+  border-bottom: 1px solid var(--sas-gray-200);
+  margin-right: -1px;
+  margin-bottom: -1px;
+}
+
+.tlib__stats dt {
+  font-size: var(--font-size-xs);
+  color: var(--sas-text-muted);
+}
+
+.tlib__stats dd {
+  margin: 2px 0 0;
+  font-size: var(--font-size-lg);
   font-weight: var(--font-weight-semibold);
   font-variant-numeric: tabular-nums;
   color: var(--sas-gray-900);
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  flex-wrap: wrap;
 }
 
-.tlib__tile-value--small {
-  font-size: var(--font-size-md);
-}
-
-.tlib__tile-label {
+.tlib__stats dd.tlib__stat-date {
   font-size: var(--font-size-sm);
+}
+
+.tlib__stat-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-normal);
   color: var(--sas-text-muted);
+}
+
+.tlib__about {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-md);
+}
+
+.tlib__about h3,
+.tlib__bar h3 {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  margin: 0 0 var(--space-2);
+  color: var(--sas-gray-900);
+}
+
+/* Label above value, flowing in columns: no far-apart label and value. */
+.tlib__props {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+
+.tlib__props dt {
+  font-size: var(--font-size-xs);
+  color: var(--sas-text-muted);
+}
+
+.tlib__props dd {
+  margin: 0;
+  color: var(--sas-gray-900);
+  overflow-wrap: anywhere;
+}
+
+.tlib__flags {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+}
+
+.tlib__flag {
+  padding: 1px var(--space-2);
+  border-radius: 999px;
+  border: 1px solid var(--sas-gray-200);
+  color: var(--sas-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.tlib__flag--on {
+  border-color: var(--sas-blue-primary);
+  color: var(--sas-blue-dark);
+  background: var(--sas-blue-lighter);
 }
 
 .tlib__bar {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
   margin-bottom: var(--space-2);
 }
 
@@ -1674,8 +1828,12 @@
   margin: 0;
 }
 
-.tlib__find {
-  max-width: 260px;
+.tlib__find.sas-input {
+  max-width: 240px;
+  height: 30px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  font-size: var(--font-size-sm);
 }
 
 .tlib__table {
@@ -1696,10 +1854,17 @@
   border-bottom: 1px solid var(--sas-gray-300);
 }
 
-.tlib__table th,
+.tlib__th {
+  display: block;
+  padding: 6px var(--space-2);
+  font-weight: var(--font-weight-semibold);
+  color: var(--sas-gray-800);
+}
+
+.tlib__table tbody th,
 .tlib__table td {
-  padding: 4px var(--space-2);
-  border-bottom: 1px solid var(--sas-gray-200);
+  padding: 5px var(--space-2);
+  border-bottom: 1px solid var(--sas-gray-100);
   vertical-align: middle;
 }
 
@@ -1736,34 +1901,58 @@
   font-variant-numeric: tabular-nums;
 }
 
+.tlib__table td {
+  white-space: nowrap;
+}
+
+/* The table name: a link that only underlines on hover; bold with the bolt when loaded in CAS. */
 .tlib__open {
+  display: inline-flex;
+  vertical-align: middle;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--sas-blue-dark, var(--sas-blue-primary));
+  cursor: pointer;
+  text-align: left;
+}
+
+.tlib__open:hover {
+  text-decoration: underline;
+}
+
+.tlib__open:focus-visible {
+  outline: 2px solid var(--sas-blue-primary);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.tlib__open--memory {
   font-weight: var(--font-weight-semibold);
 }
 
-.tlib__size {
+.tlib__bolt {
   display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
+  width: 12px;
+  color: var(--sas-blue-primary);
 }
 
-.tlib__sizetrack {
-  width: 60px;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--sas-gray-100, #f0f0f0);
-  overflow: hidden;
+.tlib__row--unloaded .tlib__open {
+  color: var(--sas-gray-700);
 }
 
-.tlib__sizebar {
-  display: block;
-  height: 100%;
-  border-radius: 3px;
-  background: var(--sas-blue-primary);
+.tlib__hint {
+  margin-left: var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--sas-text-muted);
+  vertical-align: middle;
 }
 
-.tlib__sizetext {
-  min-width: 64px;
+.tlib__none {
+  color: var(--sas-gray-400, var(--sas-text-muted));
 }
 
 .tlib__extra {
@@ -1813,9 +2002,6 @@
 }
 
 @media (forced-colors: active) {
-  .tlib__sizebar {
-    background: CanvasText;
-  }
   .tables-ctxmenu {
     border-color: CanvasText;
   }
@@ -4335,8 +4521,8 @@ button.tchart__bar-row {
   align-items: center;
   gap: var(--space-1);
   min-height: 28px;
-  padding: 2px var(--space-2) 2px 4px;
-  border: 1px solid var(--sas-gray-400);
+  padding: 2px var(--space-1) 2px 2px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: var(--sas-white);
   font: inherit;
@@ -4735,6 +4921,8 @@ button.tchart__bar-row {
 
 .tgov__line-k {
   flex: 0 0 10rem;
+  text-align: left;
+  justify-content: flex-start;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5176,12 +5364,22 @@ button.tchart__bar-row {
 }
 
 .tview__search {
-  flex: 0 1 280px;
-  min-width: 200px;
+  flex: 0 1 340px;
+  min-width: 220px;
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-2);
+  row-gap: 2px;
+}
+
+.tview__search input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.tview__search .tview__search-hint {
+  flex-basis: 100%;
 }
 
 .tview__search-hint {
@@ -5205,7 +5403,7 @@ button.tchart__bar-row {
 
 .tfilter__top {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-3);
 }
 
@@ -5747,4 +5945,41 @@ button.tchart__bar-row {
 .tterm__type {
   font-weight: var(--font-weight-normal);
   color: var(--sas-text-muted);
+}
+
+/* Tables views and their dialogs: fields as high as the small buttons beside them. */
+.tview input.sas-input:not([type='checkbox']):not([type='radio']),
+.tview select.sas-input,
+.tlib input.sas-input {
+  min-height: var(--target-min);
+  height: var(--target-min);
+  padding-top: 4px;
+  padding-bottom: 4px;
+  font-size: var(--font-size-sm);
+}
+
+/* Columns tab: type, length and format in one cell; labels get room before they wrap. */
+.tcols__table td.tcols__label {
+  min-width: 8rem;
+}
+
+.tcols__type {
+  white-space: nowrap;
+}
+
+.tcols__fmt {
+  margin-left: var(--space-2);
+  color: var(--sas-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+/* Glossary term details: label and value side by side, value left-aligned. */
+.tdetails__list.tterm__facts div {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  justify-content: start;
+}
+
+.tdetails__list.tterm__facts dd {
+  text-align: left;
 }

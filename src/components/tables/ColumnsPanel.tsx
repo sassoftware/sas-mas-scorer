@@ -154,7 +154,7 @@ export const ColumnsPanel: React.FC<Props> = ({ table, columns, where, governanc
           <thead>
             {(analysedAt || profile) && (
               <tr className="tcols__groups">
-                <td colSpan={6} />
+                <td colSpan={4} />
                 {analysedAt && <th scope="colgroup" colSpan={6}>Latest catalog analysis</th>}
                 {profile && <th scope="colgroup" colSpan={5}>Counted here</th>}
                 <td />
@@ -164,9 +164,7 @@ export const ColumnsPanel: React.FC<Props> = ({ table, columns, where, governanc
               <th scope="col" className="tcols__num">#</th>
               <th scope="col">Column</th>
               <th scope="col">Label</th>
-              <th scope="col">Type</th>
-              <th scope="col" className="tcols__num">Length</th>
-              <th scope="col">Format</th>
+              <th scope="col" title="Type and length, and the format when there is one">Type</th>
               {analysedAt && (
                 <>
                   <th scope="col" title={cat.metricHelp('completenessPercent')}>{cat.metricLabel('completenessPercent')}</th>
@@ -212,10 +210,12 @@ export const ColumnsPanel: React.FC<Props> = ({ table, columns, where, governanc
                     )}
                     {isNew && <span className="tprof-badge tprof-badge--new" title={`Not in the analysis of ${since}`}><span aria-hidden="true">＋ </span>new</span>}
                   </th>
-                  <td>{c.label && c.label !== c.name ? c.label : ''}</td>
-                  <td>{c.kind === 'num' ? 'Numeric' : 'Character'}</td>
-                  <td className="tcols__num">{c.length ?? ''}</td>
-                  <td className="tcols__mono">{c.format ?? ''}</td>
+                  <td className="tcols__label">{c.label && c.label !== c.name ? c.label : ''}</td>
+                  <td className="tcols__type">
+                    {c.kind === 'num' ? 'Numeric' : 'Character'}
+                    {c.length !== undefined && <span className="tstats__muted"> {c.length}</span>}
+                    {c.format && <span className="tcols__mono tcols__fmt">{c.format}</span>}
+                  </td>
                   {analysedAt && (
                     a ? (
                       <>

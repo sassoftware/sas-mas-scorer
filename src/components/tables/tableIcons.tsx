@@ -3,10 +3,13 @@
 
 /**
  * Icons of the Tables page. Two layers, neither carrying meaning by colour
- * alone: the provider badge (CAS or Compute, always with its text), and a
- * glyph per family of source type with a two-letter monogram, so types tell
- * apart without vendor logos (trademarks). Unknown types get the generic
- * plug. Every icon has its type named in text for assistive technology.
+ * alone: the provider badge (CAS or Compute, always with its text), and per
+ * source type either a tile in the vendor's brand colour with a two-letter
+ * monogram (databases, warehouses, cloud storage), or a family glyph with
+ * the monogram (file systems, SAS files, generic connections). No vendor
+ * logos (trademarks). Every tile's text meets 4.5:1 on its colour. Unknown
+ * types get the generic plug. Every icon has its type named in text for
+ * assistive technology.
  */
 
 import React from 'react';
@@ -18,7 +21,12 @@ interface TypeInfo {
   family: Family;
   mono: string;
   label: string;
+  /** Brand tile colour and its text colour (4.5:1 or better). */
+  brand?: [string, string];
 }
+
+const W = '#FFFFFF';
+const D = '#1B1B1B';
 
 const TYPES: Record<string, TypeInfo> = {
   path: { family: 'files', mono: 'Fs', label: 'Path (file system)' },
@@ -26,29 +34,29 @@ const TYPES: Record<string, TypeInfo> = {
   hdfs: { family: 'files', mono: 'Hd', label: 'HDFS' },
   v9: { family: 'files', mono: 'V9', label: 'SAS V9 library' },
   base: { family: 'files', mono: 'V9', label: 'SAS Base library' },
-  s3: { family: 'cloud', mono: 'S3', label: 'Amazon S3' },
-  adls: { family: 'cloud', mono: 'Az', label: 'Azure Data Lake Storage' },
-  gcs: { family: 'cloud', mono: 'Gc', label: 'Google Cloud Storage' },
+  s3: { family: 'cloud', mono: 'S3', label: 'Amazon S3', brand: ['#7AA116', D] },
+  adls: { family: 'cloud', mono: 'Az', label: 'Azure Data Lake Storage', brand: ['#0078D4', W] },
+  gcs: { family: 'cloud', mono: 'Gc', label: 'Google Cloud Storage', brand: ['#1A73E8', W] },
   spde: { family: 'sasfile', mono: 'Sp', label: 'SPD Engine' },
-  xlsx: { family: 'sasfile', mono: 'Xl', label: 'Excel workbook' },
+  xlsx: { family: 'sasfile', mono: 'Xl', label: 'Excel workbook', brand: ['#217346', W] },
   json: { family: 'sasfile', mono: 'Js', label: 'JSON' },
-  oracle: { family: 'database', mono: 'Or', label: 'Oracle' },
-  postgres: { family: 'database', mono: 'Pg', label: 'PostgreSQL' },
-  sqlserver: { family: 'database', mono: 'Ms', label: 'Microsoft SQL Server' },
-  db2: { family: 'database', mono: 'D2', label: 'Db2' },
-  mysql: { family: 'database', mono: 'My', label: 'MySQL' },
-  teradata: { family: 'database', mono: 'Td', label: 'Teradata' },
-  singlestore: { family: 'database', mono: 'S2', label: 'SingleStore' },
-  singlestore_standard: { family: 'database', mono: 'S2', label: 'SingleStore' },
-  snowflake: { family: 'warehouse', mono: 'Sf', label: 'Snowflake' },
-  redshift: { family: 'warehouse', mono: 'Rs', label: 'Amazon Redshift' },
-  bigquery: { family: 'warehouse', mono: 'Bq', label: 'Google BigQuery' },
-  synapse: { family: 'warehouse', mono: 'Sy', label: 'Azure Synapse' },
-  spark: { family: 'bigdata', mono: 'Sk', label: 'Spark' },
-  databricks: { family: 'bigdata', mono: 'Db', label: 'Databricks' },
-  hadoop: { family: 'bigdata', mono: 'Hd', label: 'Hadoop' },
-  hive: { family: 'bigdata', mono: 'Hv', label: 'Hive' },
-  impala: { family: 'bigdata', mono: 'Im', label: 'Impala' },
+  oracle: { family: 'database', mono: 'Or', label: 'Oracle', brand: ['#C74634', W] },
+  postgres: { family: 'database', mono: 'Pg', label: 'PostgreSQL', brand: ['#336791', W] },
+  sqlserver: { family: 'database', mono: 'Ms', label: 'Microsoft SQL Server', brand: ['#A91D22', W] },
+  db2: { family: 'database', mono: 'D2', label: 'Db2', brand: ['#0F62FE', W] },
+  mysql: { family: 'database', mono: 'My', label: 'MySQL', brand: ['#00758F', W] },
+  teradata: { family: 'database', mono: 'Td', label: 'Teradata', brand: ['#F37440', D] },
+  singlestore: { family: 'database', mono: 'S2', label: 'SingleStore', brand: ['#AA00FF', W] },
+  singlestore_standard: { family: 'database', mono: 'S2', label: 'SingleStore', brand: ['#AA00FF', W] },
+  snowflake: { family: 'warehouse', mono: 'Sf', label: 'Snowflake', brand: ['#29B5E8', D] },
+  redshift: { family: 'warehouse', mono: 'Rs', label: 'Amazon Redshift', brand: ['#205B97', W] },
+  bigquery: { family: 'warehouse', mono: 'Bq', label: 'Google BigQuery', brand: ['#1A73E8', W] },
+  synapse: { family: 'warehouse', mono: 'Sy', label: 'Azure Synapse', brand: ['#0078D4', W] },
+  spark: { family: 'bigdata', mono: 'Sk', label: 'Spark', brand: ['#E25A1C', D] },
+  databricks: { family: 'bigdata', mono: 'Db', label: 'Databricks', brand: ['#FF3621', D] },
+  hadoop: { family: 'bigdata', mono: 'Hd', label: 'Hadoop', brand: ['#FFD60A', D] },
+  hive: { family: 'bigdata', mono: 'Hv', label: 'Hive', brand: ['#FDEE21', D] },
+  impala: { family: 'bigdata', mono: 'Im', label: 'Impala', brand: ['#00A1B1', D] },
   odbc: { family: 'generic', mono: 'Od', label: 'ODBC' },
   jdbc: { family: 'generic', mono: 'Jd', label: 'JDBC' },
   cas: { family: 'database', mono: 'Ca', label: 'CAS (library on the CAS engine)' },
@@ -83,9 +91,17 @@ const GLYPHS: Record<Family, React.ReactNode> = {
   generic: <path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 01-10 0zM12 16v5" />,
 };
 
-/** A source type icon: the family glyph and its monogram, named in text. */
+/** A source type icon: the brand tile, or the family glyph and its monogram; named in text. */
 export const SourceTypeIcon: React.FC<{ type?: string; hollow?: boolean }> = ({ type, hollow }) => {
   const info = typeInfo(type);
+  if (info.brand) {
+    return (
+      <span className="tables-type tables-type--brand" style={{ background: info.brand[0], color: info.brand[1] }} title={info.label}>
+        <span aria-hidden="true">{info.mono}</span>
+        <span className="sr-only">{info.label}</span>
+      </span>
+    );
+  }
   return (
     <span className={`tables-type tables-type--${info.family}${hollow ? ' tables-type--hollow' : ''}`} title={info.label}>
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
@@ -97,9 +113,20 @@ export const SourceTypeIcon: React.FC<{ type?: string; hollow?: boolean }> = ({ 
   );
 };
 
-/** A table icon: a grid, hollow when the CAS table is not loaded, with an eye for a view. */
-export const TableIcon: React.FC<{ loaded?: boolean; view?: boolean }> = ({ loaded = true, view }) => (
-  <span className={`tables-table-icon${loaded ? '' : ' tables-table-icon--unloaded'}`} aria-hidden="true">
+/** The lightning bolt SAS uses for a table loaded in CAS memory. */
+export const InMemoryBolt: React.FC<{ size?: number }> = ({ size = 12 }) => (
+  <svg className="tables-bolt" viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+    <path d="M13.5 1.5L4 13.5h6.5L9 22.5l10.5-13H13z" fill="currentColor" stroke="var(--sas-white)" strokeWidth="1.5" strokeLinejoin="round" />
+  </svg>
+);
+
+/**
+ * A table icon: a grid, hollow when the CAS table is not loaded, with an eye
+ * for a view; `memory` adds the bolt of a table loaded in CAS.
+ */
+export const TableIcon: React.FC<{ loaded?: boolean; view?: boolean; memory?: boolean }> = ({ loaded = true, view, memory }) => (
+  <span className={`tables-table-icon${loaded ? '' : ' tables-table-icon--unloaded'}${memory ? ' tables-table-icon--memory' : ''}`} aria-hidden="true">
+    {memory && <InMemoryBolt />}
     {view ? (
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8">
         <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z" />

@@ -18,7 +18,7 @@ import {
   type AnalysisJob, type FullTag, type Governance, type Identity, type NoteRef, type ReviewStatusOption,
 } from '../../api/tables/catalog';
 import { glossaryTerm, type GlossaryTerm } from '../../api/tables/glossary';
-import { byPosition } from '../../api/tables/profile';
+import { byPosition, str } from '../../api/tables/profile';
 import { tableKey, type TableRef } from '../../utils/tables/tableKey';
 import { formatBytes, formatStat, formatWhen } from './format';
 import { CloseIcon } from './tableIcons';
@@ -362,6 +362,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
   const runButton = (
     <Button
       size="small"
+      variant="secondary"
       onClick={() => void startAnalysis()}
       loading={!!analysis && !analysis.error}
       disabled={table.provider !== 'cas' || (!!analysis && !analysis.error)}
@@ -801,7 +802,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
                     <tr key={c.col.instance.id}>
                       <th scope="row">{colLink(c.name)}</th>
                       <td>{catalog.columnLabel(c.name) ?? ''}</td>
-                      <td>{link ? <ClassificationChip link={link} /> : <span className="tstats__muted">none</span>}</td>
+                      <td>{link || str(c.attributes?.semanticTypeId) ? <ClassificationChip link={link} fallbackId={link ? undefined : str(c.attributes?.semanticTypeId)} /> : <span className="tstats__muted">none</span>}</td>
                       <td><PrivacyBadge value={privacy} showNone /></td>
                       <td className="tgov__cls-act">
                         <button

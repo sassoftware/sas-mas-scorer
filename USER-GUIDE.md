@@ -1860,7 +1860,7 @@ Above the table the card shows the engine host's CPUs and memory, and **Over-com
 
 ### Sources
 
-The left side is a tree. Each CAS server lists its caslibs, and the compute context lists the libraries its session assigns. Each caslib and library has an icon for its source type (file system, database, cloud storage and so on, with a two-letter mark), and each server and context a **CAS** or **Compute** badge. Long lists load the next part as you scroll; there are no pages. A CAS table that is not loaded is drawn hollow and marked *not loaded*.
+The left side is a tree. Each CAS server lists its caslibs, and the compute context lists the libraries its session assigns. Each caslib and library has an icon for its source type: a database, warehouse or cloud store shows a two-letter mark on a tile in its vendor's colour (**Or** for Oracle, **Sf** for Snowflake and so on), and a file system, SAS file or generic connection a glyph with its two-letter mark. Each server and context has a **CAS** or **Compute** badge. Long lists load the next part as you scroll; there are no pages. A CAS table loaded in memory is shown in bold with a lightning bolt on its icon; one that is not loaded is drawn hollow and marked *not loaded*.
 
 The box above the tree finds tables. It filters the tables listed so far, and it searches SAS Information Catalog for every CAS and SAS table the catalog knows; the hits appear at the top under **Found in the catalog**. Below them are **Favorites** (star a table with **Favorite** in its header) and **Recent** (the tables you opened last). Both are kept in this browser, per SAS Viya server.
 
@@ -1870,7 +1870,7 @@ The tree, the open tables and their first rows are kept while the app runs, so l
 
 ### Library Summary
 
-Right-click a caslib or library (or press **Shift+F10** on it) for its menu: **Library summary**, **List the tables again** and **Copy the name**. The summary opens as a tab: what the library is (type, path and options for a caslib; engine, path and options for a compute library), tiles with the number of tables, rows, size and the last change, and every table with its rows, columns, size and last change. The list filters, sorts on any column and grows as you scroll; a table name opens the table. **Copy list** copies it as a table, and **Open as SAS code** shows the code that reads the same information. When the box above the tree hides some of a library's tables, the tree says how many and why.
+Right-click a caslib or library (or press **Shift+F10** on it) for its menu: **Library summary**, **List the tables again** and **Copy the name**. The summary opens as a tab: the path and description under the name, the totals (tables and how many are loaded, rows, size, last change), **About the library** (its type or engine and other facts, and its settings, such as **Active** or **Personal**, as chips that are ticked when on), and every table with its rows, columns, size and last change. Loaded CAS tables are in bold with the lightning bolt; a row count shows — until the table is loaded. The list filters, sorts on any column and grows as you scroll; a table name opens the table. **Copy list** copies it as a table, and **Open as SAS code** shows the code that reads the same information. When the box above the tree hides some of a library's tables, the tree says how many and why.
 
 ### The Compute Context
 
@@ -1907,7 +1907,7 @@ Select cells as in a spreadsheet: drag, **Shift+Click** to extend, **Ctrl+Click*
 
 ### Columns
 
-**Columns** lists every column with its type, length, format and SAS label. For the latest catalog analysis it also shows the completeness bar, missing and distinct values, the classification, the privacy suggestion, the glossary terms (with their term type; point at one for a summary) and notes, with a mark where a figure changed since the analysis before. Select a column name to open its view on the **Profile** tab. **Count on the current rows** counts missing and distinct values of every column again, on the rows the filter keeps.
+**Columns** lists every column with its SAS label and its type, length and format in one cell. For the latest catalog analysis it also shows the completeness bar, missing and distinct values, the classification, the privacy suggestion, the glossary terms (with their term type; point at one for a summary) and notes, with a mark where a figure changed since the analysis before. Select a column name to open its view on the **Profile** tab. **Count on the current rows** counts missing and distinct values of every column again, on the rows the filter keeps.
 
 ### Profile
 
@@ -1924,7 +1924,7 @@ Select cells as in a spreadsheet: drag, **Shift+Click** to extend, **Ctrl+Click*
 
 ### Details
 
-**Details** shows what the server reports about the table in cards — the table, its memory use, its source file and its caslib for a CAS table — and the catalog record (when it was analysed, how many versions are kept, its review status and ID). Each card has **Copy**; **Open as SAS code** shows the code that reads the same information.
+**Details** shows what the server reports about the table in cards — the table, its memory use, its source file and its caslib for a CAS table — and the catalog record (when it was analysed, how many versions are kept, its review status and ID). Each card has **Copy**, and **Copy all** copies every card at once; **Open as SAS code** shows the code that reads the same information.
 
 ### Governance
 

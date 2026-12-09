@@ -65,6 +65,13 @@ export interface TableMeta {
   view?: boolean;
 }
 
+/**
+ * A CAS table listed under its caslib and loaded in memory: bold, with the
+ * bolt. Favorites, Recent and catalog hits do not know it, so they show neither.
+ */
+const inMemory = (n: { kind: string; loaded?: boolean; parent: string | null; ref?: TableRef }) =>
+  n.kind === 'table' && n.loaded === true && n.ref?.provider === 'cas' && !n.parent?.startsWith('group:');
+
 interface Branch {
   children: string[];
   total: number | null;
@@ -528,7 +535,7 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen, onLibr
       case 'context': return <ProviderBadge provider="compute" />;
       case 'caslib':
       case 'library': return <SourceTypeIcon type={n.sourceType} />;
-      case 'table': return <TableIcon loaded={n.loaded} view={n.view} />;
+      case 'table': return <TableIcon loaded={n.loaded} view={n.view} memory={inMemory(n)} />;
     }
   };
 
@@ -584,7 +591,7 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen, onLibr
                 aria-expanded={n.kind === 'table' ? undefined : isOpen}
                 aria-selected={active ? true : undefined}
                 tabIndex={n.id === (focusId ?? nodeRows[0]?.node.id) ? 0 : -1}
-                className={`tables-tree__item tables-tree__item--${n.kind}${active ? ' tables-tree__item--active' : ''}`}
+                className={`tables-tree__item tables-tree__item--${n.kind}${active ? ' tables-tree__item--active' : ''}${inMemory(n) ? ' tables-tree__item--memory' : ''}`}
                 style={{ paddingLeft: `${(n.level - 1) * 14 + 4}px` }}
                 onClick={() => { setFocusId(n.id); open(n); }}
                 onContextMenu={(e) => {
@@ -592,13 +599,14 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen, onLibr
                 }}
                 onFocus={() => setFocusId(n.id)}
                 title={
-                  (n.description || (n.kind === 'table' && !n.loaded ? `${n.label} (not loaded)` : n.label)) +
+                  (n.description || (n.kind === 'table' && !n.loaded ? `${n.label} (not loaded)` : inMemory(n) ? `${n.label} (loaded in CAS memory)` : n.label)) +
                   (n.kind === 'caslib' || n.kind === 'library' ? '\nRight-click (or Shift+F10) for the library summary.' : '')
                 }
               >
                 <span className="tables-tree__twisty" aria-hidden="true">{n.kind === 'table' ? '' : isOpen ? '▾' : '▸'}</span>
                 {nodeIcon(n)}
                 <span className="tables-tree__label">{n.label}</span>
+                {inMemory(n) && <span className="sr-only">, loaded</span>}
                 {n.hint && <span className="tables-tree__hint">{n.hint}</span>}
                 {n.kind === 'table' && !n.loaded && !n.parent?.startsWith('group:') && <span className="tables-tree__hint">not loaded</span>}
                 {opening === n.id && <span className="tables-tree__hint">opening…</span>}

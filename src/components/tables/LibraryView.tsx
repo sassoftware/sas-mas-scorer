@@ -15,7 +15,7 @@ import { libraryKey, libraryName, libraryPath, tableIn, type LibraryRef, type Ta
 import { copyCells } from '../../utils/tables/clipboard';
 import { registerViewCache } from '../../utils/viewCaches';
 import { formatBytes } from './format';
-import { ProviderBadge, SourceTypeIcon } from './tableIcons';
+import { InMemoryBolt, ProviderBadge, SourceTypeIcon } from './tableIcons';
 import { CodeModal } from './CodeModal';
 import type { TableMeta } from './SourceTree';
 
@@ -25,6 +25,9 @@ registerViewCache('tablesLibraries', () => cache.clear());
 const STEP = 200;
 
 type SortCol = 'name' | 'rows' | 'columns' | 'size' | 'modified';
+
+/** Facts the header already shows. */
+const IN_HEADER = new Set(['Server', 'Compute context', 'Description', 'Path']);
 
 const when = (d?: Date) => (d && !Number.isNaN(d.getTime()) ? d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
 
@@ -74,7 +77,6 @@ export const LibraryView: React.FC<Props> = ({ library, onOpenTable }) => {
       rowsKnown: t.some((x) => x.rows !== undefined),
       size: sum((x) => x.size),
       sizeKnown: t.some((x) => x.size !== undefined),
-      maxSize: Math.max(1, ...t.map((x) => x.size ?? 0)),
       last,
     };
   }, [summary]);
@@ -139,6 +141,12 @@ export const LibraryView: React.FC<Props> = ({ library, onOpenTable }) => {
   };
 
   const name = libraryName(library);
+  const factOf = (k: string) => summary?.facts.find(([f]) => f === k)?.[1];
+  const description = (library.provider === 'cas' ? library.description : undefined) || factOf('Description');
+  const path = factOf('Path');
+  const props = (summary?.facts ?? []).filter(([k, v]) => !IN_HEADER.has(k) && v !== 'yes' && v !== 'no');
+  const flags = (summary?.facts ?? []).filter(([k, v]) => !IN_HEADER.has(k) && (v === 'yes' || v === 'no'));
+  const dash = <span className="tlib__none" title="Not known until the table is loaded">—</span>;
 
   return (
     <section className="tlib" aria-label={`Library ${name}`}>
@@ -149,12 +157,17 @@ export const LibraryView: React.FC<Props> = ({ library, onOpenTable }) => {
           <SourceTypeIcon type={library.sourceType} />
           <span className="tables-chip tables-chip--muted">library</span>
           <span className="tview__spacer" />
-          <Button size="small" variant="secondary" onClick={() => setShowCode(true)} disabled={!summary}>Open as SAS code</Button>
-          <Button size="small" variant="secondary" onClick={copy} disabled={!summary}>Copy list</Button>
-          <Button size="small" variant="tertiary" onClick={() => setFresh((n) => n + 1)}>Refresh</Button>
+          <span className="tview__actions">
+            <Button size="small" variant="tertiary" onClick={copy} disabled={!summary} title="Copy the table list for Excel or Teams">Copy list</Button>
+            <Button size="small" variant="tertiary" onClick={() => setShowCode(true)} disabled={!summary}>Open as SAS code</Button>
+            <Button size="small" variant="tertiary" onClick={() => setFresh((n) => n + 1)} title="Read the library again">Refresh</Button>
+          </span>
         </div>
-        <p className="tview__path">{libraryPath(library)}</p>
-        {library.provider === 'cas' && library.description && <p className="tlib__desc">{library.description}</p>}
+        <p className="tview__facts">
+          <span>{libraryPath(library)}</span>
+          {path && <span className="tlib__path" title={path}>{path}</span>}
+        </p>
+        {description && <p className="tlib__desc">{description}</p>}
       </header>
 
       {error && <Alert variant="error">The library could not be read: {error}</Alert>}
@@ -162,49 +175,66 @@ export const LibraryView: React.FC<Props> = ({ library, onOpenTable }) => {
 
       {summary && (
         <div className="tlib__body">
-          <ul className="tlib__tiles" aria-label="Totals">
-            <li>
-              <span className="tlib__tile-value">{totals.tables.toLocaleString()}</span>
-              <span className="tlib__tile-label">
-                {totals.tables === 1 ? 'table' : 'tables'}
-                {isCas ? ` · ${totals.loaded.toLocaleString()} loaded` : totals.views ? ` · ${totals.views.toLocaleString()} views` : ''}
-              </span>
-            </li>
-            {totals.rowsKnown && (
-              <li>
-                <span className="tlib__tile-value">{totals.rows.toLocaleString()}</span>
-                <span className="tlib__tile-label">rows{isCas ? ' (where known)' : ''}</span>
-              </li>
-            )}
-            {totals.sizeKnown && (
-              <li>
-                <span className="tlib__tile-value">{formatBytes(totals.size)}</span>
-                <span className="tlib__tile-label">in all</span>
-              </li>
-            )}
-            {totals.last && (
-              <li>
-                <span className="tlib__tile-value tlib__tile-value--small">{when(totals.last)}</span>
-                <span className="tlib__tile-label">last change</span>
-              </li>
-            )}
-          </ul>
-
-          <section className="tdetails__section">
-            <h3>About the library</h3>
-            <dl className="tdetails__list">
-              {summary.facts.map(([k, v], i) => (
-                <div key={`${k}-${i}`}>
-                  <dt>{k}</dt>
-                  <dd>{v}</dd>
+          <div className="tlib__overview">
+            <dl className="tlib__stats" aria-label="Totals">
+              <div>
+                <dt>{totals.tables === 1 ? 'Table' : 'Tables'}</dt>
+                <dd>
+                  {totals.tables.toLocaleString()}
+                  {isCas && <span className="tlib__stat-sub"><InMemoryBolt /> {totals.loaded.toLocaleString()} loaded</span>}
+                  {!isCas && totals.views > 0 && <span className="tlib__stat-sub">{totals.views.toLocaleString()} views</span>}
+                </dd>
+              </div>
+              {totals.rowsKnown && (
+                <div>
+                  <dt>Rows{isCas ? ' (loaded tables)' : ''}</dt>
+                  <dd>{totals.rows.toLocaleString()}</dd>
                 </div>
-              ))}
+              )}
+              {totals.sizeKnown && (
+                <div>
+                  <dt>Size</dt>
+                  <dd>{formatBytes(totals.size)}</dd>
+                </div>
+              )}
+              {totals.last && (
+                <div>
+                  <dt>Last change</dt>
+                  <dd className="tlib__stat-date">{when(totals.last)}</dd>
+                </div>
+              )}
             </dl>
-          </section>
 
-          <section className="tdetails__section tlib__tables">
+            {(props.length > 0 || flags.length > 0) && (
+              <section className="tlib__about" aria-labelledby={`${key}-about`}>
+                <h3 id={`${key}-about`}>About the library</h3>
+                {props.length > 0 && (
+                  <dl className="tlib__props">
+                    {props.map(([k, v], i) => (
+                      <div key={`${k}-${i}`}>
+                        <dt>{k}</dt>
+                        <dd>{v}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                {flags.length > 0 && (
+                  <ul className="tlib__flags" aria-label="Settings">
+                    {flags.map(([k, v]) => (
+                      <li key={k} className={v === 'yes' ? 'tlib__flag tlib__flag--on' : 'tlib__flag'}>
+                        {v === 'yes' && <span aria-hidden="true">✓ </span>}{k}
+                        <span className="sr-only">: {v}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+          </div>
+
+          <section className="tlib__tables" aria-labelledby={`${key}-tables`}>
             <div className="tlib__bar">
-              <h3>Tables</h3>
+              <h3 id={`${key}-tables`}>Tables</h3>
               <label className="sr-only" htmlFor={`${key}-find`}>Find a table in this library</label>
               <input
                 id={`${key}-find`}
@@ -235,35 +265,36 @@ export const LibraryView: React.FC<Props> = ({ library, onOpenTable }) => {
                     {head('columns', 'Columns', true)}
                     {head('size', 'Size', true)}
                     {head('modified', 'Last changed')}
-                    <th scope="col">{isCas ? 'Source' : 'Label'}</th>
+                    <th scope="col"><span className="tlib__th">{isCas ? 'Source file' : 'Label'}</span></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {list.slice(0, shown).map((t) => (
-                    <tr key={t.name}>
-                      <th scope="row">
-                        <button type="button" className="tables-link tlib__open" onClick={() => open(t)} title={`Open ${t.name}`}>
-                          {t.name}
-                        </button>
-                        {isCas && !t.loaded && <span className="tables-tree__hint">not loaded</span>}
-                        {t.memtype === 'VIEW' && <span className="tables-tree__hint">view</span>}
-                      </th>
-                      <td className="tlib__num">{t.rows?.toLocaleString() ?? ''}</td>
-                      <td className="tlib__num">{t.columns?.toLocaleString() ?? ''}</td>
-                      <td className="tlib__num">
-                        {t.size !== undefined && (
-                          <span className="tlib__size">
-                            <span className="tlib__sizetrack" aria-hidden="true">
-                              <span className="tlib__sizebar" style={{ width: `${Math.max(2, (t.size / totals.maxSize) * 100)}%` }} />
-                            </span>
-                            <span className="tlib__sizetext">{formatBytes(t.size)}</span>
-                          </span>
-                        )}
-                      </td>
-                      <td>{when(t.modified)}</td>
-                      <td className="tlib__extra">{isCas ? t.source ?? '' : t.label ?? ''}</td>
-                    </tr>
-                  ))}
+                  {list.slice(0, shown).map((t) => {
+                    const memory = isCas && t.loaded;
+                    return (
+                      <tr key={t.name} className={isCas && !t.loaded ? 'tlib__row--unloaded' : undefined}>
+                        <th scope="row">
+                          <button
+                            type="button"
+                            className={`tlib__open${memory ? ' tlib__open--memory' : ''}`}
+                            onClick={() => open(t)}
+                            title={`Open ${t.name}${memory ? ' (loaded in CAS memory)' : isCas ? ' (not loaded)' : ''}`}
+                          >
+                            <span className="tlib__bolt">{memory && <InMemoryBolt size={12} />}</span>
+                            {t.name}
+                            {memory && <span className="sr-only">, loaded</span>}
+                          </button>
+                          {isCas && !t.loaded && <span className="tlib__hint">not loaded</span>}
+                          {t.memtype === 'VIEW' && <span className="tlib__hint">view</span>}
+                        </th>
+                        <td className="tlib__num">{t.rows !== undefined ? t.rows.toLocaleString() : dash}</td>
+                        <td className="tlib__num">{t.columns?.toLocaleString() ?? ''}</td>
+                        <td className="tlib__num">{t.size !== undefined ? formatBytes(t.size) : ''}</td>
+                        <td>{when(t.modified)}</td>
+                        <td className="tlib__extra" title={(isCas ? t.source : t.label) ?? ''}>{isCas ? t.source ?? '' : t.label ?? ''}</td>
+                      </tr>
+                    );
+                  })}
                   {shown < list.length && (
                     <tr ref={sentinel}>
                       <td colSpan={6} className="tstats__muted">Showing more as you scroll…</td>

@@ -555,7 +555,8 @@ export const TermDetails: React.FC<{ start: TermRef; onClose: () => void }> = ({
     // A custom attribute that only repeats the definition adds nothing.
     .filter(([, v]) => String(v) !== g?.definition)
     .map(([k, v]) => [labels.get(k) ?? k, typeof v === 'object' ? JSON.stringify(v) : String(v)] as const);
-  const description = g ? (g.description && g.description !== g.name && g.description !== g.definition ? g.description : '') : res?.description;
+  // Without a glossary term the catalog's description is already the lead paragraph.
+  const description = g ? (g.description && g.description !== g.name && g.description !== g.definition ? g.description : '') : '';
   const name = res?.name ?? (entry.kind === 'catalog' ? entry.ref.name : entry.name);
 
   return (

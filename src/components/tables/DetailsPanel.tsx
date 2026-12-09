@@ -141,8 +141,8 @@ export const DetailsPanel: React.FC<Props> = ({ table, catalog, governance }) =>
           </p>
         </div>
         <div className="tdetails__tools">
-          <Button size="small" variant="secondary" onClick={() => setShowCode(true)}>Open as SAS code</Button>
-          <Button size="small" variant="secondary" onClick={copyAll}>Copy</Button>
+          <Button size="small" variant="tertiary" onClick={() => setShowCode(true)}>Open as SAS code</Button>
+          <Button size="small" variant="tertiary" onClick={copyAll} title="Copy every section for Excel or Teams">Copy all</Button>
           <Button size="small" variant="tertiary" onClick={() => setFresh((n) => n + 1)}>Refresh</Button>
           <span className="tstats__muted" role="status" aria-live="polite">{copied}</span>
         </div>
