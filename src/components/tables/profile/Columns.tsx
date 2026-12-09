@@ -10,7 +10,7 @@
  * changed and a trend. Top values are read only for cards on screen.
  */
 
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { columnDetail, num, str, type Attrs, type ColumnDetail } from '../../../api/tables/profile';
 import type { Cell } from '../../../utils/tables/clipboard';
 import { CompletenessBar, PrivacyBadge } from '../catalogBits';
@@ -193,7 +193,8 @@ export const Meter: React.FC<{ a: Attrs; rows: number | null; prev?: Attrs; sinc
   );
 };
 
-const ColumnCard: React.FC<{ ctx: ProfileCtx; name: string }> = ({ ctx, name }) => {
+/** Memoized: a card that stays in the list as the Find text changes is not drawn again. */
+const ColumnCard = React.memo(function ColumnCard({ ctx, name }: { ctx: ProfileCtx; name: string }) {
   const { cat, latest, before, previous } = ctx;
   const [ref, seen] = useVisible<HTMLElement>();
   const now = colOf(latest, name);
@@ -284,7 +285,7 @@ const ColumnCard: React.FC<{ ctx: ProfileCtx; name: string }> = ({ ctx, name }) 
       )}
     </article>
   );
-};
+});
 
 const formatStatDate = (iso: string) => shortDate(iso);
 
@@ -389,8 +390,14 @@ export const ColumnsSection: React.FC<{ ctx: ProfileCtx; state: ListState; onSta
     filter: !comparing && state.filter === 'changed' ? 'all' : state.filter,
     sort: !comparing && state.sort === 'change' ? 'position' : state.sort,
   };
-  const names = visibleNames(ctx, s);
-  const total = allNames(ctx).length;
+  // The list follows the Find text a moment later, so typing stays quick on wide tables.
+  const find = useDeferredValue(s.find);
+  const names = useMemo(
+    () => visibleNames(ctx, { ...s, find }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ctx, find, s.filter, s.sort],
+  );
+  const total = useMemo(() => allNames(ctx).length, [ctx]);
   const set = (p: Partial<ListState>) => onState({ ...s, ...p });
   const sortLabel = SORTS.find((x) => x[0] === s.sort)?.[1] ?? 'Table order';
 

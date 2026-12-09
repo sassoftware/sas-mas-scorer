@@ -9,7 +9,7 @@
  * chooses the caslib of.
  */
 
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { Alert, Button, Loading } from '../common';
 import type { Governance } from '../../api/tables/catalog';
 import {
@@ -111,6 +111,17 @@ export const HistorySection: React.FC<Props> = ({ tableKey, governance }) => {
     };
   }, [settings, tableKey, governance]);
 
+  // What changed between snapshots: worked out when the history is read, not
+  // on every render (typing a note re-renders this section).
+  const changes = useMemo(
+    () =>
+      (history ?? [])
+        .map((s, i, all) => ({ s, text: i === 0 ? ['First snapshot recorded'] : changesBetween(all[i - 1], s) }))
+        .filter((c) => c.text.length > 0)
+        .reverse(),
+    [history],
+  );
+
   const save = () => {
     const next = { enabled: draft.enabled, caslib: draft.caslib.trim().toUpperCase() || 'CASUSER' };
     saveHistorySettings(next);
@@ -174,10 +185,6 @@ export const HistorySection: React.FC<Props> = ({ tableKey, governance }) => {
 
   const pts = (f: (s: Snapshot) => number) =>
     (history ?? []).map((s) => ({ at: Date.parse(s.snapshot_at), value: Number(f(s)) }));
-  const changes = (history ?? [])
-    .map((s, i, all) => ({ s, text: i === 0 ? ['First snapshot recorded'] : changesBetween(all[i - 1], s) }))
-    .filter((c) => c.text.length > 0)
-    .reverse();
 
   return (
     <div className="thist">

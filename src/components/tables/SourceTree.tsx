@@ -113,6 +113,74 @@ type Row =
   | { kind: 'status'; id: string; level: number; text: string; error?: boolean; parent: string }
   | { kind: 'more'; id: string; level: number; parent: string };
 
+interface TreeRowProps {
+  id: string;
+  kind: TreeNode['kind'];
+  level: number;
+  label: string;
+  title: string;
+  sourceType?: string;
+  loaded?: boolean;
+  view?: boolean;
+  /** A CAS table in memory: bold, with the bolt. */
+  memory: boolean;
+  hint?: string;
+  notLoaded: boolean;
+  opening: boolean;
+  count: number | null;
+  isOpen: boolean;
+  active: boolean;
+  focusable: boolean;
+  setSize: number;
+  posInSet: number;
+  /** The compute session's state, on the compute context's row. */
+  sessionHint?: string;
+}
+
+const rowIcon = (p: TreeRowProps) => {
+  switch (p.kind) {
+    case 'group': return null;
+    case 'server': return <ProviderBadge provider="cas" />;
+    case 'context': return <ProviderBadge provider="compute" />;
+    case 'caslib':
+    case 'library': return <SourceTypeIcon type={p.sourceType} />;
+    case 'table': return <TableIcon loaded={p.loaded} view={p.view} memory={p.memory} />;
+  }
+};
+
+/**
+ * One row of the tree. Memoized, with plain values for props and the events
+ * handled on the list: a click, an arrow key or a compute session's busy and
+ * ready draw only the rows they change, not every listed table.
+ */
+const TreeRow = React.memo(function TreeRow(p: TreeRowProps) {
+  return (
+    <li
+      data-id={p.id}
+      role="treeitem"
+      aria-level={p.level}
+      aria-setsize={p.setSize}
+      aria-posinset={p.posInSet}
+      aria-expanded={p.kind === 'table' ? undefined : p.isOpen}
+      aria-selected={p.active ? true : undefined}
+      tabIndex={p.focusable ? 0 : -1}
+      className={`tables-tree__item tables-tree__item--${p.kind}${p.active ? ' tables-tree__item--active' : ''}${p.memory ? ' tables-tree__item--memory' : ''}`}
+      style={{ paddingLeft: `${(p.level - 1) * 14 + 4}px` }}
+      title={p.title}
+    >
+      <span className="tables-tree__twisty" aria-hidden="true">{p.kind === 'table' ? '' : p.isOpen ? '▾' : '▸'}</span>
+      {rowIcon(p)}
+      <span className="tables-tree__label">{p.label}</span>
+      {p.memory && <span className="sr-only">, loaded</span>}
+      {p.hint && <span className="tables-tree__hint">{p.hint}</span>}
+      {p.notLoaded && <span className="tables-tree__hint">not loaded</span>}
+      {p.opening && <span className="tables-tree__hint">opening…</span>}
+      {p.count !== null && <span className="tables-tree__count">{p.count.toLocaleString()}</span>}
+      {p.sessionHint && <span className="tables-tree__hint">{p.sessionHint}</span>}
+    </li>
+  );
+});
+
 export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen, onLibrary }) => {
   const nodes = useRef(memo?.nodes ?? new Map<string, TreeNode>());
   const [, setVersion] = useState(0);
@@ -528,15 +596,10 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen, onLibr
       ]
     : [];
 
-  const nodeIcon = (n: TreeNode) => {
-    switch (n.kind) {
-      case 'group': return null;
-      case 'server': return <ProviderBadge provider="cas" />;
-      case 'context': return <ProviderBadge provider="compute" />;
-      case 'caslib':
-      case 'library': return <SourceTypeIcon type={n.sourceType} />;
-      case 'table': return <TableIcon loaded={n.loaded} view={n.view} memory={inMemory(n)} />;
-    }
+  /** The node of a row an event happened in (the events are handled on the list). */
+  const nodeAt = (e: React.SyntheticEvent): TreeNode | undefined => {
+    const id = (e.target as HTMLElement).closest<HTMLElement>('[role="treeitem"][data-id]')?.dataset.id;
+    return id ? nodes.current.get(id) : undefined;
   };
 
   return (
@@ -554,7 +617,27 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen, onLibr
       </div>
       {rootError && <p className="tables-tree__error" role="alert">{rootError}</p>}
       <div className="tables-tree__scroll">
-        <ul ref={treeRef} role="tree" aria-label="Sources and tables" className="tables-tree__list" onKeyDown={onKeyDown}>
+        <ul
+          ref={treeRef}
+          role="tree"
+          aria-label="Sources and tables"
+          className="tables-tree__list"
+          onKeyDown={onKeyDown}
+          onClick={(e) => {
+            const n = nodeAt(e);
+            if (!n) return;
+            setFocusId(n.id);
+            open(n);
+          }}
+          onContextMenu={(e) => {
+            const n = nodeAt(e);
+            if (n && openMenu(n, e.clientX, e.clientY)) e.preventDefault();
+          }}
+          onFocus={(e) => {
+            const n = nodeAt(e);
+            if (n) setFocusId(n.id);
+          }}
+        >
           {rows.map((r) => {
             if (r.kind === 'status') {
               return (
@@ -576,45 +659,38 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen, onLibr
               );
             }
             const n = r.node;
-            const isOpen = expanded.has(n.id);
             const b = branches[n.id];
-            const active = n.ref && activeKey === tableKey(n.ref);
-            const count = n.kind !== 'table' && b?.total !== null && b?.total !== undefined ? b.total : null;
+            const memory = inMemory(n);
             return (
-              <li
+              <TreeRow
                 key={n.id}
-                data-id={n.id}
-                role="treeitem"
-                aria-level={n.level}
-                aria-setsize={r.setSize}
-                aria-posinset={r.posInSet}
-                aria-expanded={n.kind === 'table' ? undefined : isOpen}
-                aria-selected={active ? true : undefined}
-                tabIndex={n.id === (focusId ?? nodeRows[0]?.node.id) ? 0 : -1}
-                className={`tables-tree__item tables-tree__item--${n.kind}${active ? ' tables-tree__item--active' : ''}${inMemory(n) ? ' tables-tree__item--memory' : ''}`}
-                style={{ paddingLeft: `${(n.level - 1) * 14 + 4}px` }}
-                onClick={() => { setFocusId(n.id); open(n); }}
-                onContextMenu={(e) => {
-                  if (openMenu(n, e.clientX, e.clientY)) e.preventDefault();
-                }}
-                onFocus={() => setFocusId(n.id)}
+                id={n.id}
+                kind={n.kind}
+                level={n.level}
+                label={n.label}
                 title={
-                  (n.description || (n.kind === 'table' && !n.loaded ? `${n.label} (not loaded)` : inMemory(n) ? `${n.label} (loaded in CAS memory)` : n.label)) +
+                  (n.description || (n.kind === 'table' && !n.loaded ? `${n.label} (not loaded)` : memory ? `${n.label} (loaded in CAS memory)` : n.label)) +
                   (n.kind === 'caslib' || n.kind === 'library' ? '\nRight-click (or Shift+F10) for the library summary.' : '')
                 }
-              >
-                <span className="tables-tree__twisty" aria-hidden="true">{n.kind === 'table' ? '' : isOpen ? '▾' : '▸'}</span>
-                {nodeIcon(n)}
-                <span className="tables-tree__label">{n.label}</span>
-                {inMemory(n) && <span className="sr-only">, loaded</span>}
-                {n.hint && <span className="tables-tree__hint">{n.hint}</span>}
-                {n.kind === 'table' && !n.loaded && !n.parent?.startsWith('group:') && <span className="tables-tree__hint">not loaded</span>}
-                {opening === n.id && <span className="tables-tree__hint">opening…</span>}
-                {count !== null && <span className="tables-tree__count">{count.toLocaleString()}</span>}
-                {n.kind === 'context' && compute.state !== 'ready' && compute.state !== 'off' && (
-                  <span className="tables-tree__hint">{compute.state === 'busy' ? 'busy' : compute.state === 'starting' ? 'starting…' : 'failed'}</span>
-                )}
-              </li>
+                sourceType={n.sourceType}
+                loaded={n.loaded}
+                view={n.view}
+                memory={memory}
+                hint={n.hint}
+                notLoaded={n.kind === 'table' && !n.loaded && !n.parent?.startsWith('group:')}
+                opening={opening === n.id}
+                count={n.kind !== 'table' && b?.total !== null && b?.total !== undefined ? b.total : null}
+                isOpen={expanded.has(n.id)}
+                active={!!n.ref && activeKey === tableKey(n.ref)}
+                focusable={n.id === (focusId ?? nodeRows[0]?.node.id)}
+                setSize={r.setSize}
+                posInSet={r.posInSet}
+                sessionHint={
+                  n.kind === 'context' && compute.state !== 'ready' && compute.state !== 'off'
+                    ? compute.state === 'busy' ? 'busy' : compute.state === 'starting' ? 'starting…' : 'failed'
+                    : undefined
+                }
+              />
             );
           })}
         </ul>

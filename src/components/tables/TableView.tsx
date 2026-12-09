@@ -11,7 +11,7 @@
  * first; nothing is promoted, no one else sees it).
  */
 
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Alert, Button, isAnyModalOpen, Loading, MenuButton, Modal, ProgressBar } from '../common';
 import { forgetTable, readerFor, type RowQuery } from '../../api/tables/tableReader';
 import { casLoadForViewer } from '../../api/tables/casViewer';
@@ -26,12 +26,8 @@ import { ProviderBadge, SourceTypeIcon } from './tableIcons';
 import { TableGrid, type CopyFormat } from './TableGrid';
 import { defaultTarget, targetProblem } from '../../utils/tables/dataStep';
 import type { TableMeta } from './SourceTree';
-import { ColumnStatsPanel, forgetColumnStats } from './ColumnStatsPanel';
+import { forgetColumnStats } from './columnStatsCache';
 import { isFavorite, onListsChange, toggleFavorite } from './tableLists';
-import { ColumnsPanel } from './ColumnsPanel';
-import { DetailsPanel } from './DetailsPanel';
-import { GovernancePanel } from './GovernancePanel';
-import { ProfilePanel } from './ProfilePanel';
 import { governanceOf } from './governanceCache';
 import type { Governance } from '../../api/tables/catalog';
 import { num, str } from '../../api/tables/profile';
@@ -56,6 +52,17 @@ interface Props {
   /** Told when the table was loaded into memory here. */
   onLoaded?: () => void;
 }
+
+// The other tabs load when first opened, so opening a table reads only what
+// the Data tab needs. They stay mounted once opened; memoized, so what changes
+// on the Data tab (the search being typed, the selection, a status line) does
+// not draw a hidden tab again.
+const ColumnsPanel = React.memo(lazy(() => import('./ColumnsPanel').then((m) => ({ default: m.ColumnsPanel }))));
+const DetailsPanel = React.memo(lazy(() => import('./DetailsPanel').then((m) => ({ default: m.DetailsPanel }))));
+const GovernancePanel = React.memo(lazy(() => import('./GovernancePanel').then((m) => ({ default: m.GovernancePanel }))));
+const ProfilePanel = React.memo(lazy(() => import('./ProfilePanel').then((m) => ({ default: m.ProfilePanel }))));
+const ColumnStatsPanel = lazy(() => import('./ColumnStatsPanel').then((m) => ({ default: m.ColumnStatsPanel })));
+const loadingTab = <Loading message="Loading…" />;
 
 const DOWNLOAD_CHUNK = 2000;
 /** Byte order mark, so Excel reads the CSV as UTF-8. */
@@ -130,16 +137,16 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
   const [profileFocus, setProfileFocus] = useState<string | null>(null);
   const catalog = useCatalogProfile(table, governance);
 
-  const openTab = (t: ViewTab) => {
+  const openTab = useCallback((t: ViewTab) => {
     setTab(t);
     setVisited((v) => (v.has(t) ? v : new Set([...v, t])));
-  };
+  }, []);
 
   /** The Profile tab, on one column when a name is given. */
-  const openProfileColumn = (name?: string) => {
+  const openProfileColumn = useCallback((name?: string) => {
     if (name) setProfileFocus(name);
     openTab('profile');
-  };
+  }, [openTab]);
 
   // Full screen: the view fills the app window (the sidebar and the table tree
   // are covered). Escape leaves it, unless a dialog, a menu or a field has it.
@@ -157,10 +164,17 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
   }, [full]);
 
   /** After a change to the catalog record: read it and its profile again. */
-  const govChanged = () => {
+  const reloadCatalog = catalog.reload;
+  const govChanged = useCallback(() => {
     setGovRead((n) => n + 1);
-    catalog.reload();
-  };
+    reloadCatalog();
+  }, [reloadCatalog]);
+  const openStatsFromColumns = useCallback((c: GridColumn) => {
+    setStatsCol(c);
+    openTab('data');
+  }, [openTab]);
+  const profileFocusHandled = useCallback(() => setProfileFocus(null), []);
+  const openGovernanceTab = useCallback(() => openTab('governance'), [openTab]);
 
   // The catalog record is read in the background once the rows show, so the
   // Columns and Governance tabs open at once.
@@ -237,7 +251,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
   );
 
   /** The profile strip of a column: completeness, classification and privacy from the catalog; nothing without a profile. */
-  const stripFor = (c: GridColumn, width: number): React.ReactNode => {
+  const stripFor = useCallback((c: GridColumn, width: number): React.ReactNode => {
     const at = catalog.latest;
     const x = at?.columns.get(c.name.toUpperCase())?.attributes;
     if (!at || !x) return null;
@@ -251,7 +265,14 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
         </span>
       </>
     );
-  };
+  }, [catalog]);
+
+  /** The grid's callbacks, kept the same between renders so the grid is not drawn again. */
+  const onAddFilterColumn = useCallback((column: string) => setEditRequest({ column, key: Date.now() }), []);
+  const onGridSelection = useCallback((r: number, c: number) => {
+    setSelRows(r);
+    setSelCols(c);
+  }, []);
 
   const toggleStrip = (on: boolean) => {
     setStrip(on);
@@ -523,31 +544,30 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
             showLabels={showLabels}
             onSort={setSort}
             onFilter={addFilter}
-            onAddFilter={(column) => setEditRequest({ column, key: Date.now() })}
+            onAddFilter={onAddFilterColumn}
             onOpenProfile={openProfileColumn}
             strip={strip ? stripFor : undefined}
             highlight={search}
             onStatus={setStatus}
-            onSelection={(r, c) => {
-              setSelRows(r);
-              setSelCols(c);
-            }}
+            onSelection={onGridSelection}
             copyRequest={copyRequest}
             copyAs={copyAs}
             dataStep={dataStep}
             onColumnStats={setStatsCol}
           />
           {statsCol && (
-            <ColumnStatsPanel
-              table={table}
-              column={statsCol}
-              where={where}
-              catalog={catalog}
-              onClose={() => setStatsCol(null)}
-              onFilter={addFilter}
-              onOpenProfile={openProfileColumn}
-              onStatus={setStatus}
-            />
+            <Suspense fallback={null}>
+              <ColumnStatsPanel
+                table={table}
+                column={statsCol}
+                where={where}
+                catalog={catalog}
+                onClose={() => setStatsCol(null)}
+                onFilter={addFilter}
+                onOpenProfile={openProfileColumn}
+                onStatus={setStatus}
+              />
+            </Suspense>
           )}
           </div>
           <p className="tview__hint">
@@ -559,42 +579,47 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
 
           {visited.has('columns') && (
             <div role="tabpanel" id={`${gridId}-vp-columns`} aria-labelledby={`${gridId}-vt-columns`} hidden={tab !== 'columns'} className="tview__panel">
-              <ColumnsPanel
-                table={table}
-                columns={columns}
-                where={where}
-                governance={governance}
-                catalog={catalog}
-                onOpenStats={(c) => {
-                  setStatsCol(c);
-                  openTab('data');
-                }}
-                onOpenProfile={openProfileColumn}
-              />
+              <Suspense fallback={loadingTab}>
+                <ColumnsPanel
+                  table={table}
+                  columns={columns}
+                  where={where}
+                  governance={governance}
+                  catalog={catalog}
+                  onOpenStats={openStatsFromColumns}
+                  onOpenProfile={openProfileColumn}
+                />
+              </Suspense>
             </div>
           )}
           {visited.has('profile') && (
             <div role="tabpanel" id={`${gridId}-vp-profile`} aria-labelledby={`${gridId}-vt-profile`} hidden={tab !== 'profile'} className="tview__panel tview__panel--scroll">
-              <ProfilePanel
-                table={table}
-                governance={governance}
-                loadError={govError}
-                catalog={catalog}
-                focusColumn={profileFocus}
-                onFocusHandled={() => setProfileFocus(null)}
-                onOpenGovernance={() => openTab('governance')}
-                onChanged={govChanged}
-              />
+              <Suspense fallback={loadingTab}>
+                <ProfilePanel
+                  table={table}
+                  governance={governance}
+                  loadError={govError}
+                  catalog={catalog}
+                  focusColumn={profileFocus}
+                  onFocusHandled={profileFocusHandled}
+                  onOpenGovernance={openGovernanceTab}
+                  onChanged={govChanged}
+                />
+              </Suspense>
             </div>
           )}
           {visited.has('details') && (
             <div role="tabpanel" id={`${gridId}-vp-details`} aria-labelledby={`${gridId}-vt-details`} hidden={tab !== 'details'} className="tview__panel tview__panel--scroll">
-              <DetailsPanel table={table} catalog={catalog} governance={governance} />
+              <Suspense fallback={loadingTab}>
+                <DetailsPanel table={table} catalog={catalog} governance={governance} />
+              </Suspense>
             </div>
           )}
           {visited.has('governance') && (
             <div role="tabpanel" id={`${gridId}-vp-governance`} aria-labelledby={`${gridId}-vt-governance`} hidden={tab !== 'governance'} className="tview__panel tview__panel--scroll">
-              <GovernancePanel table={table} governance={governance} loadError={govError} catalog={catalog} onChanged={govChanged} onOpenColumn={openProfileColumn} />
+              <Suspense fallback={loadingTab}>
+                <GovernancePanel table={table} governance={governance} loadError={govError} catalog={catalog} onChanged={govChanged} onOpenColumn={openProfileColumn} />
+              </Suspense>
             </div>
           )}
         </>

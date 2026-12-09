@@ -192,11 +192,17 @@ export function useCatalogProfile(table: TableRef, g: Governance | null): Catalo
   );
   const before = useCallback((name: string) => previous?.columns.get(name.toUpperCase())?.attributes, [previous]);
 
-  return {
-    loading, error, labels, versions: loaded?.versions ?? [], analyses, latest, previous, classes, columns,
-    metricLabel, metricHelp, columnLabel, classification, classificationLinks, before,
-    reload: () => setRound((n) => n + 1),
-  };
+  const reload = useCallback(() => setRound((n) => n + 1), []);
+  const versions = loaded?.versions;
+
+  // One object while nothing changes, so the views that take it skip their renders.
+  return useMemo(
+    () => ({
+      loading, error, labels, versions: versions ?? [], analyses, latest, previous, classes, columns,
+      metricLabel, metricHelp, columnLabel, classification, classificationLinks, before, reload,
+    }),
+    [loading, error, labels, versions, analyses, latest, previous, classes, columns, metricLabel, metricHelp, columnLabel, classification, classificationLinks, before, reload],
+  );
 }
 
 /** A metric value of a column in an analysis (number or null). */

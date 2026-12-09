@@ -46,6 +46,12 @@ const NUM_W = 64;
 /** Browsers cap element heights; beyond this the scroll is scaled. */
 const MAX_PX = 8_000_000;
 const MAX_BLOCKS = 40;
+/** Block reads waiting at once: more would queue reads the scroll has already left behind. */
+const MAX_INFLIGHT = 2;
+/** Columns drawn either side of those in view. */
+const COL_OVERSCAN = 3;
+/** Rows are placed relative to a multiple of this, so a row keeps its position while the grid scrolls. */
+const ROW_ANCHOR = 10_000;
 /** Most rows one copy fetches. */
 export const COPY_CAP = 50_000;
 /** Rows per request when unformatted rows are read for a DATA step. */
@@ -202,13 +208,83 @@ export function coverage(ranges: readonly Selection[]): { rows: number; cols: nu
   return { rows, cols: [...cols].sort((a, b) => a - b) };
 }
 
+interface RowProps {
+  r: number;
+  top: number;
+  width: number;
+  /** The row's shown values; undefined while its block is read. */
+  cells: string[] | undefined;
+  columns: GridColumn[];
+  lefts: number[];
+  widths: number[];
+  /** The columns drawn: those in view and a few either side. */
+  from: number;
+  to: number;
+  /** Selected column spans on this row, as "c0-c1,c0-c1" (a string, so an unchanged row skips its render). */
+  sel: string;
+  /** The active cell's column when it is on this row, else -1. */
+  activeC: number;
+  highlight?: string;
+  gridId: string;
+}
+
+/** One row of the grid. Memoized: scrolling draws only the rows that come into view. */
+const GridRow = React.memo(function GridRow({ r, top, width, cells, columns, lefts, widths, from, to, sel, activeC, highlight, gridId }: RowProps) {
+  const spans = sel ? sel.split(',').map((s) => s.split('-').map(Number)) : [];
+  const out: React.ReactNode[] = [];
+  for (let ci = from; ci <= to; ci += 1) {
+    const c = columns[ci];
+    const v = cells?.[ci];
+    const selected = spans.some(([a, b]) => ci >= a && ci <= b);
+    const miss = v !== undefined && isMissingShown(c, v);
+    out.push(
+      <div
+        key={c.name}
+        id={`${gridId}-r${r}-c${ci}`}
+        role="gridcell"
+        aria-colindex={ci + 2}
+        aria-selected={selected || undefined}
+        data-r={r}
+        data-c={ci}
+        className={`tgrid__cell${c.kind === 'num' ? ' tgrid__cell--num' : ''}${selected ? ' tgrid__cell--sel' : ''}${activeC === ci ? ' tgrid__cell--active' : ''}${v === undefined ? ' tgrid__cell--pending' : ''}`}
+        style={{ left: lefts[ci], width: widths[ci] }}
+        title={v && v.length > 30 ? v : undefined}
+      >
+        {v === undefined ? '' : miss ? (
+          <span className="tgrid__miss"><span aria-hidden="true">∅ </span>missing</span>
+        ) : highlight && c.kind === 'char' ? marked(v, highlight) : v}
+      </div>,
+    );
+  }
+  return (
+    <div role="row" aria-rowindex={r + 2} className={`tgrid__row${r % 2 ? ' tgrid__row--odd' : ''}`} style={{ top, width }}>
+      <div role="rowheader" className="tgrid__num" data-r={r} data-c={-1} style={{ width: NUM_W }}>
+        {(r + 1).toLocaleString()}
+      </div>
+      {out}
+    </div>
+  );
+});
+
+/** The first column whose right edge passes x (lefts ascending). */
+function columnAt(lefts: readonly number[], widths: readonly number[], x: number): number {
+  let lo = 0;
+  let hi = lefts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (lefts[mid] + widths[mid] <= x) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 const colWidth = (c: GridColumn, showLabel: boolean) => {
   const head = (showLabel && c.label ? c.label : c.name).length;
   const body = c.kind === 'num' ? 10 : Math.min(c.length ?? 12, 40);
   return Math.max(70, Math.min(320, Math.max(head, body) * 8 + 28));
 };
 
-export const TableGrid: React.FC<Props> = ({
+const TableGridView: React.FC<Props> = ({
   gridId, reader, columns, query, total, showLabels, onSort, onFilter, onAddFilter, onOpenProfile, strip, highlight, onStatus, onSelection, copyRequest,
   copyAs = 'cells', dataStep, onColumnStats,
 }) => {
@@ -218,6 +294,7 @@ export const TableGrid: React.FC<Props> = ({
   const [scrollTop, setScrollTop] = useState(0);
   const [scrollLeft, setScrollLeft] = useState(0);
   const [viewH, setViewH] = useState(400);
+  const [viewW, setViewW] = useState(1200);
   const [blocks, setBlocks] = useState<Map<number, string[][]>>(new Map());
   const [failed, setFailed] = useState<string | null>(null);
   const inflight = useRef(new Set<number>());
@@ -278,11 +355,24 @@ export const TableGrid: React.FC<Props> = ({
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setViewH(el.clientHeight));
+    const measure = () => {
+      setViewH(el.clientHeight);
+      setViewW(el.clientWidth);
+    };
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
-    setViewH(el.clientHeight);
+    measure();
     return () => ro.disconnect();
   }, []);
+
+  // The block reads go through one server session, one at a time. Only a few
+  // wait at once, and each free slot goes to a block in view now: a fast drag
+  // of the scrollbar does not leave a queue of blocks it has already passed.
+  const firstRef = useRef(first);
+  firstRef.current = first;
+  const blocksRef = useRef(blocks);
+  blocksRef.current = blocks;
+  const wanted = useRef({ from: 0, to: -1 });
 
   const fetchBlock = useCallback(async (b: number) => {
     if (inflight.current.has(b)) return;
@@ -295,7 +385,8 @@ export const TableGrid: React.FC<Props> = ({
         const next = new Map(prev);
         next.set(b, rows);
         if (next.size > MAX_BLOCKS) {
-          const centre = b;
+          // Keep the blocks nearest the rows in view.
+          const centre = Math.floor(firstRef.current / BLOCK);
           const far = [...next.keys()].sort((x, y) => Math.abs(y - centre) - Math.abs(x - centre));
           for (const k of far.slice(0, next.size - MAX_BLOCKS)) next.delete(k);
         }
@@ -304,21 +395,22 @@ export const TableGrid: React.FC<Props> = ({
     } catch (e) {
       if (gen === generation.current) setFailed((e as Error).message);
     } finally {
-      inflight.current.delete(b);
+      if (gen === generation.current) inflight.current.delete(b);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reader, queryKey]);
 
-  // Fetch the blocks in view, and the next one ahead of the scroll.
+  // Fetch the blocks in view, and the next one ahead of the scroll. A block
+  // that arrives changes `blocks`, which runs this again for the next one.
   useEffect(() => {
     if (failed) return;
     const fromB = Math.floor(first / BLOCK);
-    const toB = Math.floor((last + BLOCK / 2) / BLOCK);
-    for (let b = fromB; b <= toB; b += 1) {
-      if (rowCount > 0 && b * BLOCK >= rowCount && !atLeast) break;
-      if (!blocks.has(b)) void fetchBlock(b);
+    let toB = Math.floor((last + BLOCK / 2) / BLOCK);
+    if (rowCount > 0 && !atLeast) toB = Math.min(toB, Math.floor((rowCount - 1) / BLOCK));
+    wanted.current = blocks.size === 0 && rowCount === 0 && total === null ? { from: 0, to: 0 } : { from: fromB, to: toB };
+    for (let b = wanted.current.from; b <= wanted.current.to && inflight.current.size < MAX_INFLIGHT; b += 1) {
+      if (!blocksRef.current.has(b)) void fetchBlock(b);
     }
-    if (blocks.size === 0 && rowCount === 0 && total === null) void fetchBlock(0);
   }, [first, last, blocks, fetchBlock, failed, rowCount, atLeast, total]);
 
   const cell = (r: number, c: number): string | undefined => blocks.get(Math.floor(r / BLOCK))?.[r % BLOCK]?.[c];
@@ -401,8 +493,20 @@ export const TableGrid: React.FC<Props> = ({
           if (chunk.length < n) return { rows: out, cols, capped: false };
         }
       } else {
-        for (let blk = Math.floor(a / BLOCK); blk <= Math.floor(b / BLOCK); blk += 1) {
-          if (!blocks.has(blk) && !extra.has(blk)) extra.set(blk, await reader.rows(query, blk * BLOCK, BLOCK, columns));
+        // Blocks not in memory are read RAW_CHUNK rows at a time (a run of
+        // blocks per request), not one 200-row block per request.
+        const lastB = Math.floor(b / BLOCK);
+        const missing = (k: number) => !blocks.has(k) && !extra.has(k);
+        for (let blk = Math.floor(a / BLOCK); blk <= lastB; ) {
+          if (!missing(blk)) {
+            blk += 1;
+            continue;
+          }
+          let end = blk;
+          while (end < lastB && missing(end + 1) && (end + 2 - blk) * BLOCK <= RAW_CHUNK) end += 1;
+          const got = await reader.rows(query, blk * BLOCK, (end - blk + 1) * BLOCK, columns);
+          for (let k = blk; k <= end; k += 1) extra.set(k, got.slice((k - blk) * BLOCK, (k - blk + 1) * BLOCK));
+          blk = end + 1;
         }
         for (let r = a; r <= b; r += 1) {
           const row = (blocks.get(Math.floor(r / BLOCK)) ?? extra.get(Math.floor(r / BLOCK)))?.[r % BLOCK];
@@ -601,7 +705,8 @@ export const TableGrid: React.FC<Props> = ({
   const onMouseMove = (e: React.MouseEvent) => {
     if (!dragging.current) return;
     const at = cellAt(e);
-    if (at && at.c >= 0) setActive(at);
+    // Moves within one cell change nothing: no render.
+    if (at && at.c >= 0) setActive((p) => (p.r === at.r && p.c === at.c ? p : at));
   };
 
   useEffect(() => {
@@ -659,40 +764,37 @@ export const TableGrid: React.FC<Props> = ({
   const inSel = (r: number, c: number) => allSel.some((s) => r >= s.r0 && r <= s.r1 && c >= s.c0 && c <= s.c1);
   const cellId = (r: number, c: number) => `${gridId}-r${r}-c${c}`;
 
+  // The columns drawn: those in view and a few either side.
+  const colFrom = columns.length ? Math.max(0, columnAt(lefts.out, widths, scrollLeft + NUM_W) - COL_OVERSCAN) : 0;
+  const colTo = columns.length ? Math.min(columns.length - 1, columnAt(lefts.out, widths, scrollLeft + viewW) + COL_OVERSCAN) : -1;
+
+  // Rows sit in a layer placed at a multiple of ROW_ANCHOR rows, so a row's own
+  // position stays the same while the grid scrolls and it is not drawn again.
+  const anchor0 = Math.floor(first / ROW_ANCHOR) * ROW_ANCHOR;
+  const layerTop = scrollTop + (anchor0 * ROW_H - offset);
   const rowsOut: React.ReactNode[] = [];
   for (let r = first; r <= last && r < rowCount; r += 1) {
-    const top = scrollTop + (r * ROW_H - offset);
     const loaded = blocks.get(Math.floor(r / BLOCK))?.[r % BLOCK];
     if (!loaded && !atLeast && exactFromBlocks !== null && r >= exactFromBlocks) break;
+    let rowSel = '';
+    for (const s of allSel) if (r >= s.r0 && r <= s.r1) rowSel += `${rowSel ? ',' : ''}${s.c0}-${s.c1}`;
     rowsOut.push(
-      <div key={r} role="row" aria-rowindex={r + 2} className={`tgrid__row${r % 2 ? ' tgrid__row--odd' : ''}`} style={{ top, width: lefts.width }}>
-        <div role="rowheader" className="tgrid__num" data-r={r} data-c={-1} style={{ width: NUM_W }}>
-          {(r + 1).toLocaleString()}
-        </div>
-        {columns.map((c, ci) => {
-          const v = loaded?.[ci];
-          const isActive = active.r === r && active.c === ci;
-          const miss = v !== undefined && isMissingShown(c, v);
-          return (
-            <div
-              key={c.name}
-              id={cellId(r, ci)}
-              role="gridcell"
-              aria-colindex={ci + 2}
-              aria-selected={inSel(r, ci) || undefined}
-              data-r={r}
-              data-c={ci}
-              className={`tgrid__cell${c.kind === 'num' ? ' tgrid__cell--num' : ''}${inSel(r, ci) ? ' tgrid__cell--sel' : ''}${isActive ? ' tgrid__cell--active' : ''}${v === undefined ? ' tgrid__cell--pending' : ''}`}
-              style={{ left: lefts.out[ci], width: widths[ci] }}
-              title={v && v.length > 30 ? v : undefined}
-            >
-              {v === undefined ? '' : miss ? (
-                <span className="tgrid__miss"><span aria-hidden="true">∅ </span>missing</span>
-              ) : highlight && c.kind === 'char' ? marked(v, highlight) : v}
-            </div>
-          );
-        })}
-      </div>,
+      <GridRow
+        key={r}
+        r={r}
+        top={(r - anchor0) * ROW_H}
+        width={lefts.width}
+        cells={loaded}
+        columns={columns}
+        lefts={lefts.out}
+        widths={widths}
+        from={colFrom}
+        to={colTo}
+        sel={rowSel}
+        activeC={active.r === r ? active.c : -1}
+        highlight={highlight}
+        gridId={gridId}
+      />,
     );
   }
 
@@ -701,7 +803,7 @@ export const TableGrid: React.FC<Props> = ({
       {failed && (
         <div className="tgrid__failed" role="alert">
           The rows could not be read: {failed}{' '}
-          <button type="button" className="tables-link" onClick={() => { setFailed(null); setBlocks(new Map()); generation.current += 1; }}>
+          <button type="button" className="tables-link" onClick={() => { generation.current += 1; inflight.current.clear(); setFailed(null); setBlocks(new Map()); }}>
             Try again
           </button>
         </div>
@@ -715,7 +817,7 @@ export const TableGrid: React.FC<Props> = ({
         aria-rowcount={atLeast ? -1 : rowCount + 1}
         aria-colcount={columns.length + 1}
         aria-multiselectable="true"
-        aria-activedescendant={rowCount > 0 && active.r >= first && active.r <= last ? cellId(active.r, active.c) : undefined}
+        aria-activedescendant={rowCount > 0 && active.r >= first && active.r <= last && active.c >= colFrom && active.c <= colTo ? cellId(active.r, active.c) : undefined}
         onScroll={onScroll}
         onKeyDown={onKeyDown}
         onMouseDown={onMouseDown}
@@ -737,7 +839,8 @@ export const TableGrid: React.FC<Props> = ({
           <div role="columnheader" className="tgrid__num tgrid__num--head" style={{ width: NUM_W }}>
             <span className="sr-only">Row</span>#
           </div>
-          {columns.map((c, ci) => {
+          {columns.slice(colFrom, colTo + 1).map((c, k) => {
+            const ci = colFrom + k;
             const s = sortOf(c.name);
             return (
               <div
@@ -795,7 +898,9 @@ export const TableGrid: React.FC<Props> = ({
           })}
         </div>
         <div className="tgrid__body" style={{ height: virtPx, width: lefts.width }}>
-          {rowsOut}
+          <div className="tgrid__rows" role="presentation" style={{ top: layerTop, width: lefts.width }}>
+            {rowsOut}
+          </div>
         </div>
         {total === 0 && <p className="tgrid__empty">No rows match. Change the filters or the search.</p>}
       </div>
@@ -812,5 +917,8 @@ export const TableGrid: React.FC<Props> = ({
     </div>
   );
 };
+
+/** Memoized: the view's own changes (a status line, the search being typed) do not draw the grid again. */
+export const TableGrid = React.memo(TableGridView);
 
 export default TableGrid;

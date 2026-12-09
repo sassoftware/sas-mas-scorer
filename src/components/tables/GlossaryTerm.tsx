@@ -11,7 +11,7 @@
  * place, with Back to return.
  */
 
-import React, { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Alert, Button, IconButton, Loading, Modal } from '../common';
 import { catalogTermFor, termAssets, type TermAsset, type TermRef } from '../../api/tables/catalog';
@@ -31,10 +31,8 @@ import { sessionStatus } from '../../api/tables/computeViewer';
 import type { TableRef } from '../../utils/tables/tableKey';
 import { formatWhen } from './format';
 import { CloseIcon } from './tableIcons';
-import type { TableMeta } from './SourceTree';
 
-/** Opens a table in a tab of the Tables page (given by the page). */
-export const OpenTableContext = createContext<((ref: TableRef, meta: TableMeta) => void) | null>(null);
+import { OpenTableContext } from './openTable';
 
 const PEEK_DELAY_MS = 350;
 const HIDE_DELAY_MS = 200;

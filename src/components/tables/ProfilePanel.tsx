@@ -15,7 +15,7 @@
  * the "save history" dialog. They share one ProfileCtx.
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Loading } from '../common';
 import type { Governance } from '../../api/tables/catalog';
 import type { TableRef } from '../../utils/tables/tableKey';
@@ -24,12 +24,12 @@ import { ClassificationDialog } from './ClassificationDialog';
 import type { ProfileCtx } from './profile/context';
 import { defaultCompare, versionMarks, versionRows } from './profile/model';
 import { useClassChoices } from './profile/bits';
-import { Header, HeaderAlerts } from './profile/Header';
-import { Glance, GovernanceCard } from './profile/Overview';
-import { allNames, ColumnsSection, visibleNames, type ListState } from './profile/Columns';
-import { EveryAnalysis, QualityMatrix } from './profile/Matrix';
-import { TableTrends, VersionsTable, WhatChanged } from './profile/Compare';
-import { CoverageSection, PrivacySection, RelatedSection } from './profile/Coverage';
+import * as HeaderParts from './profile/Header';
+import * as OverviewParts from './profile/Overview';
+import { allNames, ColumnsSection as ColumnsSectionView, visibleNames, type ListState } from './profile/Columns';
+import * as MatrixParts from './profile/Matrix';
+import * as CompareParts from './profile/Compare';
+import * as CoverageParts from './profile/Coverage';
 import { ColumnView } from './profile/ColumnView';
 import { SaveHistory } from './profile/SaveHistory';
 
@@ -58,6 +58,22 @@ const scrollTo = (id: string) => {
   el?.focus({ preventScroll: true });
 };
 
+// Each section draws again only when what it shows changes: typing in the
+// columns' Find box, or stepping through the column view, leaves the others.
+const Header = React.memo(HeaderParts.Header);
+const HeaderAlerts = React.memo(HeaderParts.HeaderAlerts);
+const Glance = React.memo(OverviewParts.Glance);
+const GovernanceCard = React.memo(OverviewParts.GovernanceCard);
+const ColumnsSection = React.memo(ColumnsSectionView);
+const QualityMatrix = React.memo(MatrixParts.QualityMatrix);
+const EveryAnalysis = React.memo(MatrixParts.EveryAnalysis);
+const TableTrends = React.memo(CompareParts.TableTrends);
+const VersionsTable = React.memo(CompareParts.VersionsTable);
+const WhatChanged = React.memo(CompareParts.WhatChanged);
+const CoverageSection = React.memo(CoverageParts.CoverageSection);
+const PrivacySection = React.memo(CoverageParts.PrivacySection);
+const RelatedSection = React.memo(CoverageParts.RelatedSection);
+
 export const ProfilePanel: React.FC<Props> = ({ table, governance: g, loadError, catalog, focusColumn, onFocusHandled, onOpenGovernance, onRunAnalysis, onChanged }) => {
   // Compare mode: null = off; '' while choosing = the default version.
   const [compareId, setCompareId] = useState<string | null>(null);
@@ -73,15 +89,39 @@ export const ProfilePanel: React.FC<Props> = ({ table, governance: g, loadError,
   const rows = useMemo(() => versionRows(cat.versions, cat.analyses), [cat.versions, cat.analyses]);
   const latest = cat.latest;
   const current = rows[0] ?? null;
-  const compare = compareId === null ? null : rows.find((v) => v.id === compareId) ?? defaultCompare(rows, latest);
+  const compare = useMemo(() => (compareId === null ? null : rows.find((v) => v.id === compareId) ?? defaultCompare(rows, latest)), [compareId, rows, latest]);
   const before = compare?.analysis && compare.analysis !== latest && compare.analysis.analysedAt !== latest?.analysedAt ? compare.analysis : null;
   const chrono = useMemo(() => [...cat.analyses].reverse(), [cat.analyses]);
   const marks = useMemo(() => versionMarks(rows), [rows]);
 
-  const ctx: ProfileCtx | null =
-    g && latest
-      ? { table, cat, g, latest, previous: cat.previous, rows, current, compare, before, chrono, marks, openColumn: setCol, choices }
-      : null;
+  // One object while nothing it holds changes, so the memoized sections skip their renders.
+  const previous = cat.previous;
+  const ctx = useMemo<ProfileCtx | null>(
+    () => (g && latest ? { table, cat, g, latest, previous, rows, current, compare, before, chrono, marks, openColumn: setCol, choices } : null),
+    [table, cat, g, latest, previous, rows, current, compare, before, chrono, marks, choices],
+  );
+
+  const togglePicker = useCallback(() => setPickerOpen((o) => !o), []);
+  const onCompare = useCallback((id: string | null) => {
+    if (id === '') {
+      setCompareId(null);
+      return;
+    }
+    setCompareId(id ?? defaultCompare(rows, latest)?.id ?? null);
+    if (id === null) {
+      setPickerOpen(true);
+      setTimeout(() => scrollTo('tprof-versions'), 0);
+    }
+  }, [rows, latest]);
+  const openSaving = useCallback(() => setSaving(true), []);
+  const showChanged = useCallback(() => {
+    setList((s) => ({ ...s, filter: 'changed' }));
+    scrollTo('tprof-columns');
+  }, []);
+  const showPrivate = useCallback(() => {
+    setList((s) => ({ ...s, filter: 'private' }));
+    scrollTo('tprof-columns');
+  }, []);
 
   // A column asked for from elsewhere (the Columns tab).
   useEffect(() => {
@@ -107,8 +147,9 @@ export const ProfilePanel: React.FC<Props> = ({ table, governance: g, loadError,
   }
 
   const run = onRunAnalysis ?? onOpenGovernance;
-  const step = visibleNames(ctx, list);
-  const stepList = col && step.includes(col) ? step : allNames(ctx);
+  // Previous and Next in the column view follow the list as found, filtered and sorted.
+  const step = col ? visibleNames(ctx, list) : [];
+  const stepList = col && step.includes(col) ? step : col ? allNames(ctx) : [];
   const comparing = !!compare;
   const classCol = classFor ? cat.columns.get(classFor.toUpperCase()) : undefined;
 
@@ -117,43 +158,21 @@ export const ProfilePanel: React.FC<Props> = ({ table, governance: g, loadError,
       <Header
         ctx={ctx}
         pickerOpen={pickerOpen}
-        onTogglePicker={() => setPickerOpen((o) => !o)}
-        onCompare={(id) => {
-          if (id === '') {
-            setCompareId(null);
-            return;
-          }
-          setCompareId(id ?? defaultCompare(rows, latest)?.id ?? null);
-          if (id === null) {
-            setPickerOpen(true);
-            setTimeout(() => scrollTo('tprof-versions'), 0);
-          }
-        }}
+        onTogglePicker={togglePicker}
+        onCompare={onCompare}
         onRun={run}
-        onSave={() => setSaving(true)}
+        onSave={openSaving}
       />
       <HeaderAlerts ctx={ctx} onRun={run} />
 
       {comparing ? (
         <>
           {pickerOpen && <VersionsTable ctx={ctx} onPick={setCompareId} />}
-          <WhatChanged
-            ctx={ctx}
-            onShowChanged={() => {
-              setList((s) => ({ ...s, filter: 'changed' }));
-              scrollTo('tprof-columns');
-            }}
-          />
+          <WhatChanged ctx={ctx} onShowChanged={showChanged} />
         </>
       ) : (
         <div className="tprof-row">
-          <Glance
-            ctx={ctx}
-            onShowPrivate={() => {
-              setList((s) => ({ ...s, filter: 'private' }));
-              scrollTo('tprof-columns');
-            }}
-          />
+          <Glance ctx={ctx} onShowPrivate={showPrivate} />
           <GovernanceCard ctx={ctx} onOpenGovernance={onOpenGovernance} />
         </div>
       )}

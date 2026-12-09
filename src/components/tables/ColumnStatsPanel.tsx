@@ -17,7 +17,7 @@ import { columnStats, type ColumnStats } from '../../api/tables/stats';
 import { tableKey, type TableRef } from '../../utils/tables/tableKey';
 import type { GridColumn } from '../../utils/tables/where';
 import { copyCells, type Cell } from '../../utils/tables/clipboard';
-import { registerViewCache } from '../../utils/viewCaches';
+import { forgetColumnStats, statsCache } from './columnStatsCache';
 import { formatDay, isoFromSasDate, isoFromSasDatetime, kindOf, KIND_LABEL, valueFilter, type FilterDraft } from '../../utils/tables/filterModel';
 import { num, str } from '../../api/tables/profile';
 import { formatPct, formatStat, formatWhen } from './format';
@@ -27,8 +27,7 @@ import { ClassificationChip, CompletenessBar, PrivacyBadge } from './catalogBits
 import type { CatalogProfile } from './useCatalogProfile';
 import { shownPrivacy } from './profile/model';
 
-const cache = new Map<string, Promise<ColumnStats>>();
-registerViewCache('tablesColumnStats', () => cache.clear());
+const cache = statsCache;
 
 function statsFor(t: TableRef, c: GridColumn, where: string, fresh: boolean): Promise<ColumnStats> {
   const key = `${tableKey(t)}|${c.name}|${where}`;
@@ -42,11 +41,7 @@ function statsFor(t: TableRef, c: GridColumn, where: string, fresh: boolean): Pr
   return p;
 }
 
-/** Drops the kept statistics of a table (after a reload or an edit). */
-export function forgetColumnStats(t: TableRef): void {
-  const prefix = `${tableKey(t)}|`;
-  for (const k of [...cache.keys()]) if (k.startsWith(prefix)) cache.delete(k);
-}
+export { forgetColumnStats };
 
 /** The statistics as rows of [statistic, value], for copying. */
 export function statsRows(s: ColumnStats): Cell[][] {

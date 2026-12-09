@@ -21,12 +21,14 @@ import {
   displayNames, libraryKey, libraryName, libraryPath, tableKey, tablePath, type LibraryRef, type TableRef,
 } from '../../utils/tables/tableKey';
 import { LibraryView } from './LibraryView';
-import { OpenTableContext } from './GlossaryTerm';
+import { OpenTableContext } from './openTable';
 import { SourceTree, type TableMeta } from './SourceTree';
 import { TableView } from './TableView';
 import { ProviderBadge } from './tableIcons';
 import { touchRecent } from './tableLists';
 import { registerViewCache } from '../../utils/viewCaches';
+// The page's styles load with the page, not with the app.
+import '../../styles/tables.css';
 
 const MAX_OPEN = 8;
 

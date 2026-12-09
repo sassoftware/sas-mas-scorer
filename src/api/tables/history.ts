@@ -198,23 +198,33 @@ const list = (json: string): string[] => {
   }
 };
 
+/** A snapshot's column names, parsed once (the columns JSON holds every column's metrics). */
+const columnNames = new WeakMap<Snapshot, string[]>();
+const colNames = (s: Snapshot): string[] => {
+  let names = columnNames.get(s);
+  if (!names) {
+    try {
+      names = (JSON.parse(s.columns) as Array<[string]>).map((c) => c[0]);
+    } catch {
+      names = [];
+    }
+    columnNames.set(s, names);
+  }
+  return names;
+};
+
 /** What changed from one snapshot to the next, in words. */
 export function changesBetween(prev: Snapshot, next: Snapshot): string[] {
   const out: string[] = [];
   const diff = (label: string, a: string[], b: string[]) => {
-    const added = b.filter((x) => !a.includes(x));
-    const removed = a.filter((x) => !b.includes(x));
+    const inA = new Set(a);
+    const inB = new Set(b);
+    const added = b.filter((x) => !inA.has(x));
+    const removed = a.filter((x) => !inB.has(x));
     if (added.length) out.push(`${label} added: ${added.join(', ')}`);
     if (removed.length) out.push(`${label} removed: ${removed.join(', ')}`);
   };
   if (num(prev.row_count) !== num(next.row_count)) out.push(`Rows ${num(prev.row_count).toLocaleString()} → ${num(next.row_count).toLocaleString()}`);
-  const colNames = (s: Snapshot) => {
-    try {
-      return (JSON.parse(s.columns) as Array<[string]>).map((c) => c[0]);
-    } catch {
-      return [];
-    }
-  };
   diff('Columns', colNames(prev), colNames(next));
   if (num(prev.completeness) !== num(next.completeness)) out.push(`Completeness ${prev.completeness}% → ${next.completeness}%`);
   if (prev.review_status !== next.review_status) out.push(`Review status ${prev.review_status || 'none'} → ${next.review_status || 'none'}`);

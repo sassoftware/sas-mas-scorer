@@ -26,6 +26,7 @@ import { sasViyaClient } from '../client';
 import type { TableRef } from '../../utils/tables/tableKey';
 import { registerViewCache } from '../../utils/viewCaches';
 import type { GlossaryTerm } from './glossary';
+import { inChunks as chunked } from '../../utils/tables/chunks';
 
 const REL_TYPE = 'application/vnd.sas.metadata.instance.relationship+json';
 const ENTITY_TYPE = 'application/vnd.sas.metadata.instance.entity+json';
@@ -78,14 +79,9 @@ async function relationships(filter: string, limit = 1000): Promise<Relationship
   return (r.data?.items ?? []) as Relationship[];
 }
 
-/** in(field, ids) filters, a hundred ids at a time. */
-async function inChunks<T>(ids: readonly string[], run: (inList: string) => Promise<T[]>): Promise<T[]> {
-  const out: T[] = [];
-  for (let i = 0; i < ids.length; i += 100) {
-    const chunk = ids.slice(i, i + 100);
-    if (chunk.length) out.push(...(await run(chunk.map(q).join(','))));
-  }
-  return out;
+/** in(field, ids) filters, a hundred ids at a time, a few requests at once. */
+function inChunks<T>(ids: readonly string[], run: (inList: string) => Promise<T[]>): Promise<T[]> {
+  return chunked(ids, 100, (chunk) => run(chunk.map(q).join(',')));
 }
 
 // --- Reading ---

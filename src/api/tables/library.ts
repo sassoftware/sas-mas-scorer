@@ -76,7 +76,19 @@ const CAS_FACTS: Record<string, string> = {
 
 async function casSummary(lib: Extract<LibraryRef, { provider: 'cas' }>): Promise<LibrarySummary> {
   const facts: Array<[string, string]> = [['Server', lib.server]];
-  const info = await casAction(lib.server, 'table.caslibInfo', { caslib: lib.caslib, verbose: true }).catch(() => null);
+  const source = `cas~fs~${encodeURIComponent(lib.server)}~fs~${encodeURIComponent(lib.caslib)}`;
+  // The caslib's facts (a CAS action, which may first start the session) and
+  // its tables (REST, a few pages at once once the count is known) are read
+  // side by side.
+  const [info, page] = await Promise.all([
+    casAction(lib.server, 'table.caslibInfo', { caslib: lib.caslib, verbose: true }).catch(() => null),
+    paginateCollection<DataTableItem>(`/dataTables/dataSources/${source}/tables`, {
+      params: { sortBy: 'name' },
+      headers: { Accept: 'application/json' },
+      pageSize: 1000,
+      maxPages: TABLE_CAP / 1000,
+    }),
+  ]);
   const t: CasResultTable | undefined = info?.results?.CASLibInfo;
   const row = t?.rows?.[0];
   if (t && row) {
@@ -87,33 +99,20 @@ async function casSummary(lib: Extract<LibraryRef, { provider: 'cas' }>): Promis
       facts.push([label, ['Subdirs', 'Local', 'Active', 'Personal', 'Hidden', 'Transient'].includes(c.name) ? yesNo(v) : String(v)]);
     });
   }
-  const source = `cas~fs~${encodeURIComponent(lib.server)}~fs~${encodeURIComponent(lib.caslib)}`;
-  const tables: LibraryTable[] = [];
-  let total = 0;
-  for (let start = 0; start < TABLE_CAP; start += 1000) {
-    const page = await paginateCollection<DataTableItem>(`/dataTables/dataSources/${source}/tables`, {
-      params: { sortBy: 'name' },
-      headers: { Accept: 'application/json' },
-      start,
-      pageSize: 1000,
-      maxPages: 1,
-    });
-    total = page.total ?? start + page.items.length;
-    for (const it of page.items) {
-      const a = it.attributes ?? {};
-      const when = a.sourceTableLastModified ?? a.time;
-      tables.push({
-        name: it.name,
-        loaded: a.state !== 'unloaded',
-        rows: a.rowCount,
-        columns: a.columnCount,
-        size: a.size,
-        modified: when ? new Date(when) : undefined,
-        source: a.sourceTableName,
-      });
-    }
-    if (page.items.length < 1000 || tables.length >= total) break;
-  }
+  const tables: LibraryTable[] = page.items.slice(0, TABLE_CAP).map((it) => {
+    const a = it.attributes ?? {};
+    const when = a.sourceTableLastModified ?? a.time;
+    return {
+      name: it.name,
+      loaded: a.state !== 'unloaded',
+      rows: a.rowCount,
+      columns: a.columnCount,
+      size: a.size,
+      modified: when ? new Date(when) : undefined,
+      source: a.sourceTableName,
+    };
+  });
+  const total = Math.max(page.total ?? 0, page.items.length);
   const code = [
     'proc cas;',
     `  table.caslibInfo caslib=${sasString(lib.caslib)} verbose=true;`,

@@ -279,6 +279,9 @@
   font-size: var(--font-size-sm);
   color: var(--sas-gray-800);
   white-space: nowrap;
+  /* Rows out of view are not laid out: a caslib can list thousands of tables. */
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 28px;
 }
 
 .tables-tree__item:hover {
@@ -687,6 +690,11 @@
 
 .tgrid__body {
   position: relative;
+}
+
+.tgrid__rows {
+  position: absolute;
+  left: 0;
 }
 
 .tgrid__row {

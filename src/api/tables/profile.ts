@@ -29,6 +29,7 @@
 import { sasViyaClient } from '../client';
 import { registerViewCache } from '../../utils/viewCaches';
 import type { CatalogInstance } from './catalog';
+import { inChunks } from '../../utils/tables/chunks';
 
 const REL_TYPE = 'application/vnd.sas.metadata.instance.relationship+json';
 const ARCHIVE_TYPE = 'application/vnd.sas.metadata.instance.archive+json';
@@ -126,18 +127,15 @@ async function relationshipsOf(filter: string, limit = 1000): Promise<Array<{ de
 }
 
 /** The instances with these ids; `and` narrows them further (another filter). */
-async function collections(ids: string[], and?: string): Promise<Collection[]> {
-  const out: Collection[] = [];
-  for (let i = 0; i < ids.length; i += 100) {
-    const chunk = ids.slice(i, i + 100);
+function collections(ids: string[], and?: string): Promise<Collection[]> {
+  return inChunks(ids, 100, async (chunk) => {
     const byId = `in(id,${chunk.map(q).join(',')})`;
     const r = await sasViyaClient.get('/catalog/instances', {
       params: { filter: and ? `and(${byId},${and})` : byId, limit: chunk.length },
       headers: { Accept: 'application/json' },
     });
-    out.push(...((r.data?.items ?? []) as Collection[]));
-  }
-  return out;
+    return (r.data?.items ?? []) as Collection[];
+  });
 }
 
 const newestFirst = <T extends { at: string }>(xs: T[]) => xs.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
@@ -145,10 +143,14 @@ const newestFirst = <T extends { at: string }>(xs: T[]) => xs.sort((a, b) => Dat
 const details = new Map<string, Promise<ColumnDetail>>();
 const correlationCache = new Map<string, Promise<Correlation[]>>();
 const historyCache = new Map<string, Promise<ProfileVersion[]>>();
+const archiveCache = new Map<string, Promise<ProfileVersion | null>>();
+/** History archives kept (by link); the oldest read goes first. */
+const ARCHIVES_KEPT = 100;
 registerViewCache('tablesCatalogProfile', () => {
   details.clear();
   correlationCache.clear();
   historyCache.clear();
+  archiveCache.clear();
 });
 
 /**
@@ -341,32 +343,51 @@ export function profileVersions(tableId: string, latest = ''): Promise<ProfileVe
         seen.add(v.analysedAt);
         return true;
       });
-      const out = await Promise.all(
-        picks.map(async (v) => {
-          const a = await sasViyaClient.get(v.archiveHref!, { headers: { Accept: ARCHIVE_TYPE } }).catch(() => null);
-          const ents = (a?.data?.entities ?? []) as CatalogInstance[];
-          const tableEnt = ents.find((e) => e.id === tableId) ?? ents.find((e) => /table$/i.test(e.type));
-          const columns = new Map<string, { name: string; label?: string; attributes: Attrs }>();
-          for (const e of ents) {
-            if (/column$|field$/i.test(e.type)) columns.set(e.name.toUpperCase(), { name: e.name, label: (e as CatalogInstance & { label?: string }).label || undefined, attributes: e.attributes ?? {} });
-          }
-          if (columns.size === 0) return null;
-          const pv: ProfileVersion = {
-            analysedAt: v.analysedAt!,
-            runId: str(tableEnt?.attributes?.runId) || undefined,
-            recordedAt: v.recordedAt,
-            table: tableEnt?.attributes ?? {},
-            description: tableEnt?.description ?? v.description,
-            columns,
-            source: 'catalog',
-          };
-          return pv;
-        }),
-      );
+      const out = await Promise.all(picks.map((v) => archiveProfile(tableId, v)));
       return out.filter((v): v is ProfileVersion => !!v).sort((x, y) => Date.parse(y.analysedAt) - Date.parse(x.analysedAt));
     })();
     historyCache.set(key, p);
     p.catch(() => historyCache.delete(key));
+  }
+  return p;
+}
+
+/**
+ * The profile in one version's archive. An archive never changes, so it is
+ * read once: after an edit only the new version's archive is read, not one
+ * per analysis again (each holds every column and can be megabytes).
+ */
+function archiveProfile(tableId: string, v: RecordVersion): Promise<ProfileVersion | null> {
+  const href = v.archiveHref!;
+  let p = archiveCache.get(href);
+  if (!p) {
+    p = (async () => {
+      const a = await sasViyaClient.get(href, { headers: { Accept: ARCHIVE_TYPE } }).catch(() => null);
+      if (!a) {
+        // Not kept: a failed read is tried again next time.
+        archiveCache.delete(href);
+        return null;
+      }
+      const ents = (a?.data?.entities ?? []) as CatalogInstance[];
+      const tableEnt = ents.find((e) => e.id === tableId) ?? ents.find((e) => /table$/i.test(e.type));
+      const columns = new Map<string, { name: string; label?: string; attributes: Attrs }>();
+      for (const e of ents) {
+        if (/column$|field$/i.test(e.type)) columns.set(e.name.toUpperCase(), { name: e.name, label: (e as CatalogInstance & { label?: string }).label || undefined, attributes: e.attributes ?? {} });
+      }
+      if (columns.size === 0) return null;
+      const pv: ProfileVersion = {
+        analysedAt: v.analysedAt!,
+        runId: str(tableEnt?.attributes?.runId) || undefined,
+        recordedAt: v.recordedAt,
+        table: tableEnt?.attributes ?? {},
+        description: tableEnt?.description ?? v.description,
+        columns,
+        source: 'catalog',
+      };
+      return pv;
+    })();
+    archiveCache.set(href, p);
+    if (archiveCache.size > ARCHIVES_KEPT) archiveCache.delete(archiveCache.keys().next().value as string);
   }
   return p;
 }
@@ -431,11 +452,10 @@ export function classificationChoices(): Promise<Classification[]> {
  * semanticTypeId is not changed by that, so the links decide what is shown.
  */
 export async function columnClassifications(columnIds: string[]): Promise<Map<string, ClassificationLink[]>> {
-  const rels: Array<{ id: string; endpoint1Id: string; endpoint2Id: string; attributes?: Attrs }> = [];
-  for (let i = 0; i < columnIds.length; i += 100) {
-    const chunk = columnIds.slice(i, i + 100).map(q).join(',');
-    rels.push(...((await relationshipsOf(`and(eq(definition,'semanticClassifications'),in(endpoint1Id,${chunk}))`, 5000)) as typeof rels));
-  }
+  type Link = { id: string; endpoint1Id: string; endpoint2Id: string; attributes?: Attrs };
+  const rels = await inChunks(columnIds, 100, async (chunk) =>
+    (await relationshipsOf(`and(eq(definition,'semanticClassifications'),in(endpoint1Id,${chunk.map(q).join(',')}))`, 5000)) as Link[],
+  );
   const missing = [...new Set(rels.map((r) => r.endpoint2Id))].filter((id) => !classCache.has(id));
   if (missing.length) {
     const load = collections(missing).then((items) => new Map(items.map((c) => [c.id, c as unknown as CatalogInstance & { label?: string }])));
