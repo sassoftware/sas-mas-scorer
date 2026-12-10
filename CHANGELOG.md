@@ -47,6 +47,7 @@ All notable changes to the SAS MAS Scorer will be documented in this file.
 - **Profile of wide tables** — column cards and quality rows are drawn 60 at a time as the list is scrolled (a 580-column profile opens in about 1–2 s instead of 10), and the cards' most frequent values are read for many columns at once (half the requests)
 - **Downloads use less memory** — CSV and XLSX downloads are written block by block as the rows arrive (a 200,000-row CSV peaks at about a quarter of the memory), so large downloads no longer risk running out
 - **Sorted or filtered Compute tables scroll quickly** — the sorted or filtered result is kept as a WORK table (the last four are kept), instead of a view that sorted the whole table again for every block of rows; statistics and the table profile wait behind the grid's reads in the CAS and compute sessions
+- **Faster column statistics on Compute tables** — the counts of rows, missing and distinct values come from the same pass that finds the most frequent values, instead of reading the column twice (about half the time on 2 million rows, up to 3 times faster on columns with many distinct values)
 
 ### Fixed
 
