@@ -2441,6 +2441,13 @@
   color: var(--sas-gray-900);
 }
 
+.tprof-empty__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .tprof-ico {
   width: 14px;
   height: 14px;
@@ -3346,6 +3353,13 @@
 .tprof-scroll {
   overflow: auto;
   max-width: 100%;
+}
+
+.tprof-more {
+  padding: var(--space-3) 0;
+  text-align: center;
+  color: var(--sas-gray-600);
+  font-size: var(--font-size-xs);
 }
 
 .tprof-table {
@@ -4323,6 +4337,8 @@ button.tchart__bar-row {
 .tcat-class {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
+  min-width: 0;
   padding: 0 6px;
   border-radius: var(--radius-sm);
   background: var(--sas-gray-100);
@@ -4331,6 +4347,22 @@ button.tchart__bar-row {
   line-height: 18px;
   white-space: nowrap;
   color: var(--sas-gray-900);
+}
+
+/* A long classification ends in "…"; its tooltip has it in full. */
+.tcat-class__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The privacy mark alone (where space is tight): one fixed size, never cut. */
+.tcat-privacy--icon {
+  flex: none;
+  justify-content: center;
+  width: 18px;
+  padding: 0;
+  gap: 0;
 }
 
 .tcat-class--user {
@@ -5864,14 +5896,28 @@ button.tchart__bar-row {
   overflow: hidden;
 }
 
-.tgrid__strip .tcat-class,
-.tgrid__strip .tcat-privacy {
-  font-size: 10px;
-  line-height: 15px;
-  padding: 0 4px;
+.tgrid__strip .tcat-comp {
+  flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.tgrid__strip .tcat-class {
+  font-size: 10px;
+  line-height: 13px;
+  padding: 0 4px;
+}
+
+/* Chips 15px tall in all (13px line and the borders): each strip line is 16px, so nothing is clipped. */
+.tgrid__strip .tcat-privacy {
+  flex: none;
+  font-size: 10px;
+  line-height: 13px;
+  padding: 0 5px;
+}
+
+.tgrid__strip .tcat-privacy--icon {
+  width: 18px;
+  padding: 0;
 }
 
 .tgrid__miss {

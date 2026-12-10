@@ -414,3 +414,39 @@ export const ClassChip: React.FC<{ cat: CatalogProfile; name: string; a?: Attrs;
     </span>
   );
 };
+
+// --- Long lists in steps ---
+
+/** Cards or rows drawn at first, and added each time the end comes near. */
+export const LIST_STEP = 60;
+
+/**
+ * How many of a long list to draw: the first `step`, then `step` more each
+ * time the marker after them comes within a screen of view. Starts again
+ * when `reset` changes (another find, filter or sort). A wide table's 500
+ * columns would otherwise be laid out all at once, and every later change
+ * (scrolling in, a value list arriving) lays them out again.
+ */
+export function useSteps(total: number, reset: unknown, step = LIST_STEP): [number, React.RefObject<HTMLDivElement>] {
+  const [shown, setShown] = useState(step);
+  const marker = useRef<HTMLDivElement>(null);
+  useEffect(() => setShown(step), [reset, step]);
+  useEffect(() => {
+    const el = marker.current;
+    if (!el || shown >= total || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && setShown((n) => n + step), { rootMargin: '100% 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [shown, total, step]);
+  return [Math.min(shown, total), marker];
+}
+
+/** The marker after a list drawn in steps, saying how much is still to come. */
+export const MoreMarker = React.forwardRef<HTMLDivElement, { shown: number; total: number; what: string }>(({ shown, total, what }, ref) =>
+  shown < total ? (
+    <div ref={ref} className="tprof-more" aria-hidden="true">
+      Showing {shown.toLocaleString()} of {total.toLocaleString()} {what}; more as you scroll…
+    </div>
+  ) : null,
+);
+MoreMarker.displayName = 'MoreMarker';

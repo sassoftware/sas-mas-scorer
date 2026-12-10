@@ -9,9 +9,11 @@
  * time. A session that has ended is replaced once, and the page is told so
  * (WORK tables from before are gone).
  *
- * Sorting and filtering with a total go through a WORK view made with PROC
+ * Sorting and filtering with a total go through a WORK table made with PROC
  * SQL: the rows API's `sortBy` is not a data sort, and its `where` returns no
- * count.
+ * count. A table, not a view: a sorted view sorts the whole table again for
+ * every block of rows read (half a second a block at 2 million rows), a
+ * stored result is read straight. The last few are kept; older ones are dropped.
  */
 
 import { sasViyaClient } from '../client';
@@ -79,8 +81,22 @@ export interface SessionStatus {
 
 let status: SessionStatus = { state: 'off', context: null };
 let sessionId: Promise<string> | null = null;
-let queue: Promise<unknown> = Promise.resolve();
+/** A call is running (a session runs one job at a time). */
+let busy = false;
+/** Waiting calls: normal ones in order, then the low-priority ones in order. */
+const waiting: Array<{ low: boolean; start: () => Promise<unknown> }> = [];
 let pending = 0;
+
+function pump(): void {
+  if (busy) return;
+  const next = waiting.shift();
+  if (!next) return;
+  busy = true;
+  void next.start().finally(() => {
+    busy = false;
+    pump();
+  });
+}
 const listeners = new Set<(s: SessionStatus) => void>();
 
 function setStatus(next: Partial<SessionStatus>): void {
@@ -143,8 +159,12 @@ const isEnded = (e: unknown) => {
   return s === 404 || s === 410 || /session.*(not found|does not exist|ended|terminated)/i.test(String((e as Error)?.message));
 };
 
-/** Runs `work` with the session id, after the calls queued before it; one quiet restart if the session has ended. */
-function run<T>(work: (sid: string) => Promise<T>): Promise<T> {
+/**
+ * Runs `work` with the session id, after the calls queued before it; one
+ * quiet restart if the session has ended. `low` (statistics, the profile):
+ * after the other calls too, so the grid's reads do not wait for them.
+ */
+function run<T>(work: (sid: string) => Promise<T>, low = false): Promise<T> {
   const attempt = async (retry: boolean): Promise<T> => {
     const sid = await session();
     try {
@@ -162,13 +182,17 @@ function run<T>(work: (sid: string) => Promise<T>): Promise<T> {
   };
   pending += 1;
   if (status.state === 'ready') setStatus({ state: 'busy' });
-  const go = () => attempt(true);
-  const next = queue.then(go, go).finally(() => {
+  const next = new Promise<T>((resolve, reject) => {
+    const item = { low, start: () => attempt(true).then(resolve, reject) };
+    const at = low ? -1 : waiting.findIndex((w) => w.low);
+    if (at < 0) waiting.push(item);
+    else waiting.splice(at, 0, item);
+    pump();
+  });
+  return next.finally(() => {
     pending -= 1;
     if (pending === 0 && status.state === 'busy') setStatus({ state: 'ready' });
   });
-  queue = next.catch(() => undefined);
-  return next;
 }
 
 /** Ends the session (sign-out, connection switch, context change). */
@@ -309,9 +333,22 @@ interface View {
   count: number;
 }
 
-/** WORK views made for a (table, filter, sort), keyed by those. Dropped with the session. */
+/** WORK tables made for a (table, filter, sort), keyed by those, the most recently used last. Dropped with the session. */
 const views = new Map<string, Promise<View>>();
 let viewSeq = 0;
+/** Filtered or sorted results kept in WORK; the least recently used one beyond these is deleted. */
+const VIEWS_KEPT = 4;
+
+/** Deletes the least recently used results beyond VIEWS_KEPT from WORK. */
+function dropOldViews(): void {
+  while (views.size > VIEWS_KEPT) {
+    const [key, old] = views.entries().next().value as [string, Promise<View>];
+    views.delete(key);
+    old
+      .then((v) => run((sid) => submit(sid, `proc datasets lib=work nolist nowarn; delete ${v.name} ${v.name}C; quit;`), true))
+      .catch(() => undefined);
+  }
+}
 
 const memName = (table: string) => (/^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(table) ? table : `'${table.replace(/'/g, "''")}'n`);
 
@@ -319,16 +356,21 @@ const memName = (table: string) => (/^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(table) 
 function viewFor(libref: string, table: string, where: string, sort: readonly SortKey[]): Promise<View> {
   const key = `${libref}\u0000${table}\u0000${where}\u0000${orderByClause(sort)}`;
   let v = views.get(key);
-  if (!v) {
+  if (v) {
+    // Most recently used last.
+    views.delete(key);
+    views.set(key, v);
+  } else {
     viewSeq += 1;
     const name = `_MSTV${viewSeq}`;
     const order = sort.length > 0 ? ` order by ${orderByClause(sort)}` : '';
     const code = [
       'options validvarname=any validmemname=extend;',
       'proc sql noprint;',
-      `create view work.${name} as select * from ${libref}.${memName(table)}${where ? ` where ${where}` : ''}${order};`,
-      `create table work.${name}C as select count(*) as n from work.${name};`,
+      `create table work.${name} as select * from ${libref}.${memName(table)}${where ? ` where ${where}` : ''}${order};`,
       'quit;',
+      // The rows the table got, as PROC SQL counted them.
+      `data work.${name}C; n = &sqlobs; run;`,
     ].join('\n');
     v = run(async (sid) => {
       await submit(sid, code);
@@ -337,6 +379,7 @@ function viewFor(libref: string, table: string, where: string, sort: readonly So
     });
     v.catch(() => views.delete(key));
     views.set(key, v);
+    dropOldViews();
   }
   return v;
 }
@@ -344,6 +387,30 @@ function viewFor(libref: string, table: string, where: string, sort: readonly So
 /** Runs SAS code in the session (after the calls queued before it). */
 export function runCode(code: string): Promise<void> {
   return run((sid) => submit(sid, code));
+}
+
+/**
+ * Runs SAS code, then reads the tables it made, in one turn of the session
+ * (nothing else runs in between, so two of these cannot overwrite each
+ * other's WORK tables), after the grid's reads. Each read gives text rows.
+ */
+export function runCodeAndRead(
+  code: string,
+  reads: ReadonlyArray<{ lib: string; table: string; start: number; limit: number; format: boolean }>,
+): Promise<string[][][]> {
+  return run(async (sid) => {
+    await submit(sid, code);
+    const out: string[][][] = [];
+    for (const r of reads) {
+      const res = await sasViyaClient.get(`${dataPath(sid, r.lib, r.table)}/rows`, {
+        params: { start: r.start, limit: r.limit, format: r.format },
+        headers: { Accept: 'application/json' },
+      });
+      const items = (res.data?.items ?? []) as Array<{ cells: unknown[] }>;
+      out.push(items.map((i) => i.cells.map((v) => (v === null || v === undefined ? '' : String(v).trim()))));
+    }
+    return out;
+  }, true);
 }
 
 /** Rows of a table as text, formatted or raw. */

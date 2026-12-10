@@ -16,7 +16,7 @@ import React, { useId, useState } from 'react';
 import { COLUMN_METRICS, num, str } from '../../../api/tables/profile';
 import { formatWhen } from '../format';
 import type { ProfileCtx } from './context';
-import { Help, ImportantBadge, Section, SourceBadge } from './bits';
+import { Help, ImportantBadge, MoreMarker, Section, SourceBadge, useSteps } from './bits';
 import { allNames } from './Columns';
 import { applies, colOf, deltaText, importantColumns, isPercentKey, namesOf, shortDate, typeText, valueText, versionName } from './model';
 
@@ -45,6 +45,7 @@ export const QualityMatrix: React.FC<{ ctx: ProfileCtx }> = ({ ctx }) => {
   const [mode, setMode] = useState<'values' | 'change'>('change');
   const change = mode === 'change' && !!before;
   const names = allNames(ctx);
+  const [shown, more] = useSteps(names.length, ctx);
   const hi: Record<string, number> = {};
   for (const k of MATRIX) {
     const vals = names.map((n) => colOf(latest, n)).filter((a) => a && applies(a, k)).map((a) => shadeOf(k, num(a![k]))).filter((v): v is number => v !== null);
@@ -100,7 +101,7 @@ export const QualityMatrix: React.FC<{ ctx: ProfileCtx }> = ({ ctx }) => {
             </tr>
           </thead>
           <tbody>
-            {names.map((n) => {
+            {names.slice(0, shown).map((n) => {
               const a = colOf(latest, n);
               const b = colOf(before, n);
               const x = (a ?? b)!;
@@ -159,6 +160,7 @@ export const QualityMatrix: React.FC<{ ctx: ProfileCtx }> = ({ ctx }) => {
             })}
           </tbody>
         </table>
+        <MoreMarker ref={more} shown={shown} total={names.length} what="columns" />
       </div>
       <div className="tprof-legend">
         {change ? (
@@ -191,6 +193,7 @@ export const EveryAnalysis: React.FC<{ ctx: ProfileCtx }> = ({ ctx }) => {
   const [k, setK] = useState('completenessPercent');
   const names = namesOf(latest);
   for (const an of chrono) for (const n of namesOf(an)) if (!names.includes(n)) names.push(n);
+  const [shown, more] = useSteps(names.length, ctx);
 
   const copy = () => ({
     header: ['Column', ...chrono.map((an) => an.analysedAt)],
@@ -232,7 +235,7 @@ export const EveryAnalysis: React.FC<{ ctx: ProfileCtx }> = ({ ctx }) => {
             </tr>
           </thead>
           <tbody>
-            {names.map((n) => {
+            {names.slice(0, shown).map((n) => {
               const x = colOf(latest, n) ?? colOf(before, n);
               const vals = chrono.map((an) => num(colOf(an, n)?.[k]));
               const nums = vals.filter((v): v is number => v !== null);
@@ -258,6 +261,7 @@ export const EveryAnalysis: React.FC<{ ctx: ProfileCtx }> = ({ ctx }) => {
             })}
           </tbody>
         </table>
+        <MoreMarker ref={more} shown={shown} total={names.length} what="columns" />
       </div>
       <div className="tprof-legend">
         <span>Lowest</span>

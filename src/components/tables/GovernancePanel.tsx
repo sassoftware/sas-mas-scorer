@@ -12,8 +12,8 @@
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Alert, Button, IconButton, Loading, Modal } from '../common';
 import {
-  addContact, addNote, addTag, allTags, analysisJob, analysisJobs, assignGlossaryTerm, deleteNote, jobFailed, profileTime,
-  removeRelationship, removeTag, reviewLabel, reviewStatuses, runAnalysis, searchGlossary, searchIdentities, setDescription,
+  addContact, addNote, addTag, allTags, analysisJobs, assignGlossaryTerm, deleteNote,
+  removeRelationship, removeTag, reviewLabel, reviewStatuses, searchGlossary, searchIdentities, setDescription,
   setReviewStatus, tagSize,
   type AnalysisJob, type FullTag, type Governance, type Identity, type NoteRef, type ReviewStatusOption,
 } from '../../api/tables/catalog';
@@ -30,9 +30,9 @@ import { Combobox, Highlight, rankMatches, type ComboOption, type ComboResult } 
 import { ReviewStatusSelect } from './ReviewStatusSelect';
 import type { CatalogProfile } from './useCatalogProfile';
 import { shownPrivacy } from './profile/model';
+import type { AnalysisRun } from './useAnalysisRun';
+import { AnalysisButton, AnalysisStatus } from './analysisBits';
 
-const POLL_MS = 5000;
-const ANALYSIS_LIMIT_MS = 30 * 60_000;
 const RUNS_SHOWN = 5;
 
 // --- Small icons (decorative; the text next to them says the same) ---
@@ -94,6 +94,8 @@ interface Props {
   /** The shared catalog profile of the table (versions, classifications). */
   catalog: CatalogProfile;
   onChanged: () => void;
+  /** A new analysis of the table (shared with the Profile view). */
+  analysis: AnalysisRun;
   /** Opens a column's view on the Profile tab. */
   onOpenColumn?: (name: string) => void;
 }
@@ -101,7 +103,7 @@ interface Props {
 type Confirm = { title: string; body: string; action: string; run: () => Promise<void> };
 type TagPick = { name: string; create?: boolean };
 
-export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadError, catalog, onChanged, onOpenColumn }) => {
+export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadError, catalog, onChanged, analysis, onOpenColumn }) => {
   /** A column name that opens its profile when the Profile tab can show it. */
   const colLink = (name: string, className?: string) =>
     onOpenColumn ? (
@@ -124,7 +126,6 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
   const [descText, setDescText] = useState('');
   const [tags, setTags] = useState<FullTag[] | null>(null);
   const [glossaryTotal, setGlossaryTotal] = useState<number | null>(null);
-  const [analysis, setAnalysis] = useState<null | { started: number; job?: AnalysisJob; error?: string }>(null);
   const [jobs, setJobs] = useState<AnalysisJob[] | null>(null);
   const [jobsError, setJobsError] = useState<string | null>(null);
   const [allRuns, setAllRuns] = useState(false);
@@ -173,7 +174,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
     return () => {
       active = false;
     };
-  }, [table.name, analysis?.job?.id]);
+  }, [table.name, analysis.state?.job?.id, analysis.finished]);
 
   const columns = useMemo(
     () => byPosition((g?.columns ?? []).map((c) => ({ name: c.instance.name, attributes: c.instance.attributes, col: c }))),
@@ -201,33 +202,6 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
       return false;
     } finally {
       setBusy(null);
-    }
-  };
-
-  const startAnalysis = async () => {
-    if (table.provider !== 'cas') return;
-    setError(null);
-    const started = Date.now();
-    setAnalysis({ started });
-    try {
-      const before = await profileTime(table);
-      const job = await runAnalysis(table);
-      setAnalysis({ started, job });
-      for (;;) {
-        await new Promise((r) => setTimeout(r, POLL_MS));
-        const j = await analysisJob(job.id).catch(() => job);
-        setAnalysis({ started, job: j });
-        if (jobFailed(j.status)) throw new Error(`the analysis job ended with status ${j.status}`);
-        const now = await profileTime(table);
-        if (now !== null && (before === null || now > before)) break;
-        if (Date.now() - started > ANALYSIS_LIMIT_MS) throw new Error('no new profile after 30 minutes; check the job in SAS Information Catalog');
-      }
-      setAnalysis(null);
-      setDone('The analysis finished; the profile is the new one.');
-      onChanged();
-      catalog.reload();
-    } catch (e) {
-      setAnalysis((x) => x && { ...x, error: (e as Error).message });
     }
   };
 
@@ -359,31 +333,8 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
   if (loadError) return <Alert variant="error">The catalog could not be read: {loadError}</Alert>;
   if (!g) return <Loading message="Reading the catalog…" />;
 
-  const runButton = (
-    <Button
-      size="small"
-      variant="secondary"
-      onClick={() => void startAnalysis()}
-      loading={!!analysis && !analysis.error}
-      disabled={table.provider !== 'cas' || (!!analysis && !analysis.error)}
-      title={table.provider !== 'cas' ? 'Run the analysis of a compute table in SAS Information Catalog' : undefined}
-    >
-      {analysis && !analysis.error ? 'Analysis running…' : t ? 'Run a new analysis' : 'Run an analysis'}
-    </Button>
-  );
-
-  const analysisLine = analysis && (
-    <div className="tgov__analysis" role="status" aria-live="polite">
-      {analysis.error ? (
-        <Alert variant="error">The analysis did not finish: {analysis.error}</Alert>
-      ) : (
-        <p>
-          Analysis running for {Math.round((Date.now() - analysis.started) / 1000)} s{analysis.job?.status ? ` (${analysis.job.status})` : ''}. It
-          usually takes a few minutes; you can keep working.
-        </p>
-      )}
-    </div>
-  );
+  const runButton = <AnalysisButton run={analysis} again={!!t} />;
+  const analysisLine = <AnalysisStatus run={analysis} />;
 
   if (!t) {
     return (

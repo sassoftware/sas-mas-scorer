@@ -52,11 +52,16 @@ export function toMarkdown(header: readonly string[], rows: readonly Cell[][]): 
 
 /** RFC 4180 CSV, header first. */
 export function toCsv(header: readonly string[], rows: readonly Cell[][]): string {
+  return csvLines([header, ...rows]);
+}
+
+/** Rows as RFC 4180 CSV lines, without a header or a final line break (for writing a file in blocks). */
+export function csvLines(rows: readonly (readonly Cell[])[]): string {
   const cell = (v: Cell) => {
     const s = text(v);
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  return [header, ...rows].map((r) => r.map(cell).join(',')).join('\r\n');
+  return rows.map((r) => r.map(cell).join(',')).join('\r\n');
 }
 
 /**

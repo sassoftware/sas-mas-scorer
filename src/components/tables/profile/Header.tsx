@@ -16,6 +16,8 @@ import { formatStat, formatWhen } from '../format';
 import type { ProfileCtx } from './context';
 import { SourceBadge } from './bits';
 import { versionName, type VersionRow } from './model';
+import type { AnalysisRun } from '../useAnalysisRun';
+import { AnalysisButton, AnalysisStatus } from '../analysisBits';
 
 const KIND: Record<VersionRow['what'], string> = { analysis: 'Analysis', reload: 'Reload', edit: 'Edit', first: 'First version' };
 
@@ -37,9 +39,9 @@ export const Header: React.FC<{
   onCompare: (versionId: string | null) => void;
   pickerOpen: boolean;
   onTogglePicker: () => void;
-  onRun: () => void;
+  analysis: AnalysisRun;
   onSave: () => void;
-}> = ({ ctx, onCompare, pickerOpen, onTogglePicker, onRun, onSave }) => {
+}> = ({ ctx, onCompare, pickerOpen, onTogglePicker, analysis, onSave }) => {
   const id = useId();
   const { latest, g, rows, current, compare } = ctx;
   const stale = !!g.stale;
@@ -65,9 +67,7 @@ export const Header: React.FC<{
           >
             <span aria-hidden="true">⇄ </span>Compare with an earlier version…
           </Button>
-          <Button variant="tertiary" size="small" onClick={onRun} title="Opens the Governance tab, where a new analysis is started">
-            Run a new analysis…
-          </Button>
+          <AnalysisButton run={analysis} again variant="tertiary" />
           <Button variant="tertiary" size="small" onClick={onSave}>
             Save history as CAS table…
           </Button>
@@ -112,7 +112,7 @@ export const Header: React.FC<{
 };
 
 /** Notes under the header: the table changed after the analysis; only one analysis on record; earlier analyses still loading. */
-export const HeaderAlerts: React.FC<{ ctx: ProfileCtx; onRun: () => void }> = ({ ctx, onRun }) => {
+export const HeaderAlerts: React.FC<{ ctx: ProfileCtx; analysis: AnalysisRun }> = ({ ctx, analysis }) => {
   const { g, latest, cat, rows } = ctx;
   const modified = String(g.table?.attributes?.dateModified ?? '');
   return (
@@ -121,9 +121,12 @@ export const HeaderAlerts: React.FC<{ ctx: ProfileCtx; onRun: () => void }> = ({
         <Alert variant="warning" title="The table changed after its latest analysis.">
           {modified ? `Table modified ${formatWhen(modified)}; ` : ''}analysed {formatWhen(latest.analysedAt)}. The profile describes the table as it was at
           the analysis.{' '}
-          <button type="button" className="tables-link" onClick={onRun}>Run a new analysis</button>
+          {analysis.canRun && !analysis.running && (
+            <button type="button" className="tables-link" onClick={analysis.start}>Run a new analysis</button>
+          )}
         </Alert>
       )}
+      <AnalysisStatus run={analysis} />
       {cat.loading && <p className="tstats__muted" role="status">Reading earlier versions and classifications…</p>}
       {cat.error && <Alert variant="warning">Earlier versions could not be read: {cat.error}</Alert>}
       {!cat.loading && cat.analyses.length === 1 && (

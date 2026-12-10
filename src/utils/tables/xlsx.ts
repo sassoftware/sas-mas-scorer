@@ -98,26 +98,36 @@ interface Entry {
 const u16 = (v: number) => [v & 0xff, (v >>> 8) & 0xff];
 const u32 = (v: number) => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
 
-function entry(name: string, parts: Iterable<string>): Entry {
-  const chunks: Array<Uint8Array<ArrayBuffer>> = [];
-  let crc = 0;
-  let size = 0;
-  let buf = '';
-  const flush = () => {
-    if (!buf) return;
-    const b = enc.encode(buf);
-    crc = crcUpdate(crc, b);
-    size += b.length;
-    chunks.push(b);
-    buf = '';
-  };
-  for (const p of parts) {
-    buf += p;
-    if (buf.length > 1 << 20) flush();
+/** A zip entry written a piece at a time: text is encoded (and its CRC taken) a megabyte at a time, so no large string is kept. */
+class EntryWriter {
+  private chunks: Array<Uint8Array<ArrayBuffer>> = [];
+  private crc = 0;
+  private size = 0;
+  private buf = '';
+  constructor(private readonly name: string) {}
+  write(text: string): void {
+    this.buf += text;
+    if (this.buf.length > 1 << 20) this.flush();
   }
-  flush();
-  if (size > 0xfffffffe) throw new Error('The sheet is too large for one file; choose fewer rows.');
-  return { name: enc.encode(name), chunks, size, crc, offset: 0 };
+  private flush(): void {
+    if (!this.buf) return;
+    const b = enc.encode(this.buf);
+    this.crc = crcUpdate(this.crc, b);
+    this.size += b.length;
+    this.chunks.push(b);
+    this.buf = '';
+  }
+  done(): Entry {
+    this.flush();
+    if (this.size > 0xfffffffe) throw new Error('The sheet is too large for one file; choose fewer rows.');
+    return { name: enc.encode(this.name), chunks: this.chunks, size: this.size, crc: this.crc, offset: 0 };
+  }
+}
+
+function entry(name: string, parts: Iterable<string>): Entry {
+  const w = new EntryWriter(name);
+  for (const p of parts) w.write(p);
+  return w.done();
 }
 
 function zip(entries: Entry[]): Blob {
@@ -151,67 +161,102 @@ function zip(entries: Entry[]): Blob {
 }
 
 // --- Workbook ---
-function* sheetXml(header: readonly string[], rows: readonly Cell[][], numeric: readonly boolean[], widths: number[]): Generator<string> {
-  yield '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
-  yield '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">';
-  yield `<dimension ref="A1:${colLetters(Math.max(0, header.length - 1))}${rows.length + 1}"/>`;
-  yield '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>';
-  yield `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`;
-  yield '<sheetData>';
-  yield `<row>${header.map((h) => cellXml(h, false, 1)).join('')}</row>`;
-  for (const r of rows) {
-    let x = '<row>';
-    for (let i = 0; i < header.length; i++) x += cellXml(r[i], numeric[i]);
-    yield `${x}</row>`;
+
+/**
+ * A one-sheet workbook written as the rows arrive: each block is turned into
+ * sheet XML and encoded at once, so a large download never holds every row
+ * (or one huge string) in memory. Column widths come from the first rows.
+ */
+export class XlsxWriter {
+  private sheet = new EntryWriter('xl/worksheets/sheet1.xml');
+  private started = false;
+  private count = 0;
+  private readonly name: string;
+  constructor(
+    sheetName: string,
+    private readonly header: readonly string[],
+    private readonly numeric: readonly boolean[],
+  ) {
+    // Sheet names: 31 characters, none of []:*?/\
+    this.name = sheetName.replace(/[[\]:*?/\\]/g, '_').slice(0, 31) || 'Sheet1';
   }
-  yield '</sheetData></worksheet>';
+
+  private start(sample: readonly Cell[][]): void {
+    this.started = true;
+    const { header } = this;
+    const widths = header.map((h, i) => Math.min(60, Math.max(8, h.length + 2, ...sample.slice(0, 200).map((r) => String(r[i] ?? '').length + 1))));
+    // No <dimension>: it is optional, and the row count is known only at the end.
+    this.sheet.write('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n');
+    this.sheet.write('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">');
+    this.sheet.write('<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>');
+    this.sheet.write(`<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`);
+    this.sheet.write('<sheetData>');
+    this.sheet.write(`<row>${header.map((h) => cellXml(h, false, 1)).join('')}</row>`);
+  }
+
+  /** Adds rows below those added before. */
+  add(rows: readonly Cell[][]): void {
+    if (!this.started) this.start(rows);
+    if (this.count + rows.length + 1 > XLSX_MAX_ROWS) throw new Error(`Excel holds at most ${(XLSX_MAX_ROWS - 1).toLocaleString()} rows below the header.`);
+    this.count += rows.length;
+    const { header, numeric } = this;
+    for (const r of rows) {
+      let x = '<row>';
+      for (let i = 0; i < header.length; i++) x += cellXml(r[i], numeric[i]);
+      this.sheet.write(`${x}</row>`);
+    }
+  }
+
+  /** The workbook file. */
+  finish(): Blob {
+    if (!this.started) this.start([]);
+    this.sheet.write('</sheetData></worksheet>');
+    const name = this.name;
+    const files: Entry[] = [
+      entry('[Content_Types].xml', [
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
+        '<Default Extension="xml" ContentType="application/xml"/>',
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>',
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>',
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>',
+        '</Types>',
+      ]),
+      entry('_rels/.rels', [
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">',
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>',
+        '</Relationships>',
+      ]),
+      entry('xl/workbook.xml', [
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">',
+        `<sheets><sheet name="${xmlText(name)}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      ]),
+      entry('xl/_rels/workbook.xml.rels', [
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">',
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>',
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>',
+        '</Relationships>',
+      ]),
+      entry('xl/styles.xml', [
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+        '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>',
+        '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>',
+        '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>',
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>',
+        '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>',
+        '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>',
+        '</styleSheet>',
+      ]),
+    ];
+    files.push(this.sheet.done());
+    return zip(files);
+  }
 }
 
 /** A one-sheet workbook of the rows. `numeric[i]` marks number columns. */
 export function buildXlsx(sheetName: string, header: readonly string[], rows: readonly Cell[][], numeric: readonly boolean[]): Blob {
   if (rows.length + 1 > XLSX_MAX_ROWS) throw new Error(`Excel holds at most ${(XLSX_MAX_ROWS - 1).toLocaleString()} rows below the header.`);
-  // Sheet names: 31 characters, none of []:*?/\
-  const name = sheetName.replace(/[[\]:*?/\\]/g, '_').slice(0, 31) || 'Sheet1';
-  const sample = rows.slice(0, 200);
-  const widths = header.map((h, i) =>
-    Math.min(60, Math.max(8, h.length + 2, ...sample.map((r) => String(r[i] ?? '').length + 1))),
-  );
-  const files: Entry[] = [
-    entry('[Content_Types].xml', [
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
-      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
-      '<Default Extension="xml" ContentType="application/xml"/>',
-      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>',
-      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>',
-      '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>',
-      '</Types>',
-    ]),
-    entry('_rels/.rels', [
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">',
-      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>',
-      '</Relationships>',
-    ]),
-    entry('xl/workbook.xml', [
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">',
-      `<sheets><sheet name="${xmlText(name)}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
-    ]),
-    entry('xl/_rels/workbook.xml.rels', [
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">',
-      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>',
-      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>',
-      '</Relationships>',
-    ]),
-    entry('xl/styles.xml', [
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
-      '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>',
-      '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>',
-      '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>',
-      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>',
-      '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>',
-      '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>',
-      '</styleSheet>',
-    ]),
-    entry('xl/worksheets/sheet1.xml', sheetXml(header, rows, numeric, widths)),
-  ];
-  return zip(files);
+  const w = new XlsxWriter(sheetName, header, numeric);
+  w.add(rows);
+  return w.finish();
 }

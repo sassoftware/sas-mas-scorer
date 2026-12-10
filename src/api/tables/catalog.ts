@@ -23,6 +23,7 @@
  */
 
 import { sasViyaClient } from '../client';
+import { fetchAllPaginated } from '../paginate';
 import type { TableRef } from '../../utils/tables/tableKey';
 import { registerViewCache } from '../../utils/viewCaches';
 import type { GlossaryTerm } from './glossary';
@@ -71,12 +72,17 @@ async function instances(filter: string, limit = 1000): Promise<CatalogInstance[
   return (r.data?.items ?? []) as CatalogInstance[];
 }
 
-async function relationships(filter: string, limit = 1000): Promise<Relationship[]> {
-  const r = await sasViyaClient.get('/catalog/instances', {
-    params: { filter, limit },
-    headers: { Accept: 'application/vnd.sas.collection+json', 'Accept-Item': REL_TYPE },
-  });
-  return (r.data?.items ?? []) as Relationship[];
+/**
+ * Relationships that match the filter: all of them, a thousand a page (a
+ * table can have more columns than one page holds), or the first `limit`.
+ */
+async function relationships(filter: string, limit?: number): Promise<Relationship[]> {
+  const headers = { Accept: 'application/vnd.sas.collection+json', 'Accept-Item': REL_TYPE };
+  if (limit !== undefined) {
+    const r = await sasViyaClient.get('/catalog/instances', { params: { filter, limit }, headers });
+    return (r.data?.items ?? []) as Relationship[];
+  }
+  return fetchAllPaginated<Relationship>('/catalog/instances', { params: { filter }, headers, pageSize: 1000, maxPages: 100 });
 }
 
 /** in(field, ids) filters, a hundred ids at a time, a few requests at once. */

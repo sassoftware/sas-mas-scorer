@@ -11,13 +11,13 @@
  */
 
 import React, { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { columnDetail, num, str, type Attrs, type ColumnDetail } from '../../../api/tables/profile';
+import { columnDetail, num, str, topValues, type Attrs, type ColumnDetail, type TopValues } from '../../../api/tables/profile';
 import type { Cell } from '../../../utils/tables/clipboard';
 import { CompletenessBar, PrivacyBadge } from '../catalogBits';
 import { formatStat } from '../format';
 import { Bars, MiniBox, Sparkline } from '../profileCharts';
 import type { ProfileCtx } from './context';
-import { ClassChip, ColumnGov, Delta, ImportantBadge, Section, Since, StatusBadge, Was } from './bits';
+import { ClassChip, ColumnGov, Delta, ImportantBadge, MoreMarker, Section, Since, StatusBadge, Was, useSteps } from './bits';
 import {
   applies, boxStats, colOf, columnChanges, columnId, dateKind, hasIssues, importantColumns, inUseClass, namesOf, privacyGroup, shortDate, shownPrivacy,
   typeText, valueText, versionName, type ColumnStatus,
@@ -140,6 +140,22 @@ export function useColumnDetail(id: string | undefined, latest: string, enabled 
   return { detail, error };
 }
 
+/** A column's most frequent values (read with the other cards' columns), when `enabled`; undefined while reading, 'failed' when the read failed. */
+function useTopValues(id: string | undefined, latest: string, enabled: boolean): TopValues | null | undefined | 'failed' {
+  const [top, setTop] = useState<TopValues | null | undefined | 'failed'>(undefined);
+  useEffect(() => {
+    if (!id || !enabled) return;
+    let active = true;
+    topValues(id, latest)
+      .then((t) => active && setTop(t))
+      .catch(() => active && setTop('failed'));
+    return () => {
+      active = false;
+    };
+  }, [id, latest, enabled]);
+  return top;
+}
+
 export const valueLabel = (v: string | number | null, col?: Attrs) =>
   v === null || v === '' ? <em className="tprof-missing">(missing)</em> : typeof v === 'number' ? valueText('mode', v, col) : String(v);
 
@@ -205,7 +221,7 @@ const ColumnCard = React.memo(function ColumnCard({ ctx, name }: { ctx: ProfileC
   const rows = num(src.table.rowCount);
   const box = boxStats(a);
   const useBox = !!box && (str(a.bestChartType) === 'box' || !!dateKind(a)) && str(a.statisticalScale) !== 'binary';
-  const { detail } = useColumnDetail(columnId(cat, name), str(latest.analysedAt), seen && !gone && !useBox);
+  const topList = useTopValues(columnId(cat, name), str(latest.analysedAt), seen && !gone && !useBox);
   const status = columnStatus(ctx, name);
   const label = cat.columnLabel(name);
   const sincePrev = (k: string) =>
@@ -213,7 +229,7 @@ const ColumnCard = React.memo(function ColumnCard({ ctx, name }: { ctx: ProfileC
   const isNewSince = !before && previous && now && !colOf(previous, name);
   const trend = ctx.chrono.map((x) => num(colOf(x, name)?.completenessPercent));
   const fmt = (v: number) => valueText('min', v, a);
-  const top = detail?.top[0];
+  const top = topList && topList !== 'failed' ? topList : undefined;
 
   return (
     <article ref={ref} className={`tprof-ccard${gone ? ' tprof-ccard--gone' : ''}`} aria-labelledby={`tprof-cc-${name}`}>
@@ -256,7 +272,7 @@ const ColumnCard = React.memo(function ColumnCard({ ctx, name }: { ctx: ProfileC
               items={top.values.slice(0, 3).map((v, i) => ({ key: String(i), label: valueLabel(v.value, a), value: v.count, text: formatStat(v.count), tip: <>{valueLabel(v.value, a)}: {formatStat(v.count)} rows</> }))}
             />
           ) : (
-            <p className="tprof-note">{detail ? 'No value list recorded.' : seen ? 'Reading…' : ' '}</p>
+            <p className="tprof-note">{topList === null ? 'No value list recorded.' : topList === 'failed' ? 'The value list could not be read.' : seen ? 'Reading…' : ' '}</p>
           )}
         </div>
       )}
@@ -293,6 +309,7 @@ const formatStatDate = (iso: string) => shortDate(iso);
 
 const ColumnTable: React.FC<{ ctx: ProfileCtx; names: string[]; sortLabel: string }> = ({ ctx, names, sortLabel }) => {
   const { cat, latest, before } = ctx;
+  const [shown, more] = useSteps(names.length, names);
   const imp = importantColumns(latest.table);
   const cell = (k: string, a: Attrs, prev: Attrs | undefined, name: string) => {
     if (!applies(a, k)) return <span className="tstats__muted">n/a</span>;
@@ -336,7 +353,7 @@ const ColumnTable: React.FC<{ ctx: ProfileCtx; names: string[]; sortLabel: strin
             </tr>
           </thead>
           <tbody>
-            {names.map((n) => {
+            {names.slice(0, shown).map((n) => {
               const now = colOf(latest, n);
               const a = (now ?? colOf(before, n))!;
               const prev = before && now ? colOf(before, n) : undefined;
@@ -374,8 +391,22 @@ const ColumnTable: React.FC<{ ctx: ProfileCtx; names: string[]; sortLabel: strin
             })}
           </tbody>
         </table>
+        <MoreMarker ref={more} shown={shown} total={names.length} what="columns" />
       </div>
       <p className="tprof-note">n/a = not measured for this column type.{before && ctx.compare ? ` Arrows show the change since ${versionName(ctx.compare, ctx.current)}.` : ''}</p>
+    </>
+  );
+};
+
+/** The cards, drawn in steps as the list is scrolled. */
+const ColumnCards: React.FC<{ ctx: ProfileCtx; names: string[] }> = ({ ctx, names }) => {
+  const [shown, more] = useSteps(names.length, names);
+  return (
+    <>
+      <div className="tprof-cards">
+        {names.slice(0, shown).map((n) => <ColumnCard key={n} ctx={ctx} name={n} />)}
+      </div>
+      <MoreMarker ref={more} shown={shown} total={names.length} what="columns" />
     </>
   );
 };
@@ -456,9 +487,7 @@ export const ColumnsSection: React.FC<{ ctx: ProfileCtx; state: ListState; onSta
             <button type="button" className="tables-link" onClick={() => set({ find: '', filter: 'all' })}>Clear find and filter</button>
           </p>
         ) : s.view === 'cards' ? (
-          <div className="tprof-cards">
-            {names.map((n) => <ColumnCard key={n} ctx={ctx} name={n} />)}
-          </div>
+          <ColumnCards ctx={ctx} names={names} />
         ) : (
           <ColumnTable ctx={ctx} names={names} sortLabel={sortLabel} />
         )}

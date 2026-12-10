@@ -20,6 +20,7 @@ import {
 } from '../../api/tables/casViewer';
 import { searchTables, type FoundTable } from '../../api/tables/catalog';
 import { favorites, onListsChange, recent, type ListedTable } from './tableLists';
+import { isLoadedHere, onLoadedHere } from './loadedHere';
 import { registerViewCache } from '../../utils/viewCaches';
 import {
   libraryEngine, listComputeTables, listLibraries, type SessionStatus,
@@ -47,6 +48,8 @@ interface TreeNode {
   description?: string;
   /** Tables: loaded in CAS (always true for Compute). */
   loaded?: boolean;
+  /** Tables: loaded into this page's own CAS session only. */
+  here?: boolean;
   view?: boolean;
   /** A short second label (the library of a listed table). */
   hint?: string;
@@ -126,6 +129,8 @@ interface TreeRowProps {
   memory: boolean;
   hint?: string;
   notLoaded: boolean;
+  /** Loaded into this page's own CAS session only. */
+  here: boolean;
   opening: boolean;
   count: number | null;
   isOpen: boolean;
@@ -174,6 +179,7 @@ const TreeRow = React.memo(function TreeRow(p: TreeRowProps) {
       {p.memory && <span className="sr-only">, loaded</span>}
       {p.hint && <span className="tables-tree__hint">{p.hint}</span>}
       {p.notLoaded && <span className="tables-tree__hint">not loaded</span>}
+      {p.here && <span className="tables-tree__hint">loaded here</span>}
       {p.opening && <span className="tables-tree__hint">opening…</span>}
       {p.count !== null && <span className="tables-tree__count">{p.count.toLocaleString()}</span>}
       {p.sessionHint && <span className="tables-tree__hint">{p.sessionHint}</span>}
@@ -199,6 +205,27 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen, onLibr
   const [opening, setOpening] = useState<string | null>(null);
 
   useEffect(() => onListsChange(() => setLists({ fav: favorites(), recent: recent() })), []);
+
+  // A table loaded into this page's CAS session shows as loaded where it is
+  // listed, until the session ends.
+  useEffect(
+    () =>
+      onLoadedHere(() => {
+        let changed = false;
+        for (const n of nodes.current.values()) {
+          if (n.kind !== 'table' || !n.ref) continue;
+          const here = isLoadedHere(n.ref);
+          // Loaded here now, or no longer (the session ended).
+          if (here ? n.loaded : !n.here) continue;
+          n.loaded = here;
+          n.here = here;
+          if (n.meta) n.meta = { ...n.meta, loaded: here };
+          changed = true;
+        }
+        if (changed) bump();
+      }),
+    [bump],
+  );
 
   // Keep what is listed for the next visit.
   useEffect(() => {
@@ -335,13 +362,15 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen, onLibr
       } else if (node.kind === 'caslib') {
         const server = nodes.current.get(node.parent!)!.label;
         const page = await listCasTables(server, node.label, start, BLOCK);
-        ids = page.items.map((t) =>
-          put({
-            id: `${id}/${t.name}`, kind: 'table', label: t.name, parent: id, level: 3, loaded: t.loaded,
-            ref: { provider: 'cas', server, caslib: node.label, name: t.name },
-            meta: { loaded: t.loaded, sourceType: node.sourceType, sourceTableName: t.sourceTableName, size: t.size, rowCount: t.rowCount },
-          }),
-        );
+        ids = page.items.map((t) => {
+          const ref: TableRef = { provider: 'cas', server, caslib: node.label, name: t.name };
+          const here = !t.loaded && isLoadedHere(ref);
+          const loaded = t.loaded || here;
+          return put({
+            id: `${id}/${t.name}`, kind: 'table', label: t.name, parent: id, level: 3, loaded, here, ref,
+            meta: { loaded, sourceType: node.sourceType, sourceTableName: t.sourceTableName, size: t.size, rowCount: t.rowCount },
+          });
+        });
         total = page.total;
       } else if (node.kind === 'context') {
         const libs = await listLibraries();
@@ -483,7 +512,7 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen, onLibr
             bump();
             return;
           }
-          onOpen(ref, { ...meta, loaded: e.loaded, sourceTableName: e.sourceTableName, size: e.size, rowCount: e.rowCount });
+          onOpen(ref, { ...meta, loaded: e.loaded || isLoadedHere(ref), sourceTableName: e.sourceTableName, size: e.size, rowCount: e.rowCount });
         })
         .catch(() => onOpen(ref, meta))
         .finally(() => setOpening(null));
@@ -669,7 +698,7 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen, onLibr
                 level={n.level}
                 label={n.label}
                 title={
-                  (n.description || (n.kind === 'table' && !n.loaded ? `${n.label} (not loaded)` : memory ? `${n.label} (loaded in CAS memory)` : n.label)) +
+                  (n.description || (n.kind === 'table' && !n.loaded ? `${n.label} (not loaded)` : n.here ? `${n.label} (loaded into this page's own CAS session; others still see it as not loaded)` : memory ? `${n.label} (loaded in CAS memory)` : n.label)) +
                   (n.kind === 'caslib' || n.kind === 'library' ? '\nRight-click (or Shift+F10) for the library summary.' : '')
                 }
                 sourceType={n.sourceType}
@@ -678,6 +707,7 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen, onLibr
                 memory={memory}
                 hint={n.hint}
                 notLoaded={n.kind === 'table' && !n.loaded && !n.parent?.startsWith('group:')}
+                here={!!n.here && !n.parent?.startsWith('group:')}
                 opening={opening === n.id}
                 count={n.kind !== 'table' && b?.total !== null && b?.total !== undefined ? b.total : null}
                 isOpen={expanded.has(n.id)}

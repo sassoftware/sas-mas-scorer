@@ -18,6 +18,10 @@ import { formatBytes } from './format';
 import { InMemoryBolt, ProviderBadge, SourceTypeIcon } from './tableIcons';
 import { CodeModal } from './CodeModal';
 import type { TableMeta } from './SourceTree';
+import { isLoadedHere, onLoadedHere } from './loadedHere';
+
+/** A listed table; `here` when it is loaded into this page's own CAS session only. */
+type Row = LibraryTable & { here?: boolean };
 
 const cache = new Map<string, LibrarySummary>();
 registerViewCache('tablesLibraries', () => cache.clear());
@@ -65,12 +69,22 @@ export const LibraryView: React.FC<Props> = ({ library, onOpenTable }) => {
   }, [library, key, fresh]);
 
   const isCas = library.provider === 'cas';
+  // Tables loaded into this page's own CAS session count as loaded here.
+  const [hereVersion, setHereVersion] = useState(0);
+  useEffect(() => onLoadedHere(() => setHereVersion((n) => n + 1)), []);
+  const tables = useMemo<Row[]>(() => {
+    const t: Row[] = summary?.tables ?? [];
+    if (!isCas) return t;
+    return t.map((x) => (!x.loaded && isLoadedHere(tableIn(library, x.name)) ? { ...x, loaded: true, here: true } : x));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [summary, isCas, library, hereVersion]);
   const totals = useMemo(() => {
-    const t = summary?.tables ?? [];
+    const t = tables;
     const sum = (f: (x: LibraryTable) => number | undefined) => t.reduce((n, x) => n + (f(x) ?? 0), 0);
     const last = t.reduce<Date | undefined>((m, x) => (x.modified && (!m || x.modified > m) ? x.modified : m), undefined);
     return {
       tables: t.length + (summary?.more ?? 0),
+      here: t.filter((x) => x.here).length,
       loaded: t.filter((x) => x.loaded).length,
       views: t.filter((x) => x.memtype === 'VIEW').length,
       rows: sum((x) => x.rows),
@@ -79,11 +93,11 @@ export const LibraryView: React.FC<Props> = ({ library, onOpenTable }) => {
       sizeKnown: t.some((x) => x.size !== undefined),
       last,
     };
-  }, [summary]);
+  }, [summary, tables]);
 
   const list = useMemo(() => {
     const needle = find.trim().toUpperCase();
-    const t = (summary?.tables ?? []).filter((x) => !needle || x.name.toUpperCase().includes(needle) || x.label?.toUpperCase().includes(needle));
+    const t = tables.filter((x) => !needle || x.name.toUpperCase().includes(needle) || x.label?.toUpperCase().includes(needle));
     const val = (x: LibraryTable): number | string => {
       switch (sort.col) {
         case 'name': return x.name.toUpperCase();
@@ -99,7 +113,7 @@ export const LibraryView: React.FC<Props> = ({ library, onOpenTable }) => {
       const c = typeof va === 'string' ? va.localeCompare(vb as string) : va - (vb as number);
       return sort.desc ? -c : c;
     });
-  }, [summary, find, sort]);
+  }, [tables, find, sort]);
 
   useEffect(() => setShown(STEP), [find, sort, summary]);
 
@@ -181,7 +195,7 @@ export const LibraryView: React.FC<Props> = ({ library, onOpenTable }) => {
                 <dt>{totals.tables === 1 ? 'Table' : 'Tables'}</dt>
                 <dd>
                   {totals.tables.toLocaleString()}
-                  {isCas && <span className="tlib__stat-sub"><InMemoryBolt /> {totals.loaded.toLocaleString()} loaded</span>}
+                  {isCas && <span className="tlib__stat-sub"><InMemoryBolt /> {totals.loaded.toLocaleString()} loaded{totals.here ? `, ${totals.here.toLocaleString()} of them here` : ''}</span>}
                   {!isCas && totals.views > 0 && <span className="tlib__stat-sub">{totals.views.toLocaleString()} views</span>}
                 </dd>
               </div>
@@ -278,13 +292,14 @@ export const LibraryView: React.FC<Props> = ({ library, onOpenTable }) => {
                             type="button"
                             className={`tlib__open${memory ? ' tlib__open--memory' : ''}`}
                             onClick={() => open(t)}
-                            title={`Open ${t.name}${memory ? ' (loaded in CAS memory)' : isCas ? ' (not loaded)' : ''}`}
+                            title={`Open ${t.name}${t.here ? " (loaded into this page's own CAS session; others still see it as not loaded)" : memory ? ' (loaded in CAS memory)' : isCas ? ' (not loaded)' : ''}`}
                           >
                             <span className="tlib__bolt">{memory && <InMemoryBolt size={12} />}</span>
                             {t.name}
                             {memory && <span className="sr-only">, loaded</span>}
                           </button>
                           {isCas && !t.loaded && <span className="tlib__hint">not loaded</span>}
+                          {t.here && <span className="tlib__hint">loaded here</span>}
                           {t.memtype === 'VIEW' && <span className="tlib__hint">view</span>}
                         </th>
                         <td className="tlib__num">{t.rows !== undefined ? t.rows.toLocaleString() : dash}</td>

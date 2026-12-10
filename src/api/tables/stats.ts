@@ -10,8 +10,8 @@
 
 import type { TableRef } from '../../utils/tables/tableKey';
 import { sasName, sasString, type GridColumn } from '../../utils/tables/where';
-import { casAction } from './casViewer';
-import { computeTableInfo, runCode, readRows } from './computeViewer';
+import { casAction as casActionNow } from './casViewer';
+import { computeTableInfo, runCodeAndRead } from './computeViewer';
 
 export interface ColumnStats {
   column: string;
@@ -67,6 +67,10 @@ const pick = (t: CasTable | undefined, row: unknown[] | undefined, name: string)
   return i >= 0 && row ? row[i] : undefined;
 };
 const num = (v: unknown): number | undefined => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? undefined : Number(v));
+
+/** Statistics, the profile and details wait behind the grid's reads in the session. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const casAction = (server: string, name: string, params: Record<string, unknown>): Promise<any> => casActionNow(server, name, params, { low: true });
 
 const casTableJson = (t: { caslib: string; name: string }, where: string) =>
   JSON.stringify({ caslib: t.caslib, name: t.name, ...(where ? { where } : {}) });
@@ -180,9 +184,11 @@ async function computeColumnStats(t: Extract<TableRef, { provider: 'compute' }>,
     );
   }
   const code = lines.join('\n');
-  await runCode(code);
-  const [nRow] = await readRows('WORK', '_MSTN', 0, 1, false);
-  const top = await readRows('WORK', '_MSTF', 0, TOP, true);
+  const [[nRow], top, [s] = []] = await runCodeAndRead(code, [
+    { lib: 'WORK', table: '_MSTN', start: 0, limit: 1, format: false },
+    { lib: 'WORK', table: '_MSTF', start: 0, limit: TOP, format: true },
+    ...(c.kind === 'num' ? [{ lib: 'WORK', table: '_MSTS', start: 0, limit: 1, format: false }] : []),
+  ]);
   const n = Number(nRow?.[0] ?? 0);
   const nmiss = Number(nRow?.[1] ?? 0);
   const out: ColumnStats = {
@@ -191,7 +197,6 @@ async function computeColumnStats(t: Extract<TableRef, { provider: 'compute' }>,
   };
   out.otherCount = Math.max(0, n - out.top.reduce((s, x) => s + x.count, 0));
   if (c.kind === 'num') {
-    const [s] = await readRows('WORK', '_MSTS', 0, 1, false);
     // _TYPE_, _FREQ_, n, nmiss, min, max, mean, std, p1...p99
     const v = (i: number) => num(s?.[i]);
     out.min = v(4);
@@ -217,8 +222,7 @@ async function computeProfile(t: Extract<TableRef, { provider: 'compute' }>, col
     `  create table work._MSTP as select ${parts.join(', ')} from ${src(t)}${where ? ` where ${where}` : ''};`,
     'quit;',
   ].join('\n');
-  await runCode(code);
-  const [row] = await readRows('WORK', '_MSTP', 0, 1, false);
+  const [[row]] = await runCodeAndRead(code, [{ lib: 'WORK', table: '_MSTP', start: 0, limit: 1, format: false }]);
   let k = 1;
   const cols: ColumnProfile[] = used.map((c) => {
     const p: ColumnProfile = { column: c.name, kind: c.kind, nmiss: Number(row?.[k] ?? 0), distinct: Number(row?.[k + 1] ?? 0) };

@@ -20,17 +20,33 @@ import { formatStat } from './format';
 
 const PRIVACY_MARK: Record<string, string> = { private: '🔒', sensitive: '⚠', candidate: '◎' };
 
-/** A column's information privacy suggestion, as an icon and a word. "none"/"notSensitive" show nothing unless `showNone`. */
-export const PrivacyBadge: React.FC<{ value?: string; showNone?: boolean; compact?: boolean }> = ({ value, showNone, compact }) => {
+/** A privacy suggestion as its badge shows it: "⚠ Sensitive". */
+export const privacyText = (v: string): string => `${PRIVACY_MARK[v] ?? '•'} ${privacyLabel(v)}`;
+
+/** What the privacy marks stand for, for a legend or a tooltip. */
+export const PRIVACY_LEGEND = `${PRIVACY_MARK.private} private, ${PRIVACY_MARK.sensitive} sensitive, ${PRIVACY_MARK.candidate} candidate`;
+
+/**
+ * A column's information privacy suggestion, as an icon and a word; `iconOnly`
+ * (where space is tight, as under a grid header) keeps the word in the
+ * tooltip and for screen readers. "none"/"notSensitive" show nothing unless `showNone`.
+ */
+export const PrivacyBadge: React.FC<{ value?: string; showNone?: boolean; compact?: boolean; iconOnly?: boolean }> = ({ value, showNone, compact, iconOnly }) => {
   const v = (value ?? '').trim();
   const quiet = !v || v === 'none' || v === 'notSensitive';
   if (quiet && !showNone) return null;
   const label = quiet ? 'Not private' : privacyLabel(v);
+  const tip = `Information privacy suggestion: ${label}. The catalog suggests it from the column's classification (worked out from a sample of rows, 500 by default).`;
+  if (iconOnly && !quiet) {
+    return (
+      <span className={`tcat-privacy tcat-privacy--icon tcat-privacy--${v.replace(/[^a-z]/gi, '').toLowerCase()}`} title={tip}>
+        <span aria-hidden="true">{PRIVACY_MARK[v] ?? '•'}</span>
+        <span className="sr-only">Privacy: {label}</span>
+      </span>
+    );
+  }
   return (
-    <span
-      className={`tcat-privacy tcat-privacy--${quiet ? 'none' : v.replace(/[^a-z]/gi, '').toLowerCase()}`}
-      title={`Information privacy suggestion: ${label}. The catalog suggests it from the column's classification (worked out from a sample of rows, 500 by default).`}
-    >
+    <span className={`tcat-privacy tcat-privacy--${quiet ? 'none' : v.replace(/[^a-z]/gi, '').toLowerCase()}`} title={tip}>
       {!quiet && <span aria-hidden="true">{PRIVACY_MARK[v] ?? '•'} </span>}
       {compact ? <span className="sr-only">Privacy: </span> : null}
       {label}
@@ -53,7 +69,7 @@ export const ClassificationChip: React.FC<{ link?: ClassificationLink; fallbackI
   return (
     <span className={`tcat-class${link?.userAssigned ? ' tcat-class--user' : ''}`} title={tip}>
       {link?.userAssigned && <span aria-hidden="true">✎ </span>}
-      {label}
+      <span className="tcat-class__text">{label}</span>
       {link?.userAssigned && <span className="sr-only"> (set by a user)</span>}
     </span>
   );

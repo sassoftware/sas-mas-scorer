@@ -19,8 +19,8 @@ import type { TableRef } from '../../utils/tables/tableKey';
 import { tablePath } from '../../utils/tables/tableKey';
 import { andWhere, searchTerm, type GridColumn, type SortKey } from '../../utils/tables/where';
 import { EMPTY_FILTER, itemText, whereOf, type FilterDraft, type FilterState } from '../../utils/tables/filterModel';
-import { toCsv } from '../../utils/tables/clipboard';
-import { saveBlobFile, saveTextFile } from '../../utils/download';
+import { csvLines } from '../../utils/tables/clipboard';
+import { saveBlobFile, saveTextBlob } from '../../utils/download';
 import { formatBytes } from './format';
 import { ProviderBadge, SourceTypeIcon } from './tableIcons';
 import { TableGrid, type CopyFormat } from './TableGrid';
@@ -32,9 +32,12 @@ import { governanceOf } from './governanceCache';
 import type { Governance } from '../../api/tables/catalog';
 import { num, str } from '../../api/tables/profile';
 import { useCatalogProfile } from './useCatalogProfile';
+import { useAnalysisRun } from './useAnalysisRun';
+import { isLoadedHere, markLoadedHere } from './loadedHere';
 import { FilterBuilder } from './FilterBuilder';
 import { shownPrivacy } from './profile/model';
-import { ClassificationChip, CompletenessBar, GovernanceLink, PrivacyBadge } from './catalogBits';
+import { ClassificationChip, CompletenessBar, GovernanceLink, PRIVACY_LEGEND, PrivacyBadge, privacyText } from './catalogBits';
+import { textWidth } from '../../utils/tables/textWidth';
 
 type ViewTab = 'data' | 'columns' | 'profile' | 'details' | 'governance';
 const VIEW_TABS: Array<{ id: ViewTab; label: string }> = [
@@ -65,6 +68,14 @@ const ColumnStatsPanel = lazy(() => import('./ColumnStatsPanel').then((m) => ({ 
 const loadingTab = <Loading message="Loading…" />;
 
 const DOWNLOAD_CHUNK = 2000;
+/** The privacy mark in the profile strip, with its gap. */
+const STRIP_MARK_W = 22;
+/** Widest a column is made for its classification; longer ones end in "…" (the tooltip has it in full). */
+const STRIP_MAX_W = 220;
+/** The privacy badge in words, in the strip, with a few pixels spare (an emoji mark can draw wider than measured). */
+const privacyW = (v: string) => textWidth(privacyText(v), 10) + 18;
+/** The narrowest completeness bar, with its percentage. */
+const barMin = () => 20 + 4 + textWidth('100%', 10);
 /** Byte order mark, so Excel reads the CSV as UTF-8. */
 const BOM = String.fromCharCode(0xfeff);
 const DOWNLOAD_CAPS = [10_000, 100_000, 1_000_000];
@@ -96,7 +107,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
     setAllRows(null);
     setVersion((v) => v + 1);
   };
-  const [loaded, setLoaded] = useState(meta.loaded);
+  const [loaded, setLoaded] = useState(() => meta.loaded || isLoadedHere(table));
   const [columns, setColumns] = useState<GridColumn[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<FilterState>(EMPTY_FILTER);
@@ -169,6 +180,8 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
     setGovRead((n) => n + 1);
     reloadCatalog();
   }, [reloadCatalog]);
+  // A new catalog analysis, shared by the Profile and Governance tabs.
+  const analysis = useAnalysisRun(table, govChanged);
   const openStatsFromColumns = useCallback((c: GridColumn) => {
     setStatsCol(c);
     openTab('data');
@@ -251,20 +264,45 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
   );
 
   /** The profile strip of a column: completeness, classification and privacy from the catalog; nothing without a profile. */
+  // Line one: completeness, then the privacy badge: in words when the column
+  // has room for them, else its icon alone (one size), so it is never cut
+  // short. Line two: the classification, which the column is made wide
+  // enough for (within limits; past them it ends in "…").
   const stripFor = useCallback((c: GridColumn, width: number): React.ReactNode => {
     const at = catalog.latest;
     const x = at?.columns.get(c.name.toUpperCase())?.attributes;
     if (!at || !x) return null;
     const cls = catalog.classification(c.name);
+    const privacy = shownPrivacy(catalog, c.name, x);
+    const marked = !!privacy && privacy !== 'none' && privacy !== 'notSensitive';
+    const words = marked && width - 18 >= barMin() + 4 + privacyW(privacy);
+    const badge = !marked ? 0 : words ? privacyW(privacy) + 4 : STRIP_MARK_W;
     return (
       <>
-        <CompletenessBar rows={num(at.table.rowCount)} missing={num(x.missingCount)} blank={num(x.blankValueCount)} percent={num(x.completenessPercent)} width={Math.max(24, width - 64)} />
+        <span className="tgrid__strip-row">
+          <CompletenessBar
+            rows={num(at.table.rowCount)} missing={num(x.missingCount)} blank={num(x.blankValueCount)} percent={num(x.completenessPercent)}
+            width={Math.max(20, width - 64 - badge)}
+          />
+          {marked && <PrivacyBadge value={privacy} iconOnly={!words} />}
+        </span>
         <span className="tgrid__strip-row">
           <ClassificationChip link={cls} fallbackId={cls ? undefined : str(x.semanticTypeId) || undefined} />
-          <PrivacyBadge value={shownPrivacy(catalog, c.name, x)} compact />
         </span>
       </>
     );
+  }, [catalog]);
+  /** How wide a column's strip wants to be: its classification in full, or the completeness bar and the privacy badge in words. */
+  const stripWidthFor = useCallback((c: GridColumn): number => {
+    const x = catalog.latest?.columns.get(c.name.toUpperCase())?.attributes;
+    if (!x) return 0;
+    const cls = catalog.classification(c.name);
+    const label = cls?.label ?? str(x.semanticTypeId);
+    const chip = label ? textWidth(`${cls?.userAssigned ? '✎ ' : ''}${label}`, 10) + 12 : 0;
+    const privacy = shownPrivacy(catalog, c.name, x);
+    const marked = !!privacy && privacy !== 'none' && privacy !== 'notSensitive';
+    const bar = barMin() + (marked ? 4 + privacyW(privacy) : 0);
+    return Math.min(STRIP_MAX_W, Math.max(chip, bar) + 18);
   }, [catalog]);
 
   /** The grid's callbacks, kept the same between renders so the grid is not drawn again. */
@@ -297,6 +335,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
       await casLoadForViewer(table.server, table.caslib, table.name, meta.sourceTableName);
       forgetTable(table);
       setLoaded(true);
+      markLoadedHere(table);
       onLoaded?.();
       setStatus(`${table.name} is loaded into this page's CAS session.`);
     } catch (e) {
@@ -311,27 +350,31 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
     const want = Math.min(cap, total ?? cap, format === 'xlsx' ? XLSX_ROWS : Infinity);
     stopDownload.current = false;
     setDownload({ cap, format, done: 0, total: want, running: true });
-    const rows: string[][] = [];
+    // Each block is written into the file as it arrives (CSV encoded to bytes,
+    // XLSX as sheet XML), so a large download does not hold every row as text.
+    const header = columns.map((c) => (showLabels && c.label ? c.label : c.name));
+    const file = `${table.name}.${format}`;
+    let done = 0;
     try {
+      const xlsx = format === 'xlsx' ? new (await import('../../utils/tables/xlsx')).XlsxWriter(table.name, header, columns.map((c) => c.kind === 'num')) : null;
+      const enc = new TextEncoder();
+      const parts: BlobPart[] = xlsx ? [] : [enc.encode(`${BOM}${csvLines([header])}`)];
       for (let start = 0; start < want; start += DOWNLOAD_CHUNK) {
         if (stopDownload.current) break;
         const block = await reader.rows(query, start, Math.min(DOWNLOAD_CHUNK, want - start), columns);
-        rows.push(...block);
-        setDownload((d) => d && { ...d, done: rows.length });
+        if (xlsx) xlsx.add(block);
+        else if (block.length) parts.push(enc.encode(`\r\n${csvLines(block)}`));
+        done += block.length;
+        setDownload((d) => d && { ...d, done });
         if (block.length === 0) break;
       }
-      const header = columns.map((c) => (showLabels && c.label ? c.label : c.name));
-      let file = `${table.name}.csv`;
-      if (format === 'xlsx') {
-        file = `${table.name}.xlsx`;
-        const { buildXlsx } = await import('../../utils/tables/xlsx');
-        const blob = buildXlsx(table.name, header, rows, columns.map((c) => c.kind === 'num'));
-        if (!saveBlobFile(blob, file)) throw new Error('Downloads are blocked where the app runs here. Download CSV instead; it can be copied.');
+      if (xlsx) {
+        if (!saveBlobFile(xlsx.finish(), file)) throw new Error('Downloads are blocked where the app runs here. Download CSV instead; it can be copied.');
       } else {
-        saveTextFile(`${BOM}${toCsv(header, rows)}`, file, 'text/csv;charset=utf-8');
+        await saveTextBlob(new Blob(parts, { type: 'text/csv;charset=utf-8' }), file);
       }
       setDownload(null);
-      setStatus(`Saved ${rows.length.toLocaleString()} rows as ${file}${stopDownload.current ? ' (stopped early)' : ''}.`);
+      setStatus(`Saved ${done.toLocaleString()} rows as ${file}${stopDownload.current ? ' (stopped early)' : ''}.`);
     } catch (e) {
       setDownload((d) => d && { ...d, running: false, error: (e as Error).message });
     }
@@ -508,7 +551,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
               <input type="checkbox" checked={showLabels} onChange={(e) => setShowLabels(e.target.checked)} />
               Show labels
             </label>
-            <label className="tview__check" title="Completeness, classification and privacy from the catalog profile, under each header">
+            <label className="tview__check" title={`Completeness, privacy (${PRIVACY_LEGEND}) and classification from the catalog profile, under each header. Hover a mark for its details.`}>
               <input type="checkbox" checked={strip} onChange={(e) => toggleStrip(e.target.checked)} />
               Profile strip
             </label>
@@ -547,6 +590,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
             onAddFilter={onAddFilterColumn}
             onOpenProfile={openProfileColumn}
             strip={strip ? stripFor : undefined}
+            stripWidth={strip ? stripWidthFor : undefined}
             highlight={search}
             onStatus={setStatus}
             onSelection={onGridSelection}
@@ -603,6 +647,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
                   focusColumn={profileFocus}
                   onFocusHandled={profileFocusHandled}
                   onOpenGovernance={openGovernanceTab}
+                  analysis={analysis}
                   onChanged={govChanged}
                 />
               </Suspense>
@@ -618,7 +663,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
           {visited.has('governance') && (
             <div role="tabpanel" id={`${gridId}-vp-governance`} aria-labelledby={`${gridId}-vt-governance`} hidden={tab !== 'governance'} className="tview__panel tview__panel--scroll">
               <Suspense fallback={loadingTab}>
-                <GovernancePanel table={table} governance={governance} loadError={govError} catalog={catalog} onChanged={govChanged} onOpenColumn={openProfileColumn} />
+                <GovernancePanel table={table} governance={governance} loadError={govError} catalog={catalog} onChanged={govChanged} analysis={analysis} onOpenColumn={openProfileColumn} />
               </Suspense>
             </div>
           )}

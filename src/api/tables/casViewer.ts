@@ -108,10 +108,49 @@ interface CasResultTable {
 
 interface Session {
   id: Promise<string>;
-  queue: Promise<unknown>;
+  /** An action is running (a session runs one at a time). */
+  busy: boolean;
+  /** Waiting to run: normal work in order, then the low-priority work in order. */
+  waiting: Array<{ low: boolean; start: () => Promise<unknown> }>;
+}
+
+/**
+ * Runs `task` when the session is free. Low-priority work (statistics, the
+ * table profile, details) waits behind the rest, so a grid read asked for
+ * while statistics are queued goes first; what is running is not stopped.
+ */
+function schedule<T>(s: Session, low: boolean, task: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const item = { low, start: () => task().then(resolve, reject) };
+    const at = low ? -1 : s.waiting.findIndex((w) => w.low);
+    if (at < 0) s.waiting.push(item);
+    else s.waiting.splice(at, 0, item);
+    pump(s);
+  });
+}
+
+function pump(s: Session): void {
+  if (s.busy) return;
+  const next = s.waiting.shift();
+  if (!next) return;
+  s.busy = true;
+  void next.start().finally(() => {
+    s.busy = false;
+    pump(s);
+  });
 }
 
 const sessions = new Map<string, Session>();
+const endedListeners = new Set<(server: string | null) => void>();
+
+/** Told when a viewer session is gone (with what it held); null = every server. */
+export function onCasSessionEnded(cb: (server: string | null) => void): () => void {
+  endedListeners.add(cb);
+  return () => {
+    endedListeners.delete(cb);
+  };
+}
+const ended = (server: string | null) => endedListeners.forEach((f) => f(server));
 
 const base = (server: string) => `/casProxy/servers/${encodeURIComponent(server)}/cas`;
 
@@ -127,7 +166,7 @@ async function startSession(server: string): Promise<string> {
 function sessionFor(server: string): Session {
   let s = sessions.get(server);
   if (!s) {
-    s = { id: startSession(server), queue: Promise.resolve() };
+    s = { id: startSession(server), busy: false, waiting: [] };
     s.id.catch(() => sessions.delete(server));
     sessions.set(server, s);
   }
@@ -143,10 +182,16 @@ function errorOf(name: string, data: { log?: string; disposition?: { formattedSt
 
 /**
  * Runs one CAS action in the server's viewer session, after the actions
- * queued before it. Rejects with CAS's own error message.
+ * queued before it (`low`: after the others too). Rejects with CAS's own error message.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function casAction(server: string, name: string, params: Record<string, unknown>, retry = true): Promise<any> {
+export function casAction(
+  server: string,
+  name: string,
+  params: Record<string, unknown>,
+  opts: { low?: boolean; retry?: boolean } = {},
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+): Promise<any> {
+  const { low = false, retry = true } = opts;
   const s = sessionFor(server);
   const run = async () => {
     const id = await s.id;
@@ -157,15 +202,16 @@ export function casAction(server: string, name: string, params: Record<string, u
     } catch (e) {
       const status = (e as ViyaApiError)?.status;
       if (retry && (status === 404 || ENDED.test(String((e as Error)?.message)))) {
-        if (sessions.get(server) === s) sessions.delete(server);
-        return casAction(server, name, params, false);
+        if (sessions.get(server) === s) {
+          sessions.delete(server);
+          ended(server);
+        }
+        return casAction(server, name, params, { low, retry: false });
       }
       throw e;
     }
   };
-  const next = s.queue.then(run, run);
-  s.queue = next.catch(() => undefined);
-  return next;
+  return schedule(s, low, run);
 }
 
 /**
@@ -181,9 +227,7 @@ export function casUpload(server: string, file: string, params: Record<string, u
     });
     if (r.data?.disposition?.severity === 'Error') throw errorOf('table.upload', r.data);
   };
-  const next = s.queue.then(go, go);
-  s.queue = next.catch(() => undefined);
-  return next;
+  return schedule(s, false, go);
 }
 
 /** Ends every viewer session (sign-out, connection switch, page close). */
@@ -192,6 +236,7 @@ export function endCasViewerSessions(): void {
     s.id.then((id) => sasViyaClient.delete(`${base(server)}/sessions/${id}`)).catch(() => undefined);
   }
   sessions.clear();
+  ended(null);
 }
 
 registerViewCache('tablesCasSessions', endCasViewerSessions);

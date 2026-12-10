@@ -35,6 +35,7 @@ import { marked } from './FilterBuilder';
 import { copyCells, toCsv, toMarkdown } from '../../utils/tables/clipboard';
 import { copyText } from '../../utils/apiErrors';
 import { buildDataStep } from '../../utils/tables/dataStep';
+import { textWidth } from '../../utils/tables/textWidth';
 
 export const BLOCK = FIRST_BLOCK;
 const ROW_H = 28;
@@ -81,6 +82,8 @@ interface Props {
   onOpenProfile?: (column: string) => void;
   /** The profile strip under a header; the strip row shows when given. */
   strip?: (c: GridColumn, width: number) => React.ReactNode;
+  /** Width the strip of a column needs (0 without a profile); the column is made that wide, within limits. */
+  stripWidth?: (c: GridColumn) => number;
   /** The row search's text, marked in the text cells. */
   highlight?: string;
   onStatus: (text: string) => void;
@@ -278,14 +281,21 @@ function columnAt(lefts: readonly number[], widths: readonly number[], x: number
   return lo;
 }
 
-const colWidth = (c: GridColumn, showLabel: boolean) => {
-  const head = (showLabel && c.label ? c.label : c.name).length;
-  const body = c.kind === 'num' ? 10 : Math.min(c.length ?? 12, 40);
-  return Math.max(70, Math.min(320, Math.max(head, body) * 8 + 28));
+/** Header space besides the name: padding, the sort mark, the ⋮ menu and the border. */
+const HEAD_EXTRA = 16 + 14 + 22 + 4;
+const MIN_W = 70;
+const MAX_W = 320;
+
+/** A column wide enough for its header (as drawn), its values (estimated from the length) and its profile strip. */
+const colWidth = (c: GridColumn, showLabel: boolean, stripW = 0) => {
+  const head = textWidth(showLabel && c.label ? c.label : c.name, 'sm', 600) + HEAD_EXTRA;
+  const sub = showLabel && c.label && c.label !== c.name ? textWidth(c.name, 'xs') + HEAD_EXTRA : 0;
+  const body = (c.kind === 'num' ? 10 : Math.min(c.length ?? 12, 40)) * 8 + 16;
+  return Math.max(MIN_W, Math.min(MAX_W, Math.max(head, sub, body, stripW)));
 };
 
 const TableGridView: React.FC<Props> = ({
-  gridId, reader, columns, query, total, showLabels, onSort, onFilter, onAddFilter, onOpenProfile, strip, highlight, onStatus, onSelection, copyRequest,
+  gridId, reader, columns, query, total, showLabels, onSort, onFilter, onAddFilter, onOpenProfile, strip, stripWidth, highlight, onStatus, onSelection, copyRequest,
   copyAs = 'cells', dataStep, onColumnStats,
 }) => {
   const headH = HEADER_H + (showLabels && columns.some((c) => c.label && c.label !== c.name) ? SUB_H : 0) + (strip ? STRIP_H : 0);
@@ -299,14 +309,21 @@ const TableGridView: React.FC<Props> = ({
   const [failed, setFailed] = useState<string | null>(null);
   const inflight = useRef(new Set<number>());
   const generation = useRef(0);
-  const [widths, setWidths] = useState<number[]>(() => columns.map((c) => colWidth(c, showLabels)));
+  /** Widths set by dragging, by column name; kept when the others are worked out again. */
+  const dragged = useRef(new Map<string, number>());
+  const fit = useCallback(
+    () => columns.map((c) => dragged.current.get(c.name) ?? colWidth(c, showLabels, stripWidth?.(c) ?? 0)),
+    [columns, showLabels, stripWidth],
+  );
+  const [widths, setWidths] = useState<number[]>(fit);
   const [active, setActive] = useState({ r: 0, c: 0 });
   const [anchor, setAnchor] = useState<{ r: number; c: number } | null>(null);
   /** Ranges added before the current one with Ctrl+click. */
   const [ranges, setRanges] = useState<Selection[]>([]);
   const dragging = useRef(false);
 
-  useEffect(() => setWidths(columns.map((c) => colWidth(c, showLabels))), [columns, showLabels]);
+  // Again when the columns, labels or strip change (the catalog profile arrives after the rows).
+  useEffect(() => setWidths(fit()), [fit]);
 
   // A new query starts over.
   const queryKey = `${query.where}\u0000${JSON.stringify(query.sort)}\u0000${columns.map((c) => c.name).join(',')}`;
@@ -722,7 +739,12 @@ const TableGridView: React.FC<Props> = ({
     e.stopPropagation();
     const x0 = e.clientX;
     const w0 = widths[i];
-    const move = (ev: MouseEvent) => setWidths((ws) => ws.map((w, k) => (k === i ? Math.max(48, w0 + ev.clientX - x0) : w)));
+    const name = columns[i]?.name;
+    const move = (ev: MouseEvent) => {
+      const w = Math.max(48, w0 + ev.clientX - x0);
+      if (name) dragged.current.set(name, w);
+      setWidths((ws) => ws.map((x, k) => (k === i ? w : x)));
+    };
     const up = () => {
       window.removeEventListener('mousemove', move);
       window.removeEventListener('mouseup', up);

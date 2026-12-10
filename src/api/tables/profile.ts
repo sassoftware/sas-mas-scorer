@@ -27,6 +27,7 @@
  */
 
 import { sasViyaClient } from '../client';
+import { fetchAllPaginated } from '../paginate';
 import { registerViewCache } from '../../utils/viewCaches';
 import type { CatalogInstance } from './catalog';
 import { inChunks } from '../../utils/tables/chunks';
@@ -118,12 +119,14 @@ interface Collection {
   attributes?: { analysisTimeStamp?: string; values?: Array<Record<string, unknown>> };
 }
 
-async function relationshipsOf(filter: string, limit = 1000): Promise<Array<{ definition?: string; endpoint1Id: string; endpoint2Id: string }>> {
-  const r = await sasViyaClient.get('/catalog/instances', {
-    params: { filter, limit },
+/** Every relationship that matches the filter, `limit` a page. */
+function relationshipsOf(filter: string, limit = 1000): Promise<Array<{ definition?: string; endpoint1Id: string; endpoint2Id: string }>> {
+  return fetchAllPaginated('/catalog/instances', {
+    params: { filter },
     headers: { Accept: 'application/vnd.sas.collection+json', 'Accept-Item': REL_TYPE },
+    pageSize: limit,
+    maxPages: 100,
   });
-  return r.data?.items ?? [];
 }
 
 /** The instances with these ids; `and` narrows them further (another filter). */
@@ -141,6 +144,7 @@ function collections(ids: string[], and?: string): Promise<Collection[]> {
 const newestFirst = <T extends { at: string }>(xs: T[]) => xs.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 
 const details = new Map<string, Promise<ColumnDetail>>();
+const tops = new Map<string, Promise<TopValues | null>>();
 const correlationCache = new Map<string, Promise<Correlation[]>>();
 const historyCache = new Map<string, Promise<ProfileVersion[]>>();
 const archiveCache = new Map<string, Promise<ProfileVersion | null>>();
@@ -148,6 +152,7 @@ const archiveCache = new Map<string, Promise<ProfileVersion | null>>();
 const ARCHIVES_KEPT = 100;
 registerViewCache('tablesCatalogProfile', () => {
   details.clear();
+  tops.clear();
   correlationCache.clear();
   historyCache.clear();
   archiveCache.clear();
@@ -196,6 +201,82 @@ export function columnDetail(columnId: string, latest = ''): Promise<ColumnDetai
     })();
     details.set(key, p);
     p.catch(() => details.delete(key));
+  }
+  return p;
+}
+
+// --- Top values for many columns at once ---
+
+export interface TopValues {
+  at: string;
+  values: ValueCount[];
+}
+
+const valuesOf = (c: Collection | undefined): ValueCount[] =>
+  (c?.attributes?.values ?? [])
+    .map((v) => ({ value: (v.characterValue ?? v.numericValue ?? null) as string | number | null, count: num(v.count) ?? 0, rank: num(v.rank) ?? undefined }))
+    .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
+
+/** Columns asked for since the last read, by analysis time; read together a moment later. */
+const topWanted = new Map<string, Map<string, { resolve: (t: TopValues | null) => void; reject: (e: unknown) => void }>>();
+let topTimer: ReturnType<typeof setTimeout> | null = null;
+/** Wait this long for more cards to ask, so one read serves them all. */
+const TOP_GATHER_MS = 30;
+const TOP_BATCH = 100;
+
+async function readTops(latest: string, ids: string[]): Promise<Map<string, TopValues>> {
+  const rels = await relationshipsOf(`and(eq(definition,'topNCollectionsForDataField'),in(endpoint1Id,${ids.map(q).join(',')}))`);
+  const colOf = new Map(rels.map((r) => [r.endpoint2Id, r.endpoint1Id]));
+  const all = [...colOf.keys()];
+  // The latest analysis's lists only; the columns it has none for take their newest.
+  let found = latest ? await collections(all, `eq(attributes.analysisTimeStamp,${q(latest)})`).catch(() => []) : [];
+  const have = new Set(found.map((c) => colOf.get(c.id)));
+  const rest = all.filter((id) => !have.has(colOf.get(id)));
+  if (rest.length) found = found.concat(await collections(rest));
+  const out = new Map<string, TopValues>();
+  for (const { c } of newestFirst(found.map((c) => ({ at: c.attributes?.analysisTimeStamp ?? '', c })))) {
+    const col = colOf.get(c.id);
+    if (col && !out.has(col)) out.set(col, { at: c.attributes?.analysisTimeStamp ?? '', values: valuesOf(c) });
+  }
+  return out;
+}
+
+function flushTops(): void {
+  topTimer = null;
+  for (const [latest, want] of topWanted) {
+    topWanted.delete(latest);
+    const ids = [...want.keys()];
+    for (let i = 0; i < ids.length; i += TOP_BATCH) {
+      const part = ids.slice(i, i + TOP_BATCH);
+      readTops(latest, part).then(
+        (got) => part.forEach((id) => want.get(id)!.resolve(got.get(id) ?? null)),
+        (e) => part.forEach((id) => want.get(id)!.reject(e)),
+      );
+    }
+  }
+}
+
+/**
+ * A column's most frequent values in its latest analysis (null when none is
+ * recorded). The cards on screen ask at about the same time, so their
+ * columns are read together: two requests for a hundred columns instead of
+ * two for each. A column whose full detail was read already takes it from there.
+ */
+export function topValues(columnId: string, latest = ''): Promise<TopValues | null> {
+  const key = `${columnId}|${latest}`;
+  let p = tops.get(key);
+  if (!p) {
+    const full = details.get(key);
+    p = full
+      ? full.then((d) => d.top[0] ?? null)
+      : new Promise<TopValues | null>((resolve, reject) => {
+          let want = topWanted.get(latest);
+          if (!want) topWanted.set(latest, (want = new Map()));
+          want.set(columnId, { resolve, reject });
+          if (!topTimer) topTimer = setTimeout(flushTops, TOP_GATHER_MS);
+        });
+    tops.set(key, p);
+    p.catch(() => tops.delete(key));
   }
   return p;
 }

@@ -17,6 +17,8 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Loading } from '../common';
+import type { AnalysisRun } from './useAnalysisRun';
+import { AnalysisButton, AnalysisStatus } from './analysisBits';
 import type { Governance } from '../../api/tables/catalog';
 import type { TableRef } from '../../utils/tables/tableKey';
 import type { CatalogProfile } from './useCatalogProfile';
@@ -44,8 +46,8 @@ interface Props {
   onFocusHandled?: () => void;
   /** Opens the Governance view. */
   onOpenGovernance: () => void;
-  /** Starts a new analysis; when left out, Run a new analysis opens the Governance view, where it is started. */
-  onRunAnalysis?: () => void;
+  /** A new analysis of the table (shared with the Governance view). */
+  analysis: AnalysisRun;
   /** Reads governance again (after a classification change). */
   onChanged?: () => void;
 }
@@ -74,7 +76,7 @@ const CoverageSection = React.memo(CoverageParts.CoverageSection);
 const PrivacySection = React.memo(CoverageParts.PrivacySection);
 const RelatedSection = React.memo(CoverageParts.RelatedSection);
 
-export const ProfilePanel: React.FC<Props> = ({ table, governance: g, loadError, catalog, focusColumn, onFocusHandled, onOpenGovernance, onRunAnalysis, onChanged }) => {
+export const ProfilePanel: React.FC<Props> = ({ table, governance: g, loadError, catalog, focusColumn, onFocusHandled, onOpenGovernance, analysis, onChanged }) => {
   // Compare mode: null = off; '' while choosing = the default version.
   const [compareId, setCompareId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(true);
@@ -134,19 +136,24 @@ export const ProfilePanel: React.FC<Props> = ({ table, governance: g, loadError,
   if (loadError) return <Alert variant="error">The catalog could not be read: {loadError}</Alert>;
   if (!g) return <Loading message="Reading the catalog…" />;
   if (!g.table || !ctx) {
+    const inCatalog = !!g.table;
     return (
-      <div className="tprof">
-        <Alert variant="info" title={g.table ? 'No profile yet' : 'This table is not in the catalog'}>
-          SAS Information Catalog profiles a table when it is analysed. Run an analysis on the Governance view; its metrics then show here.
+      <div className="tprof tprof--empty">
+        <Alert variant="info" title={inCatalog ? 'No profile yet' : 'This table is not in the catalog'}>
+          {inCatalog
+            ? 'SAS Information Catalog has a record of this table but has not profiled it. An analysis reads the table and writes its profile; the metrics then show here.'
+            : 'SAS Information Catalog has no record of it yet. An analysis reads the table, makes the record and writes its profile; the metrics then show here.'}
+          {!analysis.canRun && ' Compute tables are analysed in SAS Information Catalog itself.'}
         </Alert>
-        <div>
-          <Button size="small" onClick={onRunAnalysis ?? onOpenGovernance}>{onRunAnalysis ? 'Run an analysis' : 'Open Governance'}</Button>
+        <div className="tprof-empty__actions">
+          <AnalysisButton run={analysis} variant="primary" />
+          <Button size="small" variant="tertiary" onClick={onOpenGovernance}>Open Governance</Button>
         </div>
+        <AnalysisStatus run={analysis} />
       </div>
     );
   }
 
-  const run = onRunAnalysis ?? onOpenGovernance;
   // Previous and Next in the column view follow the list as found, filtered and sorted.
   const step = col ? visibleNames(ctx, list) : [];
   const stepList = col && step.includes(col) ? step : col ? allNames(ctx) : [];
@@ -160,10 +167,10 @@ export const ProfilePanel: React.FC<Props> = ({ table, governance: g, loadError,
         pickerOpen={pickerOpen}
         onTogglePicker={togglePicker}
         onCompare={onCompare}
-        onRun={run}
+        analysis={analysis}
         onSave={openSaving}
       />
-      <HeaderAlerts ctx={ctx} onRun={run} />
+      <HeaderAlerts ctx={ctx} analysis={analysis} />
 
       {comparing ? (
         <>
