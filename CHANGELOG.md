@@ -2,7 +2,7 @@
 
 All notable changes to the SAS MAS Scorer will be documented in this file.
 
-## [3.3.0] - Unreleased
+## [3.3.0] - 2026-12-14
 
 ### Added
 
@@ -40,6 +40,10 @@ All notable changes to the SAS MAS Scorer will be documented in this file.
 - **Module and job searches ignore case** — the MAS and Job Execution services match `contains()` with case and refuse `lowCase()` and `upCase()` in a filter, so typing `motor` did not find *Motor Claims*. The All Modules search now also matches the module ID (always lower case, with spaces as underscores), and both it and the Job Monitoring history search try the text as typed, in lower case, in upper case and capitalised
 - **Rules Import works as the page's first change** — the rule import accepts only `multipart/mixed` answers, so the service's request for a CSRF token came back as an empty 406 instead of a 403, and an import made before any other change in the browser session failed with "Request failed with status code 406". The app now takes the token from that answer too and sends the import again
 - **Rules Import no longer passes `else` rules** — the rule import refuses the `else` conditional (it accepts `if`, `elseif` and `or`), so a file with one passed every check and then failed. An `else` rule is now an error, and **Auto-fix formatting** turns an `else` rule without conditions into `elseif`, which imports and which SAS Intelligent Decisioning runs as `else`
+
+### Security
+
+- **unzipper 0.12.5** (GHSA-2756-j7rr-9464, a Zip Slip path check that could be bypassed), which `read-excel-file` and electron-builder pull in; a lockfile update only. `npm audit --omit=dev` finds nothing again
 
 ## [3.2.0] - 2026-12-02
 
