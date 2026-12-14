@@ -17,6 +17,8 @@ import { LastRun, ResultDownloads } from './ResultDownloads';
 import { BatchFromFile } from './BatchFromFile';
 import { SaveScenarioButton, decisionSourceOf } from './SaveScenarioButton';
 import { appendRunLog, RunLogRow } from '../../api/casRunLog';
+import { appendRunToPair } from '../../api/runLogPair';
+import { columnTypeOf, newRunId } from '../../utils/trace/storedTable';
 import { getCurrentUser } from '../../api/identities';
 import { readLookupOptions } from '../../api/casLookup';
 import { RunHistory } from '../scoring/RunHistory';
@@ -92,6 +94,9 @@ export const UIRunner: React.FC<UIRunnerProps> = ({
   // Run log: the first failure to write it is shown once; results are never held back.
   const [logProblem, setLogProblem] = useState<string | null>(null);
   const logFailedRef = useRef(false);
+  // The records format: one run ID per app session, and the run's position in it.
+  const pairRunIdRef = useRef(newRunId(Date.now()));
+  const pairRowRef = useRef(0);
   // Lookup dropdowns: options read from CAS when the app opens, by field.
   const [lookups, setLookups] = useState<Record<string, FieldOption[]>>({});
   const [lookupProblems, setLookupProblems] = useState<string[]>([]);
@@ -244,6 +249,25 @@ export const UIRunner: React.FC<UIRunnerProps> = ({
   const logRun = useCallback((entry: { inputs: Record<string, unknown>; outputs: { name: string; value: unknown }[] | null; latencyMs: number; error?: string }) => {
     const target = definition.settings.runLog;
     if (!target || preview) return;
+    if (target.format === 'records') {
+      const row = ++pairRowRef.current;
+      void appendRunToPair(
+        { caslib: target.caslib, base: target.table },
+        { row, inputs: entry.inputs, outputs: entry.outputs, error: entry.error, latencyMs: entry.latencyMs },
+        {
+          runId: pairRunIdRef.current,
+          moduleName: scrUrl ?? definition.moduleId,
+          sourceURI: scrUrl ? null : decisionSourceOf(module),
+          inputs: (step?.inputs ?? []).map(p => ({ name: p.name, type: columnTypeOf(p.type) })),
+          outputs: (step?.outputs ?? []).map(p => ({ name: p.name, type: columnTypeOf(p.type) })),
+        },
+      ).catch((err) => {
+        if (logFailedRef.current) return;
+        logFailedRef.current = true;
+        setLogProblem(`Could not write this run to the CAS table ${target.caslib}.${target.table}: ${err instanceof Error ? err.message : String(err)} Your results are not affected. Later failures are not shown again.`);
+      });
+      return;
+    }
     void (async () => {
       let user = '';
       try { user = (await getCurrentUser()).id; } catch { /* logged without the user */ }
@@ -268,7 +292,7 @@ export const UIRunner: React.FC<UIRunnerProps> = ({
         setLogProblem(`Could not write this run to the CAS table ${target.caslib}.${target.table}: ${err instanceof Error ? err.message : String(err)} Your results are not affected. Later failures are not shown again.`);
       }
     })();
-  }, [definition, preview, scrUrl]);
+  }, [definition, preview, scrUrl, module, step]);
 
   const handleExecute = useCallback(async () => {
     if (!step) return;

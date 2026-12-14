@@ -5,6 +5,7 @@ import React, { useEffect, useId, useState } from 'react';
 import { UISettings } from '../../../types/uiBuilder';
 import { getCaslibs, getCasServers } from '../../../api/cas';
 import { SAS_NAME } from '../../../api/casRunLog';
+import { MAX_BASE_LENGTH } from '../../../api/traceStore';
 
 interface Props {
   settings: UISettings;
@@ -28,7 +29,8 @@ export const RunLogSettings: React.FC<Props> = ({ settings, onChange }) => {
     return () => { live = false; };
   }, [log, caslibs]);
 
-  const tableOk = !log || SAS_NAME.test(log.table);
+  const records = log?.format === 'records';
+  const tableOk = !log || (SAS_NAME.test(log.table) && (!records || log.table.length <= MAX_BASE_LENGTH));
   return (
     <div className="ui-builder__config-field">
       <label>
@@ -41,8 +43,31 @@ export const RunLogSettings: React.FC<Props> = ({ settings, onChange }) => {
         {' '}Write each run to a CAS table
       </label>
       <span className="ui-builder__config-type-hint" id={`${id}-hint`}>
-        After every run (also failed ones) a row is added with the app, module, time, user, status, and the inputs and results as JSON text. The table is created on the first run and kept in memory as a global table. App users need write access to the library. Inputs can be personal data: choose a library whose access fits.
+        After every run (also failed ones) a row is added. The table is created on the first run and kept in memory as a global table. App users need write access to the library. Inputs can be personal data: choose a library whose access fits.
       </span>
+      {log && (
+        <fieldset className="ui-builder__config-field">
+          <legend>Format</legend>
+          <label>
+            <input
+              type="radio"
+              name={`${id}-format`}
+              checked={!records}
+              onChange={() => onChange({ ...settings, runLog: { ...log, format: undefined } })}
+            />
+            {' '}Run log: one row per run with the app, module, time, user and status, and the inputs and results as JSON text
+          </label>
+          <label>
+            <input
+              type="radio"
+              name={`${id}-format`}
+              checked={records}
+              onChange={() => onChange({ ...settings, runLog: { ...log, format: 'records' } })}
+            />
+            {' '}Scored records: one column per input and result, and a decision&apos;s trace rows in a second table (<code>{log.table}_TRACE</code>), under the masks, drop rules and keep-for period kept with the table (set them with Save scored records on the Execute page). Opens on the decision&apos;s flow with Load traces from a table. Holds no user name.
+          </label>
+        </fieldset>
+      )}
       {log && (
         <div className="ui-builder__config-row">
           <div className="ui-builder__config-field">
@@ -68,7 +93,9 @@ export const RunLogSettings: React.FC<Props> = ({ settings, onChange }) => {
               onChange={(e) => onChange({ ...settings, runLog: { ...log, table: e.target.value } })}
             />
             <span className="ui-builder__config-type-hint" id={`${id}-table-hint`}>
-              {tableOk ? 'Letters, digits and underscores, up to 32.' : 'Use letters, digits and underscores only, starting with a letter or underscore (up to 32).'}
+              {records
+                ? (tableOk ? `Letters, digits and underscores, up to ${MAX_BASE_LENGTH} (room for _SETTINGS).` : `Use letters, digits and underscores only, starting with a letter or underscore (up to ${MAX_BASE_LENGTH}).`)
+                : (tableOk ? 'Letters, digits and underscores, up to 32.' : 'Use letters, digits and underscores only, starting with a letter or underscore (up to 32).')}
             </span>
           </div>
         </div>

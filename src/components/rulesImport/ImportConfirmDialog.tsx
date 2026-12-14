@@ -19,6 +19,8 @@ interface ImportConfirmDialogProps {
   entries: ConfirmEntry[];
   /** e.g. "all 5 rule sets" or "3 previously rejected rule sets" */
   scopeLabel: string;
+  /** Rule sets with the decision trace entry rule: their trace actions are written after the import. */
+  traceCount?: number;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -32,6 +34,7 @@ const ACTION_BADGE: Record<PreflightAction, { label: string; variant: 'success' 
 export const ImportConfirmDialog: React.FC<ImportConfirmDialogProps> = ({
   entries,
   scopeLabel,
+  traceCount = 0,
   onConfirm,
   onCancel,
 }) => {
@@ -70,6 +73,12 @@ export const ImportConfirmDialog: React.FC<ImportConfirmDialogProps> = ({
             );
           })}
         </ul>
+        {traceCount > 0 && (
+          <p className="rules-import__dialog-intro">
+            After the import, the app writes the trace action into every rule of {traceCount === 1 ? 'the rule set' : `the ${traceCount} rule sets`} with
+            the decisionTrace_entry rule, and the rule set's ID into that rule, in the revision the import makes (one change per rule).
+          </p>
+        )}
         {needsAck && (
           <>
             <Alert variant="warning">

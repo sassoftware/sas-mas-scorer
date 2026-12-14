@@ -237,5 +237,9 @@ export interface SidNodeData {
   ruleCount?: number;
   ruleSetType?: string;
   ruleIssueCount?: number;
+  /** Multi-way branch cases: the branch step, this case and every case of the branch, in order. */
+  branchStepId?: string;
+  caseId?: string;
+  caseIds?: string[];
   [key: string]: unknown;
 }

@@ -13,6 +13,8 @@ import type { RestApiDefinitionDetail } from '../../api/restApiDefinitions';
 import type { RuleSetBundle } from '../../api/rulesets';
 import type { TraceRole } from '../../flow/variableUsage';
 import { layoutGraph, type GroupBox } from '../../flow/layoutGraph';
+import { spliceOutNodes } from '../../flow/hideNodes';
+import { isMarkerNode } from '../../utils/trace/replay';
 import { NODE_COLORS, NODE_DIMENSIONS } from '../../flow/constants';
 import StartEndNode from './nodes/StartEndNode';
 import DecisionNode from './nodes/DecisionNode';
@@ -21,7 +23,7 @@ import ModelNode from './nodes/ModelNode';
 import CodeFileNode from './nodes/CodeFileNode';
 import RestApiNode from './nodes/RestApiNode';
 import ConditionNode from './nodes/ConditionNode';
-import { FlowTraceContext } from './nodes/NodeFrame';
+import { FlowPopulationContext, FlowReplayContext, FlowTraceContext, type FlowPopulationState, type FlowReplayState } from './nodes/NodeFrame';
 import GroupBoxes from './GroupBoxes';
 import CollapsibleSection from './CollapsibleSection';
 import FlowNodeFinder, { finderEntries, type FinderEntry } from './FlowNodeFinder';
@@ -57,8 +59,22 @@ export interface FocusRequest {
 /** What the diagram drew, for the page's variable index and jump lists. */
 export interface DiagramGraph {
   nodes: Node<SidNodeData>[];
+  edges: Edge[];
   groups: NodeGroup[];
 }
+
+/** A run played on the diagram: its nodes so far, where it is, and the edges it took. */
+export interface DiagramReplay extends FlowReplayState {
+  edges: ReadonlySet<string>;
+}
+
+/** A batch shown on the diagram: records per node and per edge. */
+export interface DiagramPopulation extends FlowPopulationState {
+  edgeCounts: ReadonlyMap<string, number>;
+}
+
+/** The widest band, in pixels, drawn for an edge every record took. */
+const MAX_BAND = 24;
 
 interface FlowDiagramProps {
   flow: DecisionFlow;
@@ -77,8 +93,20 @@ interface FlowDiagramProps {
   focusRequest?: FocusRequest | null;
   /** Each node's part in the traced variable, or null when nothing is traced. */
   traceRoles?: ReadonlyMap<string, TraceRole> | null;
+  /** The decision trace player's position; null when no run is played. */
+  replay?: DiagramReplay | null;
+  /** A batch's records per node and edge; edges are drawn as wide as their records. */
+  population?: DiagramPopulation | null;
+  /** An edge was clicked or chosen with the keyboard (only with `population`). */
+  onEdgeSelect?: (edgeId: string) => void;
   /** Shown in the toolbar next to Find node (the trace summary). */
   toolbarExtra?: ReactNode;
+  /**
+   * Leave the nodes decision tracing added out of the drawing (the edges
+   * run past them). The graph reported by onGraphChange keeps them, since
+   * a trace is replayed on the full graph.
+   */
+  hideTraceSteps?: boolean;
   onNodeSelect?: (nodeData: SidNodeData, nodeId: string, via: SelectVia) => void;
   onGraphChange?: (graph: DiagramGraph) => void;
 }
@@ -135,27 +163,40 @@ function prefersReducedMotion(): boolean {
 
 export default function FlowDiagram({
   flow, subDecisionCache, restApiCache, ruleSetCache, cacheVersion = 0, unavailableRefs = EMPTY_REFS,
-  selectedId = null, focusRequest = null, traceRoles = null, toolbarExtra, onNodeSelect, onGraphChange,
+  selectedId = null, focusRequest = null, traceRoles = null, replay = null, population = null, toolbarExtra,
+  hideTraceSteps = false, onNodeSelect, onEdgeSelect, onGraphChange,
 }: FlowDiagramProps) {
   // The layout on screen. dagre runs only when the structure changes
   // (sub-decisions expanded, another flow); badge updates reuse its positions.
   const laidOutRef = useRef<LaidOut | null>(null);
 
-  const { initialNodes, initialEdges, groups, groupBoxes, layout, relaidOut } = useMemo(() => {
+  const { initialNodes, initialEdges, groups, groupBoxes, layout, relaidOut, fullGraph } = useMemo(() => {
     // The caches keep their identity while they are filled in place, so the
     // page's version bump is what invalidates this memo; it is read here so
     // the dependency is a real one.
     void cacheVersion;
-    const { nodes: rawNodes, edges: rawEdges, groups: rawGroups } = convertFlowToGraph(
+    const converted = convertFlowToGraph(
       flow, subDecisionCache ?? new Map(), restApiCache ?? new Map(), ruleSetCache ?? new Map(), unavailableRefs,
     );
+    const full: DiagramGraph = { nodes: converted.nodes, edges: converted.edges, groups: converted.groups };
+    let rawNodes = converted.nodes;
+    let rawEdges = converted.edges;
+    let rawGroups = converted.groups;
+    if (hideTraceSteps) {
+      const spliced = spliceOutNodes(rawNodes, rawEdges, (n) => isMarkerNode(n.data));
+      rawNodes = spliced.nodes;
+      rawEdges = spliced.edges;
+      if (spliced.hidden.size > 0) {
+        rawGroups = rawGroups.map((g) => ({ ...g, nodeIds: g.nodeIds.filter((id) => !spliced.hidden.has(id)) }));
+      }
+    }
     const signature = structureSignature(rawNodes, rawEdges, rawGroups);
     const previous = laidOutRef.current;
     if (previous && previous.signature === signature) {
       const placed = rawNodes.map((n) => ({ ...n, position: previous.positions.get(n.id) ?? n.position }));
       return {
         initialNodes: placed, initialEdges: rawEdges, groups: rawGroups,
-        groupBoxes: previous.groupBoxes, layout: previous, relaidOut: false,
+        groupBoxes: previous.groupBoxes, layout: previous, relaidOut: false, fullGraph: full,
       };
     }
     const { nodes: layoutedNodes, edges: layoutedEdges, groupBoxes: boxes } = layoutGraph(rawNodes, rawEdges, rawGroups);
@@ -166,9 +207,9 @@ export default function FlowDiagram({
     };
     return {
       initialNodes: layoutedNodes, initialEdges: layoutedEdges, groups: rawGroups,
-      groupBoxes: boxes, layout: next, relaidOut: true,
+      groupBoxes: boxes, layout: next, relaidOut: true, fullGraph: full,
     };
-  }, [flow, subDecisionCache, restApiCache, ruleSetCache, cacheVersion, unavailableRefs]);
+  }, [flow, subDecisionCache, restApiCache, ruleSetCache, cacheVersion, unavailableRefs, hideTraceSteps]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
@@ -186,9 +227,38 @@ export default function FlowDiagram({
     userMovedRef.current = false;
   }, [flow.id]);
 
+  // The page replays traces and counts records on the full graph, trace steps included.
   useEffect(() => {
-    onGraphChange?.({ nodes: initialNodes, groups });
-  }, [initialNodes, groups, onGraphChange]);
+    onGraphChange?.(fullGraph);
+  }, [fullGraph, onGraphChange]);
+
+  // A played run's edges are drawn heavier; the rest recede (styles in flows.css).
+  const shownEdges = useMemo(() => {
+    if (traceRoles) return edges;
+    if (population && !replay) {
+      // Each edge as wide as its records (at least a hairline), with its count for screen readers and on hover.
+      return edges.map((e) => {
+        const n = population.edgeCounts.get(e.id) ?? 0;
+        const width = n > 0 ? Math.max(2, (n / Math.max(1, population.total)) * MAX_BAND) : 1;
+        const text = `${n.toLocaleString()} record${n === 1 ? '' : 's'}`;
+        return {
+          ...e,
+          className: [e.className, n > 0 ? 'flow-edge--band' : 'flow-edge--band-none'].filter(Boolean).join(' '),
+          style: { ...e.style, strokeWidth: width },
+          interactionWidth: Math.max(20, width + 8),
+          focusable: n > 0,
+          ariaLabel: `${e.label ? `${String(e.label)}: ` : ''}${text}. Show records.`,
+          data: { ...(e.data ?? {}), count: n },
+        };
+      });
+    }
+    if (!replay) return edges;
+    return edges.map((e) => {
+      const on = replay.edges.has(e.id);
+      const className = [e.className, on ? 'flow-edge--replay' : 'flow-edge--replay-off'].filter(Boolean).join(' ');
+      return { ...e, className, zIndex: on ? 1 : 0 };
+    });
+  }, [edges, replay, traceRoles, population]);
 
   useEffect(() => {
     laidOutRef.current = layout;
@@ -283,6 +353,10 @@ export default function FlowDiagram({
     if (event) userMovedRef.current = true;
   }, []);
 
+  const handleEdgeClick = useCallback((_event: React.MouseEvent, edge: Edge) => {
+    if (population && (population.edgeCounts.get(edge.id) ?? 0) > 0) onEdgeSelect?.(edge.id);
+  }, [population, onEdgeSelect]);
+
   const handleNodeClick = useCallback((_event: React.MouseEvent, node: Node) => {
     const data = node.data as SidNodeData;
     if (data.nodeType !== 'start' && data.nodeType !== 'end') {
@@ -295,6 +369,14 @@ export default function FlowDiagram({
   const handleCanvasKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     const target = event.target as HTMLElement;
+    if (target.classList.contains('react-flow__edge') && population) {
+      const edgeId = target.getAttribute('data-id');
+      if (edgeId && (population.edgeCounts.get(edgeId) ?? 0) > 0) {
+        event.preventDefault();
+        onEdgeSelect?.(edgeId);
+      }
+      return;
+    }
     if (!target.classList.contains('react-flow__node')) return;
     const id = target.getAttribute('data-id');
     const node = id ? instanceRef.current?.getNode(id) : undefined;
@@ -302,7 +384,7 @@ export default function FlowDiagram({
     event.preventDefault();
     const data = node.data as SidNodeData;
     if (data.nodeType !== 'start' && data.nodeType !== 'end') onNodeSelect?.(data, id, 'keyboard');
-  }, [onNodeSelect]);
+  }, [onNodeSelect, population, onEdgeSelect]);
 
   const entries = useMemo(() => finderEntries(initialNodes, groups), [initialNodes, groups]);
   const handleFind = useCallback((entry: FinderEntry) => {
@@ -354,26 +436,31 @@ export default function FlowDiagram({
         onKeyDown={handleCanvasKeyDown}
       >
         <FlowTraceContext.Provider value={traceRoles}>
-          <ReactFlow
-            nodes={nodes} edges={edges}
-            onNodesChange={handleNodesChange} onEdgesChange={onEdgesChange}
-            onNodeClick={handleNodeClick}
-            onInit={handleInit}
-            onMoveStart={handleMoveStart}
-            nodeTypes={nodeTypes}
-            fitView minZoom={0.1} maxZoom={2}
-            onlyRenderVisibleElements={nodes.length > RENDER_VISIBLE_ONLY_ABOVE}
-            nodesDraggable={false}
-            nodesConnectable={false}
-            deleteKeyCode={null}
-            ariaLabelConfig={ARIA_LABELS}
-            proOptions={{ hideAttribution: true }}
-          >
-            <Controls />
-            <MiniMap nodeColor={miniMapNodeColor} />
-            <Background variant={BackgroundVariant.Dots} gap={16} size={1} color={CANVAS_DOT_COLOR} />
-            <GroupBoxes groupBoxes={groupBoxes} />
-          </ReactFlow>
+          <FlowReplayContext.Provider value={replay}>
+          <FlowPopulationContext.Provider value={population}>
+            <ReactFlow
+              nodes={nodes} edges={shownEdges}
+              onNodesChange={handleNodesChange} onEdgesChange={onEdgesChange}
+              onNodeClick={handleNodeClick}
+              onEdgeClick={handleEdgeClick}
+              onInit={handleInit}
+              onMoveStart={handleMoveStart}
+              nodeTypes={nodeTypes}
+              fitView minZoom={0.1} maxZoom={2}
+              onlyRenderVisibleElements={nodes.length > RENDER_VISIBLE_ONLY_ABOVE}
+              nodesDraggable={false}
+              nodesConnectable={false}
+              deleteKeyCode={null}
+              ariaLabelConfig={ARIA_LABELS}
+              proOptions={{ hideAttribution: true }}
+            >
+              <Controls />
+              <MiniMap nodeColor={miniMapNodeColor} />
+              <Background variant={BackgroundVariant.Dots} gap={16} size={1} color={CANVAS_DOT_COLOR} />
+              <GroupBoxes groupBoxes={groupBoxes} />
+            </ReactFlow>
+          </FlowPopulationContext.Provider>
+          </FlowReplayContext.Provider>
         </FlowTraceContext.Provider>
       </div>
     </div>

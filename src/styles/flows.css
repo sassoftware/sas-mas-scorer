@@ -22,6 +22,11 @@
   margin-bottom: var(--space-4);
 }
 
+/* What happened inside a rule set, below the diagram. */
+.flow-detail__rs-panel {
+  margin-top: var(--space-4);
+}
+
 /* <Button variant="tertiary"> */
 .flow-detail__back {
   margin-bottom: var(--space-4);
@@ -90,6 +95,13 @@
   align-items: flex-start;
   gap: var(--space-4);
   margin-bottom: var(--space-3);
+}
+
+.flow-header__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .flow-header__title {
@@ -211,18 +223,26 @@
   color: var(--sas-gray-700);
 }
 
+/* Names are shown whole: a long one breaks instead of being cut. */
 .flow-var-table__col-name {
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
+/* The description is shown whole: it wraps instead of being cut. */
 .flow-var-table__col-desc {
-  max-width: 300px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+/* A variable's description under its name in the side panel's tables. */
+.flow-sp-var-desc {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--font-size-xs);
+  color: var(--sas-gray-600);
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 /* ─── Workflow ─── */
@@ -1099,9 +1119,7 @@ pre.flow-code-modal__code {
   text-decoration: underline;
   text-decoration-style: dotted;
   text-underline-offset: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   vertical-align: bottom;
   background: none;
   border: 0;
@@ -1353,4 +1371,26 @@ pre.flow-code-modal__code {
   .flow-diagram__side .flow-diagram__legend-items {
     display: flex;
   }
+}
+
+/* "Show trace steps": the nodes decision tracing added are hidden by default. */
+.flow-detail__trace-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target-min);
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.flow-detail__trace-steps input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.flow-detail__trace-steps-count {
+  color: var(--sas-text-muted);
 }

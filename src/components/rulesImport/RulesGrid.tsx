@@ -3,11 +3,11 @@
 
 import React from 'react';
 import { CellIssue, IssueSeverity, RULE_CSV_COLUMNS } from '../../types/rulesImport';
-import { COL, CONDITIONALS, DATATYPE_DISPLAY, EXPRESSION_TYPES, FLAG_VALUES } from '../../utils/rulesImport/constants';
+import { COL, DATATYPE_DISPLAY, EXPRESSION_TYPES, FLAG_VALUES, IMPORT_CONDITIONALS } from '../../utils/rulesImport/constants';
 
 /** Columns rendered as a select with a fixed value domain. */
 const ENUM_OPTIONS: Partial<Record<number, readonly string[]>> = {
-  [COL.CONDITIONAL]: CONDITIONALS,
+  [COL.CONDITIONAL]: IMPORT_CONDITIONALS,
   [COL.RECORD_RULE_FIRED_FLAG]: FLAG_VALUES,
   [COL.DATATYPE]: DATATYPE_DISPLAY,
   [COL.EXPRESSION_TYPE]: EXPRESSION_TYPES,

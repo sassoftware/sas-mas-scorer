@@ -10,6 +10,7 @@ import { Loading } from '../common/Loading';
 import { Alert } from '../common/Alert';
 import { DataTable, Column } from '../common/DataTable';
 import { PageHeader } from '../layout/Layout';
+import { ClampedText } from '../common/ClampedText';
 import { getSasViyaUrl } from '../../config';
 import { listUIDefinitions } from '../../storage/uiStorage';
 import { UIDefinitionSummary } from '../../types/uiBuilder';
@@ -354,7 +355,9 @@ export const ModuleDetails: React.FC<ModuleDetailsProps> = ({
               {moduleType === 'Decision' && decisionInfo?.description && (
                 <div className="module-details__info-item module-details__info-item--full">
                   <dt>Description</dt>
-                  <dd className="module-details__description-text">{decisionInfo.description}</dd>
+                  <dd className="module-details__description-text">
+                    <ClampedText text={decisionInfo.description} lines={3} label="the decision description" />
+                  </dd>
                 </div>
               )}
               <div className="module-details__info-item">

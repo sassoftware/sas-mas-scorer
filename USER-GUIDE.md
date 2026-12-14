@@ -173,7 +173,7 @@ The **All Modules** page displays every module published to the SAS Micro Analyt
 
 The title shows how many modules match (*161 modules*).
 
-- **Search** — Type in the search box to filter modules by name. The search is case-insensitive and updates as you type.
+- **Search** — Type in the search box to filter modules by name. The search ignores case: it matches the module ID (always lower case) and the name as typed, and updates as you type.
 - **Type** — the chips **All**, **Decision**, **Data** and **Model** filter by type, each with how many modules match the search. A type with no matching modules is left out. The counts appear a moment after the list, because they need the whole collection; **Refresh** counts again.
 
 ### The Module Table
@@ -316,6 +316,28 @@ Every expected-versus-actual check in the app — a loaded scenario, **Run all s
 - **DataGrids and lists** match when every cell matches by the same rules.
 - **"Differs"** only says that the values are not the same; it does not say why.
 
+### Decision Trace
+
+A decision can report what it did for each record in a DataGrid output named **`decisionTrace`**. Its rows, in the order they were written, say which rule sets ran, which rules fired (by rule name, with an optional reason and the figure it refers to), which way each branch went, and the values of watched variables. When a run returns such an output, the app:
+
+- leaves `decisionTrace` and the trace's working variables (`decisionTraceRow`, `decisionTraceKind`, `decisionTraceId`, `decisionTraceRef`, `decisionTraceVer`, `decisionTraceReason`, `decisionTraceNum`, `decisionTraceChr`) out of the results table — the **JSON** view and **Copy** still include them;
+- shows a **Decision trace** card under the results with the number of rows and **Path complete** or **Path stops**.
+
+The card follows the run on the decision revision the module was published from and says what happened in words, step by step — for example *Score: rule approve fired — Score at least 700 (750)* or *No case matched, so the default branch ran*. Lines marked **Note** need a look:
+
+- **No branch row for a branch** — the path after it is not known. A trace at the **Rules** level writes no branch rows; at a higher level, that branch has no markers. (The one arm per branch that **Add tracing** leaves without a marker is not a note: when none of the other arms wrote a row, the card says that arm ran, *read from the trace*.) The rule sets that ran after that point are still listed in order.
+- **A case the branch does not have**, or **trace rows not placed** at the end — the trace probably comes from another version of the decision.
+- **Another rule set version** — the trace names a rule set version other than the one the decision uses: another version ran, or the trace actions were copied from an older version.
+- **No rule of this name in the version that ran** — the rule was renamed or removed. Rules are matched by name, because a rule's ID changes with every rule set version.
+
+**Trace working variables** and **Trace rows** at the bottom of the card show the raw material. Rows the app cannot read (an unknown kind, a missing ID) are listed with the reason; the other rows are used as they are.
+
+**Trace level.** How much is traced is chosen when tracing is added to the decision (see [Adding Tracing to a Decision](#adding-tracing-to-a-decision)) and kept in it: nothing is sent for it, and the form shows no trace input. A decision traced by an earlier build of the app that takes `decisionTraceLevel` as an input shows it as an ordinary input; run **Add tracing** on it again to fix the level in the decision.
+
+**What the trace is — and what it is not.** Everything the card says comes from the rows the decision returned and from SAS Intelligent Decisioning metadata; the app never works out what the decision would have done. A rule set or branch that writes no rows is reported as such, not guessed. The trace is only as complete as the decision's trace actions.
+
+Under it, **Path on the decision** draws the run on the decision revision it ran on, with the player (see [Playing a Traced Run](#playing-a-traced-run)); **Open on the flow page** there opens the same on the flow page. While that card is shown, the **Decision trace** card keeps its **Note** lines in view and folds the full text into **What the trace says, step by step**; select a line there to move the player to that step. Without the diagram card (when the revision cannot be drawn), **Open on the flow page** is on the Decision trace card itself. To add the trace to a decision, see [Adding Tracing to a Decision](#adding-tracing-to-a-decision).
+
 ### Run History
 
 Below the results, **Run history (N)** keeps the last 20 runs of the step (each **Execute Score** adds one): the time, the state, the latency and the first outputs, or the error of a failed run. Click the heading to open it.
@@ -430,6 +452,19 @@ Sorting, filtering and selection apply to the whole result set, not just the vis
 
 **Retry failed rows:** **Retry failed rows (N)** in the card header scores only the failed rows again, with the inputs they were sent with, and puts the new results in their places; successful rows are kept. A note then says how many now succeeded and how many still failed.
 
+**Traced batches:** when the rows return a `decisionTrace` output (see [Decision Trace](#decision-trace)), the trace and its working variables leave the output columns and a **Path** column takes their place: the row's path in a few words (for example *Score › Offer*, or *… › (stops)* where the trace does not say how the path goes on), how many rules fired, and **▶ Play**, which switches to **Paths on the decision**, plays that row there and moves the focus to the player; **Back to the table** returns to the table at that row. **Show** on a row adds **What the trace says**: the same plain-language lines as the Decision trace card of a single run, with **Play this row**. The path is read on the decision revision the module was published from; while it loads the column says *Reading the decision…*. If it cannot be read, a warning above the table says why, and the trace rows are still in each row's details and in the CSV download.
+
+**View: Table, Paths on the decision or Sankey:** a traced batch's results can be shown three ways, all on the Execute page, picked with the **View** switch above the table. **Paths on the decision** puts the decision revision the rows ran on where the table was, with every row drawn on it as on the flow page (see [Flow of Records](#flow-of-records)) and the summary, outcomes, distinct paths, funnel and rule coverage under it. Select a node or a link to list its rows and play one; the player steps it through the diagram, with previous and next row. **Sankey** puts the Sankey views (see [Flow of Records](#flow-of-records)) where the table was. Select a node or a link to list its rows, or **Play a row…** to pick from all of them; playing a row steps it through the view with the same player as on the flow, its way drawn strong up to the step the player is at and lighter ahead, the node it is at ringed and tagged *Now*, and everything else faded. Previous and next row move through the list it was played from. **Table** brings the table back.
+
+**Inside a rule set:** on **Paths on the decision** (and on the **Path on the decision** card of a single run, and on the flow page while a run is played or a batch is shown, see [Flow of Records](#flow-of-records)), select a rule set node to open a panel under the diagram with its rules, in the order of the rule set version the decision uses:
+- the rules are framed as their IF / ELSE IF chains (at most one rule of a chain fires); an OR rule is listed under the rule it belongs to, and the rules that only write trace rows are left out;
+- for a batch, how many rows reached the step, how many have the rule set's row in their trace, and for how many no rule fired; each rule shows how many of those rows it fired for, with a bar, and **Never fired** when none did. Select the count to list those rows; **List these rows** lists every row at the step;
+- while a row (or the single run) is played, the rules it fired are marked **✓ Fired**, in firing order, with the reason and value the trace wrote, the others **Did not fire**, and the watched values after the step are listed. **Follow the player** (on by default) moves the panel to each rule set step the player reaches;
+- **Conditions and actions** under each rule shows them as the rule set version has them;
+- **Show the chains as a Sankey** opens the Sankey view **Inside a rule set** on the same rule set.
+
+What fired comes from the trace; the order, the chains and the conditions and actions are the rule set's metadata. *Did not fire* means the trace has no row for the rule: its conditions were not met, or it was not reached; the trace does not say which, and neither does the panel. A rule the trace names that this version does not have is listed in a note. Selecting any other node works as before.
+
 If an output value is a datagrid, the cell shows a **DataGrid(rows × columns)** link instead of the raw structure — click it to open the grid in a modal viewer with sticky headers, paging at 200 rows, and a **Copy JSON** button.
 
 **Actions:**
@@ -437,6 +472,7 @@ If an output value is a datagrid, the cell shows a **DataGrid(rows × columns)**
 | Button | What It Does |
 |--------|--------------|
 | **Retry failed rows (N)** | Score only the failed rows again (shown when rows failed) |
+| **Play ticked rows (N)** | For a traced batch: play the ticked rows on the decision, one after another, in **Paths on the decision**; **‹ Row** and **Row ›** move between them |
 | **Save as Scenarios** | Save selected rows as test scenarios (select rows using checkboxes first) |
 | **Upload to CAS** | Upload the results as a new CAS table |
 | **Download CSV** | Export results as a CSV file including inputs, outputs, runtime, status, and errors. With expected outputs mapped, it adds an `Expected_<output>` and a `Match_<output>` column per compared output and a `Check` column (`match`, `differs` or `not checked`), so the file can be uploaded again as a regression suite — its `Expected_` columns are suggested as expected outputs |
@@ -552,6 +588,8 @@ The results list each scenario as **Matches**, **Differs**, **Not checked** (no 
 - **Back to the list** returns to the scenario list.
 
 A scenario with inputs the step does not have is reported as **Could not run**, naming those inputs, instead of being scored without them.
+
+When the decision is traced, **Flow of records** opens the runs on the flow like a traced batch (see [Flow of Records](#flow-of-records)), each record named after its scenario. Rule coverage there tells you which rules and branch arms your test scenarios reach.
 
 ### Tests
 
@@ -673,7 +711,7 @@ A UI App is deleted from the **UI Apps** list (see [Managing UI Apps](#managing-
 
 The canvas keeps showing every section so you can edit them, with a note naming the tabs or steps; **Preview** shows them as the app will. Tabs and steps apply when the results are below the inputs or inline.
 
-**Write each run to a CAS table:** in the app settings, an app can keep an audit log. After every run of the app (also failed ones) a row is added to the CAS table you choose (default `CASUSER.MSS_RUN_LOG`) with `app_name`, `app_id`, `module`, `step`, `ran_at`, `user_id`, `status`, `message`, `latency_ms`, and `inputs` and `outputs` as JSON text. The columns stay the same when the app or module changes. The table is created on the first run as a global (promoted) table in memory; save it to its library's data source in SAS if it must survive a CAS restart. Each write opens a short CAS session in the background, so results never wait for it. When a write fails (no write access, a library that does not exist), the app shows one note naming the table and the reason, and carries on. **Preview** runs are not logged. Inputs can be personal data: choose a library whose access fits.
+**Write each run to a CAS table:** in the app settings, an app can keep an audit log. After every run of the app (also failed ones) a row is added to the CAS table you choose (default `CASUSER.MSS_RUN_LOG`) with `app_name`, `app_id`, `module`, `step`, `ran_at`, `user_id`, `status`, `message`, `latency_ms`, and `inputs` and `outputs` as JSON text, kept whole however long they are. The columns stay the same when the app or module changes. The table is created on the first run as a global (promoted) table in memory; save it to its library's data source in SAS if it must survive a CAS restart. Each write opens a short CAS session in the background, so results never wait for it. When a write fails (no write access, a library that does not exist), the app shows one note naming the table and the reason, and carries on. **Preview** runs are not logged. Inputs can be personal data: choose a library whose access fits.
 
 **Save as test case:** for an app on a module published from a SAS Intelligent Decisioning decision, **Save as test case** in the app settings adds a button under the results of a finished run. It saves the run's inputs and results as a scenario of the decision, through the same dialog as **Save as Scenario** on the Execute page (name, description, folder); the results become the scenario's expected outputs. App users need write access to the folder they choose. A decision test (a CAS table of cases) is made from a table run on the Execute page, not from an app.
 
@@ -871,6 +909,17 @@ The **MAS module** column says whether each decision is published to MAS, from t
 - **Module removed** — the decision was published, but MAS no longer has the module.
 - **Unknown** — the publish history could not be read.
 
+### Loading Traces from a Table
+
+**Load traces from a table** at the top of the list reads traced records from a CAS table and opens them on the decision they belong to, in the same views as a traced batch (see [Flow of Records](#flow-of-records)). Choose the CAS server, the caslib (your personal caslib first) and the table:
+
+- **Table** lists only the caslib's loaded tables that have a column a trace can be read from: a records table saved by MAS Scorer, batch results sent with **Upload to CAS** (`Output_decisionTrace`), a UI app's run log, or any table with a text column named like a trace. A line under the list says how many of the caslib's loaded tables these are; **Show all loaded tables** lists the rest too. One CAS action checks the whole caslib. If it cannot be run, every table is listed unchecked, and the line says so.
+- **Decision** is read from the table: from its `_decision` column, or else from the decision row each trace starts with (read from the first 200 rows). The traced records then open on that decision without a decision to pick first. A table with rows of several decisions lists each with its count. A decision this SAS Viya does not have is flagged and cannot be loaded. Only traces that name no decision ask for one.
+- **Decision version** works the same way, from the `_ver` column or the traces: each version is read on its own and drawn on the revision that ran. Rows of another decision or version are left out, and the line above the diagram says how many.
+- For other tables, choose the trace column, and optionally the record key and the order. A CAS **Filter** and **Rows to read at most** (50,000 by default) narrow what is read.
+
+**Load** opens the decision with the records; **Close the batch** there returns to the current version.
+
 ### Scoring a Published Decision
 
 A decision's flow page shows, under its name, **Published to MAS as <module> — Score** when it has been published to MAS and MAS has the module. Click it to open that module in this app (its Module Details page), where **Execute** on a step opens the scoring panel. The button says more when it needs to:
@@ -925,6 +974,60 @@ Select the same name again, click **Clear trace**, or press **Escape** to stop.
 
 **What the trace knows — and what it does not.** This is lineage from the decision's metadata, not an execution trace. Rule sets, branch conditions, assignments and record contact are read from the terms SAS Intelligent Decisioning records for them. Code files, models, REST calls, treatments, segmentation trees and sub-decisions are shown by their input and output mappings only: they may use a variable internally in ways the app cannot see. Nodes of those kinds with no mappings at all are listed as **Not checked**, because the app cannot tell whether they use the variable. Free-text expressions are not read. The trace does not show which rule fires or what value results, and a write inside a rule happens only when that rule's conditions are met.
 
+### Playing a Traced Run
+
+**Open on the flow page** on the **Path on the decision** card of a single run (see [Decision Trace](#decision-trace)) opens the decision here with the run's path. The page then shows the revision the module was published from — not the current version of the decision — so the path matches what ran; a line above the diagram says which revision it is.
+
+On the diagram, the nodes the run passed are ringed, the current step is ringed more heavily and tagged **Now**, the edges taken are drawn heavier, and the rest is dimmed. Beside the diagram, the **Played run** panel has:
+
+- what the trace says about the current step, with any notes;
+- **Path complete** or **Path stops** beside the run's name; when the path stops, **Why it stops** goes to the last step, where the reason is;
+- **«** first, **‹** previous, **Play** / **Pause**, **›** next and **»** last, the **Speed** (Slow, Normal or Fast: a step every 2.4, 1.2 or 0.6 seconds) and the position (*3 / 8*). At the end, Play becomes **Play again**;
+- keyboard shortcuts, listed under **Keyboard shortcuts** in the panel: **←** and **→** for the previous and next step, **Home** and **End** for the first and last step, **Space** or **K** to play and pause, and, for a row of a batch, **Shift+←** and **Shift+→** for the previous and next row. They work while the focus is in the player or on its diagram (or with nothing focused and the player in view), not in a field or with a dialog open; on the diagram, Space pans, so use **K** there. **Use keyboard shortcuts** turns them off; the choice is kept in the browser;
+- the list of steps — select one to go there; the diagram brings the node into view;
+- **Watched values so far**, when the trace has value rows;
+- the run's **Inputs** and **Outputs** (the outputs open at the last step).
+- **Copy path and values** copies the whole run as text: each step with what the trace says there, the watched values at the end, the inputs and the outputs. **Copy** beside **Watched values so far**, **Inputs** and **Outputs** copies just that section, one name and value per line separated by a tab, so it pastes into a spreadsheet as two columns. Values are copied whole (not shortened as on screen), a list or DataGrid as JSON.
+
+Trace marker nodes — assignments to the trace variables, and the rule set that adds a trace row — get no step of their own. **Stop playing** returns to the current version of the decision. Played runs are kept in the browser tab they were run in, until it closes; a link to a run that is no longer there says so and offers the current flow. **Where Is This Variable Used** still works while a run is played and takes over the diagram's highlighting until it is cleared.
+
+### Flow of Records
+
+**Flow of records** on the results of a traced batch (see [Batch Results](#batch-results)) opens the decision here with every row of the batch, and so does [Load traces from a table](#loading-traces-from-a-table). Select a rule set node to see what happened inside it, as on **Paths on the decision** (see [Batch Results](#batch-results)): its rules in order, how many rows each fired for, what the played row fired, and **Show the chains as a Sankey**. **Node details** there opens the node's side panel. The same holds while a single run is played. Playing a row moves the focus to the player. As for a played run, the page shows the revision the module was published from, and a line above the diagram says which revision and which records; **Close the batch** returns to the current version.
+
+Above the diagram:
+
+- **Records**, **Traced**, **Distinct paths** and, when some rows have no trace (failed, or traced at level 0), **Without a trace** — select it to list those rows.
+- **Outcomes** — the rows counted by the value of an output (**Count by** lists the outputs with up to 12 distinct values). Select a value to list its rows.
+- **Distinct paths** — each path the rows took, most rows first, with its count and share.
+- **Rule coverage** — **Rules fired** (how many rules of each rule set, in the version the decision uses, fired for at least one row) and **Branch arms taken** (how many ways out of each branch at least one row took). Below them each rule set lists its rules, with **Never fired** on those no row fired, and each branch lists its arms, with **Not taken** on those no row took. Never fired and not taken mean not tested by these rows; they do not mean the rule cannot fire or the arm cannot be taken. Select a rule or an arm to list its rows, or a name to go to its node.
+  - A branch is left out of the arm count, and the card says how many were, when the trace has no branch row for it (traced below the Branches level, or no marker on its arms) or when no row reached it while some paths stop before the end, since those rows may have reached it after the trace stops.
+  - **Pass mark** — a percentage for this decision, kept in this browser. The card shows **Pass** when rules fired and arms taken both reach it, **Fail** otherwise.
+  - **Export CSV** (one line per rule and per arm) and **Export Markdown** (the figures, the pass mark and both lists) download the report.
+  - The latest figures of each decision also appear in the **Rule coverage** column of [Test Coverage](#15-test-coverage-analysis) until the browser tab is closed.
+
+The summary sits on the **Summary** tab. Two more tabs show the same rows in other ways:
+
+- **Sankey** — the rows drawn as flows, each link as wide as the rows that took it. **View** picks one of:
+  - **Rule set flow** — the rule sets each row reached, in order, ending in the value of the output chosen in **Ending in**.
+  - **Reasons** — the rule set flow with each outcome split by the rule that decided it (its reason, or its name). The deciding rule is the last rule that fired and assigns the output, as the rule set version's metadata says; complex actions are never assumed to assign anything.
+  - **Inside a rule set** — for the rule set chosen, one column per IF chain (an IF rule and the ELSE IF rules after it): the rule that fired in it, or none.
+  - **Decision paths** — every node the rows passed, Start to End, by position in the flow.
+  - **Variable journey** — a watched variable's value after each step that set it, in bands.
+
+  Steps every row takes one after the other are drawn as one node unless **Show every step** is on. Hover over or focus a node or a link for its counts; select it (or press **Enter**) to list its rows. **Show as a table** gives the links as a table. **Export links as CSV** and **Export Markdown (Mermaid)** download the view; the Markdown holds a Mermaid `sankey-beta` diagram for documents that render Mermaid.
+- **Funnel** — how many rows each rule took out on the way to an output value. Pick the **Output** and what **Out means** (for example *DECLINE*); a knock-out rule is one that fired and sets that value. With **First** each row is credited to the first knock-out rule it met; with **Every**, to each one. Each bar shows the rows left in (blue), taken out (grey) and those whose outcome no known rule explains (hatched); select a bar or a count to list its rows.
+
+On the diagram, each edge is as wide as the share of rows that took it, each node is tagged with its count and share (*25 · 62.5%*), and nodes no row reached are dimmed and tagged **Not reached**. Select a node or an edge (or press **Enter** on it) to list its rows; **All traced rows** lists every traced row.
+
+The records list shows each row's number, up to four outputs and its path. For a node it also shows what the row did there — the rules that fired with their reasons, the branch taken, the watched values — and chips to narrow the rows: at a rule set, by the rule that fired (or **No rule fired**); at a node with several ways out, by the way they left. Lists show 50 rows at a time (**Show more**).
+
+- **Search** finds rows by number, output value or path; select the **Row**, an output or **Path** header to sort.
+- Tick rows (or all of them in the header) for **Download CSV** — the rows' inputs, outputs and path — or **Save as scenarios**, which saves them as test scenarios of the decision in SAS Intelligent Decisioning with their outputs as the expected values.
+- **Compare with the rest** ranks the inputs — and, for a node, the watched values as they stood when the rows reached it — by how differently they are spread in the listed rows (narrowed by a chip, if one is selected) than in the other rows of the batch. Numbers show two box plots on one scale (*Here* and *Rest*: the box spans the middle half, the line the full range, the tick the median), compared by the Kolmogorov–Smirnov distance; categories show the share of each value, compared by the total variation distance. Both run from 0 (alike) to 1 (no overlap). This shows association, not cause: the rules say why the rows went this way. Fewer than three rows on a side are not compared. Each row number is a **▶** play button (a line above the list says so): select it to play the row: the player works as for a single run, starts at the node the list was opened from, and adds **‹ Row** and **Row ›** to move through the list. **Back to the list** returns to the list.
+
+Batches are kept in the browser tab they were run in. Only the most recent batch survives a page reload, and only if it is small enough to store in the tab; a link to a batch that is no longer there says so and offers the current flow. As everywhere in the trace, the counts come from the rows the decision returned: nothing is worked out from the decision's logic.
+
 ### When Referenced Objects Cannot Be Loaded
 
 If a sub-decision, rule set or REST API definition the flow refers to cannot be loaded, the page says so — *2 referenced objects could not be loaded* — and lists each one with the reason. Their nodes are marked **Unavailable**: a sub-decision is not expanded, and a rule set or REST API node has no badges, so the diagram may be missing parts of the decision. **Retry** loads them again; **Copy details** copies the error for a support ticket.
@@ -945,6 +1048,29 @@ Where applicable, the side panel includes deep links to open the asset directly 
 ### Code Viewer
 
 When viewing a code file node, click the code link to open a full-screen code viewer with syntax highlighting for Python, DS2, SQL, and other languages. Press **Escape** to close.
+
+### Adding Tracing to a Decision
+
+**Add tracing** at the top of a decision's flow page adds a decision trace (see [Decision Trace](#decision-trace)) to the decision in SAS Intelligent Decisioning. Nothing is written until you confirm, and nothing is published. The dialog has these parts:
+
+- **Version** — change the current version, or create a new minor or major version with the trace (the default is a new minor version).
+- **Trace level** — the level every call is traced at: **Rules** (the rule sets and the rules that fired; the path cannot be followed past the first branch), **Branches** (adds which way each row went at every branch, so the whole path can be followed; marked **Recommended** and the default) or **Values** (adds the watched variables). Callers send nothing for it; to change it, run **Add tracing** again. Only the steps the level needs are added.
+- **Rules** — every rule of every rule set in the decision gets a trace action that writes a row when the rule fires. You can give each rule a **Reason** (up to 100 characters) and a variable whose value is shown with it. Rules that already have a trace action keep their reason and value unless you change them.
+- **Branch paths** — from the Branches level, each path out of a branch (an *arm*) gets a trace step at its start, with an optional reason, so the path can be followed past the branch. One path per branch — the last one without a reason, tagged **(no trace step needed)** — gets none: when the trace has no row from any of the other paths, that one was taken, and the played path and explanation say it was read that way. Give every path a reason to give them all a trace step.
+- **Watched variables** — at the Values level, up to five variables of the decision get a row with their value after each step that writes them. A traced rule set writes these rows itself, in a last rule, so it adds no steps to the decision; any other step that writes the variable (an assignment, a code file, a model, a sub-decision) gets two trace steps after it. Each variable shows how many steps write it and how many of those are traced rule sets. At most five, because each one adds rows to every response; the dialog says so when five are ticked.
+- **What will be written** — the decision version, the rule sets that get a new revision, the shared rule set the trace steps use, and how many trace steps the decision gets. A line at the foot of the dialog keeps the gist (version, level, trace steps, rule sets) in view while you scroll.
+
+What it writes:
+
+- a **Trace: start** node at the start of the decision, which creates `decisionTrace` with the decision row already in it and sets the trace level, and `decisionTrace` and its working variables in the decision's variables (the working variables are outputs);
+- for each rule set, a new minor revision built from the revision the decision uses, with a first rule that writes the rule set row and the trace action in each rule and, at the Values level, a last rule (`decisionTrace_values`) that writes the watched variables the rule set sets, with their values after its other rules ran; the decision then uses the new revision. A rule set that is used with different mappings in two steps, or is not an assignment rule set, does not get that last rule: its steps get value markers instead, and so do boolean variables. If the decision uses an older revision than the latest, the dialog says so: the new revision is built from the one the decision uses, without the changes made since. SAS Intelligent Decisioning locks the revision a new one is made from;
+- the markers (from the Branches level, all arms but the one left unmarked; at the Values level, after each step other than a traced rule set that writes a watched variable), each an assignment node followed by **Add trace row**: a shared rule set in `/Public/MAS Module Scorer` that appends the row. It is created the first time, with its first revision locked; that needs write access to `/Public` (or to the folder, once it exists).
+
+Running **Add tracing** again replaces the trace: the old markers are taken out and written again, and the reasons and watched variables are kept. It does not run while the decision has rule sets that only write trace rows by hand: remove those first, or the two traces would mix. Sub-decisions and parallel processes are not traced inside; the dialog says so when the decision has them.
+
+After it has run, publish the decision as usual and score it to see the path.
+
+**Trace steps on the diagram.** The nodes tracing adds are hidden on the flow diagram, so the decision looks as it did before; the edges run past them. Tick **Show trace steps (N)** next to **Find node** to see them. The app remembers the choice in this browser. A played run and the record counts of a batch are drawn the same either way.
 
 ### Workflow History
 
@@ -1145,7 +1271,9 @@ Read these words exactly as meant:
 
 **All Assets:**
 
-The table lists every asset with its Name, Type, Coverage status, number of Tests, Test health (with a **Changed since tests** marker) and Modified date; **Created by** can be shown from any column's **⋮** menu.
+The table lists every asset with its Name, Type, Coverage status, number of Tests, Test health (with a **Changed since tests** marker), Rule coverage and Modified date; **Created by** can be shown from any column's **⋮** menu.
+
+**Rule coverage** shows, for a decision whose traced records were opened on the flow in this browser tab (see [Flow of Records](#flow-of-records)), the latest rules fired and branch arms taken, with **Pass** or **Fail** when a pass mark is set; hover for the revision, the records and when. It is empty for other assets and is not part of the CSV export.
 
 - **Chips** — **All**, **Covered**, **No tests** and **At risk** (covered, but failing or changed since tests), each with its count. When the tests could not be read, only **All** is offered.
 - **Search** — Filter by name or author; the table updates shortly after you stop typing.
@@ -1222,7 +1350,7 @@ With no active jobs it says **No jobs are currently running.** This panel auto-r
 **History Table** lists every finished job, with:
 
 - State chips: **All**, **Completed**, **Failed**, **Canceled**, **Timed Out**. They carry no counts: the history is read a page at a time from the server, and the KPI cards above cover only the chosen period.
-- A debounced search box that filters on the server by job name.
+- A debounced search box that filters on the server by job name. The service matches case, so the app looks for the text as typed, in lower case, in upper case and capitalised (`mas` also finds *MAS* and *Mas*, but not *mAs*).
 - 50 jobs per page, with **Previous** / **Next** buttons and *Showing 1–50+* beside the chips. The table walks as deep as the Job Execution API allows; the envelope `count` field is intentionally ignored because it can underreport on a busy tenant.
 - The server returns the newest jobs first, so the columns don't sort, but any of them can be hidden from its **⋮** menu.
 - Hovering a row underlines the job name. Click anywhere on a row to open its details.
@@ -1441,7 +1569,7 @@ The page is a four-step wizard. Click any enabled step in the step bar to move b
 
 Every row is shown in an editable grid, and every cell is re-validated as you type:
 
-- **Errors (red)** block the import — missing required values, term names longer than 32 characters or using DS2 reserved words, invalid `conditional` / `expression_type` / data type values, non-contiguous rule sequence numbers, a first rule that is not `if`, ELSE rules with conditions, unbalanced quotes or parentheses in expressions, or one term used with two different data types within the same rule set.
+- **Errors (red)** block the import — missing required values, term names longer than 32 characters or using DS2 reserved words, invalid `conditional` / `expression_type` / data type values, an `else` rule (the rule import refuses `else`; an `elseif` rule with no conditions does the same and SAS Intelligent Decisioning runs it as `else`), non-contiguous rule sequence numbers, a first rule that is not `if`, `else` rules with conditions, unbalanced quotes or parentheses in expressions, or one term used with two different data types within the same rule set.
 - **Warnings (amber)** allow the import but deserve a look — a blank folder path, an expression longer than 4,000 characters, lowercase `expression_type`, unquoted string action values, the same rule set name under two folders, and similar.
 - **Info (blue)** notes are advisory — for example uppercase variable names inside expressions (the documentation recommends lowercase).
 
@@ -1453,7 +1581,8 @@ Tools in this step:
 - **Only rows with issues** filters the grid down to problem rows.
 - **Next error →** jumps to the next error cell, scrolls it into view, and places the cursor in it ready to type the fix.
 - **Clear ID columns** blanks `ruleset_id` and `rule_id` on every row. A CSV exported from another environment carries that environment's ids; in the target they match nothing, so the service tries to *create* a rule set whose name and folder already exist and rejects the import. Without ids the import matches by name + folder and updates in place. The button shows how many rows still carry an id, and is disabled once both columns are empty.
-- **Auto-fix formatting** normalizes what can be fixed mechanically: lowercases conditionals, uppercases expression types and flags, canonical data type casing, stray whitespace.
+- **Auto-fix formatting** normalizes what can be fixed mechanically: lowercases conditionals, turns an `else` rule with no conditions into `elseif`, uppercases expression types and flags, canonical data type casing, stray whitespace.
+- **Add trace actions** prepares the rule sets for the decision trace (see [Decision Trace](#decision-trace)). It puts a `decisionTrace_entry` rule first in every rule set of the file, moving the other rules one sequence number up. That rule types the trace variables (`decisionTraceLevel` and `decisionTraceRow` as integer, `decisionTrace` as DataGrid) and writes the rule set row from trace level 1. Its rows show in the grid like any other. The rest is written after the import (see Step 4), because the rule import takes one statement per action and refuses `if` in one, so a rule's trace could not wait for the trace level. Rule sets that already have the rule are left as they are.
 - **Download corrected CSV** saves the current state of the grid — including all your edits — as a clean CSV.
 - Large files are paginated at 200 rows per page.
 
@@ -1476,6 +1605,7 @@ Edits that change rule set names or folder paths mark the checks as stale — re
 - The server checks are refreshed automatically after an import, so the CREATE / UPDATE labels and the update acknowledgment are correct if you import the same file again.
 - **Import again — rejected only** re-sends just the rejected rule sets after you fix them — rule sets that already imported are never sent twice (every import creates a new revision).
 - **Download rejected rows (CSV)** and **Download server response** are available for offline analysis.
+- **Trace actions:** for every imported rule set with the `decisionTrace_entry` rule, the app then writes the rule set's ID into that rule and adds the trace action to every other rule, in the revision the import made (one change per rule). The trace action writes the rule's row from trace level 1, keeping any reason and value an earlier trace action had. A **Trace actions** panel lists what was written, or why it could not be. The decision that uses the rule sets still needs its trace start, which [Adding Tracing to a Decision](#adding-tracing-to-a-decision) adds, together with the branch markers and the version stamp.
 
 > **How matching works:** the import matches rule sets by **name + folder path**. If both match, the rule set is updated; otherwise it is created. Imported rule sets arrive as unlocked revisions.
 
@@ -1539,6 +1669,7 @@ The **Score one record** card has the familiar input form, built from the endpoi
 - **Show response JSON** shows the response exactly as received.
 - On a batch-mode container, the record is sent as a batch of one.
 - Values that are not numbers in a numeric input are reported before sending; Python images also need every input filled in.
+- **Node path** (desktop app, containers it runs itself): for a decision image, a table under the outputs lists the nodes the decision ran, in the order the container log lists them, with the time each took and the total. It is read from the container's log, where the logger `App.tk.SID.Perf` at DEBUG writes one line per node; new containers get that variable by default (see *Environment variables* below). The log lines carry no request ID, so the app marks the log before sending and reads what came after: if another request ran at the same time, it says so instead of guessing. Branch and condition nodes write no line, and the table names the flow step IDs as logged; it does not draw the path on a flow, because the container does not say which decision revision it was built from. A decision traced with **Add tracing** also returns its `decisionTrace` output as usual.
 
 When a score fails, the endpoint's error is shown. Python images often answer only with the last line of a traceback (`^^^^`); the app then reads that request's log and shows the real error, for example `ModuleNotFoundError: No module named 'sklearn'` when the image lacks a Python package. The full request log appears below the result.
 
@@ -1646,6 +1777,7 @@ If the engine has no emulator, the container stops straight away and the app say
 Picking one adds it with a suggested value. Log levels and true/false values are chosen from a list with the default marked, and each row shows a short description, the default and any caveat, for example that the log then contains the scored data. The descriptions come from the *SAS Container Runtime: Programming and Administration Guide*; older images can ignore newer variables. In a container's **Settings**, the list shows only the variables for that kind of image.
 
 - Up to 50 variables. A name starts with a letter or `_` and can contain letters, digits, `_` and `.` (some SCR logger names have dots).
+- New containers start with `SAS_SCR_LOG_LEVEL_App.tk.SID.Perf` = `DEBUG`, which makes a decision write one log line per node it runs; the **Node path** of **Score one record** reads them. It is not in the SAS Container Runtime guide; remove the row to run without it. Models and code files ignore it.
 - `SAS_SCR_REST_API_TYPE` is set by **Mode**, and `SAS_SCR_APP_PATH` (the score address) cannot be set here.
 - Values are passed to the engine and not kept by MAS Scorer. The app keeps only the names; **Settings** reads the values back from the container.
 

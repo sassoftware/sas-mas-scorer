@@ -55,6 +55,15 @@
       "description": "At DEBUG or TRACE, logs start-up and shutdown events."
     },
     {
+      "name": "SAS_SCR_LOG_LEVEL_App.tk.SID.Perf",
+      "group": "scr-log",
+      "kind": "level",
+      "default": "INFO",
+      "suggested": "DEBUG",
+      "description": "At DEBUG, a decision logs one line per node it runs (name, step ID, duration) and its total time. MAS Scorer reads these lines to show the node path of a single request.",
+      "note": "Not in the SAS Container Runtime guide: read by the code SAS Intelligent Decisioning generates for decisions. Set by default for new containers."
+    },
+    {
       "name": "SAS_SCR_LOG_LEVEL_SCR_PROFILE",
       "group": "scr-log",
       "kind": "level",

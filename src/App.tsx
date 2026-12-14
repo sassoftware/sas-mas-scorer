@@ -9,6 +9,7 @@ import { Layout, ViewType } from './components/layout';
 import { ModuleList } from './components/modules/ModuleList';
 import { Loading } from './components/common/Loading';
 import { Modal } from './components/common/Modal';
+import { moduleNameContains } from './utils/searchFilter';
 import { Button } from './components/common/Button';
 import { EmptyState } from './components/common/EmptyState';
 import { CopyFailureDetails } from './components/common/Alert';
@@ -267,7 +268,8 @@ function App() {
   }
   const moduleListParams = readModuleListSearch(moduleListSearchRef.current);
   const moduleSearchTerm = moduleListParams.q;
-  const escapedModuleSearch = moduleSearchTerm.trim().replace(/'/g, "''");
+  // MAS compares text with case, so the search also matches the lower-case module ID.
+  const moduleSearchFilter = moduleNameContains(moduleSearchTerm);
 
   // Data hooks - only fetch when authenticated
   const {
@@ -283,13 +285,13 @@ function App() {
     displayModules,
   } = useModules({
     enabled: isAuthenticated && moduleListShownRef.current,
-    filter: escapedModuleSearch ? `contains(name,'${escapedModuleSearch}')` : '',
+    filter: moduleSearchFilter,
     sortBy: moduleListParams.sort,
     typeFilter: toModuleTypeFilter(moduleListParams.type),
     page: parsePageParam(moduleListParams.page) - 1,
   });
   const moduleTypeCounts = useModuleTypeCounts(
-    escapedModuleSearch ? `contains(name,'${escapedModuleSearch}')` : '',
+    moduleSearchFilter,
     isAuthenticated && moduleListShownRef.current,
     moduleCountsKey
   );

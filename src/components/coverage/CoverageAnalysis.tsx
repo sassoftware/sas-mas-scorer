@@ -39,6 +39,7 @@ import {
 import { masModuleRoute } from '../../api/modelPublish';
 import { AssetTestHealth, ContentItem, ContentType, CollectionProgress, TestScenarioInfo } from '../../types/coverage';
 import { useDecisionMasIndex } from './DecisionScoreAction';
+import { passes, percent, readCoverageSummary, readPassMark } from '../../utils/trace/ruleCoverage';
 
 type FilterType = 'all' | ContentType;
 type CoverageFilter = 'all' | 'covered' | 'uncovered' | 'at-risk';
@@ -255,6 +256,39 @@ function assetColumns({ noTests, health, expandedRows, typeFilter }: {
           )}
         </span>
       ) : null,
+    },
+    {
+      // From the latest traced records shown on the decision's flow page in this browser tab.
+      key: 'ruleCoverage',
+      label: 'Rule coverage',
+      width: '170px',
+      firstSortDir: 'desc',
+      sortValue: (item) => {
+        const s = item.contentType === 'decision' ? readCoverageSummary(item.id) : null;
+        return s && s.rulesTotal > 0 ? s.rulesFired / s.rulesTotal : null;
+      },
+      render: (item) => {
+        const s = item.contentType === 'decision' ? readCoverageSummary(item.id) : null;
+        if (!s) return null;
+        const mark = readPassMark(item.id);
+        const when = new Date(s.at).toLocaleString();
+        return (
+          <span
+            className="coverage-rules__cell"
+            title={`Revision ${s.revision}, ${s.records.toLocaleString()} traced records from ${s.source}, ${when}`}
+          >
+            <span>
+              {s.rulesFired}/{s.rulesTotal} rules ({percent(s.rulesFired, s.rulesTotal)}%)
+              {s.armsTotal > 0 ? `, ${s.armsTaken}/${s.armsTotal} arms` : ''}
+            </span>
+            {mark !== null && (
+              <Badge variant={passes(s, mark) ? 'success' : 'error'} size="small">
+                {passes(s, mark) ? 'Pass' : 'Fail'} at {mark}%
+              </Badge>
+            )}
+          </span>
+        );
+      },
     },
     {
       key: 'createdBy',

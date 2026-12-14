@@ -20,6 +20,8 @@ interface FlowHeaderProps {
   restApiCache?: Map<string, RestApiDefinitionDetail>;
   ruleSetCache?: Map<string, RuleSetBundle>;
   onShowWorkflowHistory?: () => void;
+  /** Opens the trace generator; omitted where the decision cannot be changed from here. */
+  onAddTracing?: () => void;
   /** The variable traced in the diagram, if any. */
   tracedVariable?: string | null;
   /** Start or stop tracing a variable; makes the variable names toggle buttons. */
@@ -104,12 +106,12 @@ function VarTable({ title, vars, badgeDirection, tracedVariable, onTraceVariable
         <tbody>
           {vars.map((v) => (
             <tr key={v.id} className="sas-table__row">
-              <td className="sas-table__td flow-var-table__col-name" title={onTraceVariable ? undefined : v.name}>
+              <td className="sas-table__td flow-var-table__col-name">
                 {onTraceVariable
                   ? <TraceVariableButton name={v.name} traced={tracedVariable} onTrace={onTraceVariable} />
                   : v.name}
               </td>
-              <td className="sas-table__td flow-var-table__col-desc" title={v.description ?? ''}>{v.description ?? ''}</td>
+              <td className="sas-table__td flow-var-table__col-desc">{v.description ?? ''}</td>
               <td className="sas-table__td">
                 <span className={directionBadgeClass(v.direction)}>
                   {directionLabel(v.direction)}
@@ -127,7 +129,7 @@ function VarTable({ title, vars, badgeDirection, tracedVariable, onTraceVariable
 }
 
 export default function FlowHeader({
-  flow, subDecisionCache, restApiCache, ruleSetCache, onShowWorkflowHistory, tracedVariable, onTraceVariable,
+  flow, subDecisionCache, restApiCache, ruleSetCache, onShowWorkflowHistory, onAddTracing, tracedVariable, onTraceVariable,
 }: FlowHeaderProps) {
   const traceProps = { tracedVariable, onTraceVariable };
   const sig = flow.signature ?? [];
@@ -155,12 +157,19 @@ export default function FlowHeader({
             <span className="flow-wf-badge">No Workflow</span>
           )}
         </div>
-        <FlowExportButton
-          flow={flow}
-          subDecisionCache={subDecisionCache}
-          restApiCache={restApiCache}
-          ruleSetCache={ruleSetCache}
-        />
+        <div className="flow-header__actions">
+          {onAddTracing && (
+            <Button variant="secondary" size="small" onClick={onAddTracing}>
+              Add tracing
+            </Button>
+          )}
+          <FlowExportButton
+            flow={flow}
+            subDecisionCache={subDecisionCache}
+            restApiCache={restApiCache}
+            ruleSetCache={ruleSetCache}
+          />
+        </div>
       </div>
       {flow.description && <p className="flow-header__desc">{flow.description}</p>}
 

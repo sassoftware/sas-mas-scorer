@@ -12,6 +12,26 @@ import { TRACE_ROLE_LABELS, type TraceRole } from '../../../flow/variableUsage';
  */
 export const FlowTraceContext = createContext<ReadonlyMap<string, TraceRole> | null>(null);
 
+/** A run being played on the diagram: the nodes it passed and where it is now. */
+export interface FlowReplayState {
+  visited: ReadonlySet<string>;
+  current: string | null;
+}
+
+/** The decision trace player's position, or null when no run is played. */
+export const FlowReplayContext = createContext<FlowReplayState | null>(null);
+
+/** Traced records per node, when a batch is shown on the diagram. */
+export interface FlowPopulationState {
+  nodeCounts: ReadonlyMap<string, number>;
+  total: number;
+}
+
+export const FlowPopulationContext = createContext<FlowPopulationState | null>(null);
+
+const percent = (n: number, total: number): string =>
+  total > 0 ? `${n === total ? 100 : Math.min(99.9, Math.round((n / total) * 1000) / 10)}%` : '0%';
+
 const ROLE_TAGS: Record<TraceRole, { className: string; title: string }> = {
   writes: { className: 'sas-badge sas-badge--direction-output', title: 'Its rules or assignments set the variable' },
   reads: { className: 'sas-badge sas-badge--direction-input', title: 'Its rules or condition read the variable' },
@@ -51,19 +71,42 @@ interface NodeFrameProps {
  */
 export default function NodeFrame({ id, selected, unavailable, children }: NodeFrameProps) {
   const roles = useContext(FlowTraceContext);
+  const replay = useContext(FlowReplayContext);
+  const population = useContext(FlowPopulationContext);
   const role = roles?.get(id);
+  // Batch counts show only while neither a variable trace nor a played run is on.
+  const count = !roles && !replay && population ? (population.nodeCounts.get(id) ?? 0) : null;
+  // The variable trace, when on, decides the styling; otherwise a played run.
+  const replayState = !roles && replay
+    ? (replay.current === id ? 'current' : replay.visited.has(id) ? 'visited' : null)
+    : null;
   const classes = ['flow-node'];
   if (selected) classes.push('flow-node--selected');
   if (role) classes.push(`flow-node--trace-${role}`);
   else if (roles) classes.push('flow-node--dimmed');
+  else if (replayState) classes.push(`flow-node--replay-${replayState}`);
+  else if (replay) classes.push('flow-node--dimmed');
+  else if (count === 0) classes.push('flow-node--dimmed');
 
   const tag = role ? ROLE_TAGS[role] : null;
   return (
     <div className={classes.join(' ')}>
       {selected && <span className="sr-only">Selected. </span>}
-      {(tag || unavailable) && (
+      {replayState === 'visited' && <span className="sr-only">On the path of the played run. </span>}
+      {(tag || unavailable || replayState === 'current' || count !== null) && (
         <div className="flow-node__tags">
           {tag && role && <span className={`flow-node__tag ${tag.className}`} title={tag.title}>{TRACE_ROLE_LABELS[role]}</span>}
+          {count !== null && population && (
+            <span
+              className={`flow-node__tag sas-badge ${count > 0 ? 'sas-badge--info' : 'sas-badge--default'}`}
+              title={count > 0 ? `${count} of ${population.total} traced records passed this node` : 'No traced record passed this node'}
+            >
+              {count > 0 ? `${count.toLocaleString()} · ${percent(count, population.total)}` : 'Not reached'}
+            </span>
+          )}
+          {replayState === 'current' && (
+            <span className="flow-node__tag sas-badge sas-badge--info" title="The step the player is on">Now</span>
+          )}
           {unavailable && (
             <span
               className="flow-node__tag sas-badge sas-badge--warning"

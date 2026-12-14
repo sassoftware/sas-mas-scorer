@@ -26,7 +26,12 @@ export type SessionRenewal = 'renewed' | 'dismissed' | 'unavailable';
  * check said the session was fine (for example, the tokens are unexpired but
  * SAS Logon no longer accepts them for every service).
  */
-type SessionExpiredHandler = (options: { force: boolean }) => Promise<SessionRenewal>;
+/**
+ * `prompt`: false once the user has closed the prompt: the quiet check still
+ * runs (a request turned away by one busy service is retried), but a session
+ * that really ended fails the request instead of reopening the prompt.
+ */
+type SessionExpiredHandler = (options: { force: boolean; prompt: boolean }) => Promise<SessionRenewal>;
 
 let handler: SessionExpiredHandler | null = null;
 let pending: Promise<SessionRenewal> | null = null;
@@ -49,9 +54,10 @@ export function setSessionExpiredHandler(next: SessionExpiredHandler): () => voi
 /** Called by the API client on a response that shows the session has ended. */
 export function requestSessionRenewal(options: { force?: boolean } = {}): Promise<SessionRenewal> {
   if (pending) return pending;
-  if (dismissed) return Promise.resolve('dismissed');
+  const force = options.force ?? false;
+  if (dismissed && force) return Promise.resolve('dismissed');
   if (!handler) return Promise.resolve('unavailable');
-  const current = handler({ force: options.force ?? false })
+  const current = handler({ force, prompt: !dismissed })
     .catch((): SessionRenewal => 'dismissed')
     .then((result) => {
       if (result === 'dismissed') dismissed = true;
