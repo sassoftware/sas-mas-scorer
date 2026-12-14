@@ -188,6 +188,21 @@
   margin-bottom: var(--space-2);
 }
 
+.scr-nodepath__num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.scr-nodepath__total {
+  font-weight: var(--font-weight-bold);
+  text-align: left;
+}
+
+.scr-nodepath__total.scr-nodepath__num {
+  text-align: right;
+}
+
 .scr-batch__pick,
 .scr-batch__run {
   display: flex;

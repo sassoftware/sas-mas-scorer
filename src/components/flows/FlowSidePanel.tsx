@@ -109,8 +109,11 @@ function VariableTable({ variables }: { variables: { name: string; direction?: s
       </thead>
       <tbody>
         {variables.map((v, i) => (
-          <tr className="sas-table__row" key={i} title={v.description || undefined}>
-            <td className="sas-table__td">{v.name}</td>
+          <tr className="sas-table__row" key={i}>
+            <td className="sas-table__td">
+              {v.name}
+              {v.description && <span className="flow-sp-var-desc">{v.description}</span>}
+            </td>
             <td className="sas-table__td">
               <span className={directionBadgeClass(v.direction)}>
                 {directionLabel(v.direction)}
@@ -156,8 +159,11 @@ function ParamTable({ params, mappings }: { params: RestApiParam[]; mappings?: S
         {params.map((p, i) => {
           const bound = boundDecisionVariable(p.value, mappings);
           return (
-            <tr className="sas-table__row" key={i} title={p.description || undefined}>
-              <td className="sas-table__td">{p.key}</td>
+            <tr className="sas-table__row" key={i}>
+              <td className="sas-table__td">
+                {p.key}
+                {p.description && <span className="flow-sp-var-desc">{p.description}</span>}
+              </td>
               <td className="sas-table__td"><TemplateText text={p.value ?? ''} /></td>
               <td className="sas-table__td">{bound ?? '\u2014'}</td>
             </tr>
@@ -1074,8 +1080,11 @@ export default function FlowSidePanel({
                   </thead>
                   <tbody>
                     {modelDetail.inputVariables.map((v, i) => (
-                      <tr className="sas-table__row" key={i} title={v.description || undefined}>
-                        <td className="sas-table__td">{v.name}</td>
+                      <tr className="sas-table__row" key={i}>
+                        <td className="sas-table__td">
+                          {v.name}
+                          {v.description && <span className="flow-sp-var-desc">{v.description}</span>}
+                        </td>
                         <td className="sas-table__td">{v.role ?? ''}</td>
                         <td className="sas-table__td">{v.type ?? ''}</td>
                         <td className="sas-table__td">{displayLength(v.length, v.type)}</td>
@@ -1099,8 +1108,11 @@ export default function FlowSidePanel({
                   </thead>
                   <tbody>
                     {modelDetail.outputVariables.map((v, i) => (
-                      <tr className="sas-table__row" key={i} title={v.description || undefined}>
-                        <td className="sas-table__td">{v.name}</td>
+                      <tr className="sas-table__row" key={i}>
+                        <td className="sas-table__td">
+                          {v.name}
+                          {v.description && <span className="flow-sp-var-desc">{v.description}</span>}
+                        </td>
                         <td className="sas-table__td">{v.role ?? ''}</td>
                         <td className="sas-table__td">{v.type ?? ''}</td>
                         <td className="sas-table__td">{displayLength(v.length, v.type)}</td>

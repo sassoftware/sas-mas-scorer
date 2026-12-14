@@ -1,7 +1,8 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Card, CardBody, CardHeader } from '../common/Card';
 import { Button } from '../common/Button';
 import { Alert } from '../common/Alert';
@@ -17,6 +18,11 @@ import {
 } from '../../api/scr';
 import { csvRecords, prepareRows, toCsv, type ScrPreparedRows } from '../../utils/scrInputs';
 import { downloadTextFile } from '../../utils/csv';
+import { scrTraceBatch } from '../trace/useTraceViews';
+import { saveTraceBatch } from '../../utils/trace/playerStore';
+
+// The trace views under the results; they bring the diagram library, so they load when first shown.
+const TraceWorkbench = lazy(() => import('../trace/TraceWorkbench'));
 
 /** Rows per request on a batch-mode container. */
 const BATCH_SIZE = 200;
@@ -54,6 +60,21 @@ export const ScrBatchPanel: React.FC<ScrBatchPanelProps> = ({ info, onStepId, on
   const [durationMs, setDurationMs] = useState<number | null>(null);
   const cancelRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const navigate = useNavigate();
+
+  // Traced records: their paths on the decision revision the traces name.
+  const traceBatch = useMemo(
+    () =>
+      results && !running
+        ? scrTraceBatch(
+            info.name,
+            results.map((r) => ({ row: r.row, inputs: r.inputs, outputs: r.status === 'scored' ? r.outputs : null, error: r.error })),
+            `${fileName ?? 'the file'}, ${results.length.toLocaleString()} row${results.length === 1 ? '' : 's'}`,
+            Date.now(),
+          )
+        : null,
+    [results, running, info.name, fileName],
+  );
 
   const prepared: ScrPreparedRows | null = useMemo(
     () => (records ? prepareRows(info, records) : null),
@@ -195,6 +216,7 @@ export const ScrBatchPanel: React.FC<ScrBatchPanelProps> = ({ info, onStepId, on
   const failed = results?.filter((r) => r.status === 'failed').length ?? 0;
 
   return (
+    <>
     <Card>
       <CardHeader>Score a file</CardHeader>
       <CardBody>
@@ -329,5 +351,17 @@ export const ScrBatchPanel: React.FC<ScrBatchPanelProps> = ({ info, onStepId, on
         )}
       </CardBody>
     </Card>
+    {traceBatch && (
+      <Suspense fallback={null}>
+        <TraceWorkbench
+          sourceURI={traceBatch.sourceURI}
+          batch={traceBatch}
+          onOpenFlowPage={() => {
+            navigate(`/flows/${encodeURIComponent(traceBatch.decisionId)}?batch=${encodeURIComponent(saveTraceBatch({ ...traceBatch }))}`);
+          }}
+        />
+      </Suspense>
+    )}
+    </>
   );
 };

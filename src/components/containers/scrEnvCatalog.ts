@@ -14,6 +14,10 @@
  * reserved), the TLS variables (the app publishes port 8080 only), the Batch
  * Agent's variables (Kubernetes jobs) and names found in images but not
  * documented.
+ *
+ * One exception: SAS_SCR_LOG_LEVEL_App.tk.SID.Perf is not in the guide but is
+ * read by decision images (checked 2026-12); MAS Scorer sets it for new
+ * containers so it can show a decision's node path.
  */
 
 import catalog from './scrEnvCatalog.json';

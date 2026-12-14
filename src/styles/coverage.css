@@ -517,3 +517,13 @@
   font-size: var(--font-size-xs);
   color: var(--sas-text-muted);
 }
+
+/* Rule coverage from traced records shown on a decision's flow page. */
+.coverage-rules__cell {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}

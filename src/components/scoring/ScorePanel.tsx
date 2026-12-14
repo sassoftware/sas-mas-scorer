@@ -1,8 +1,9 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { lazy, Suspense, useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
+import { useNavigate } from 'react-router-dom';
 import { Module, Step, ModuleSource, getModuleType } from '../../types';
 import { Card, CardHeader, CardBody, CardFooter } from '../common/Card';
 import { Button } from '../common/Button';
@@ -30,6 +31,7 @@ import {
   sleep,
 } from './batchRunner';
 import { CasUploadDialog } from './CasUploadDialog';
+import { SaveRecordsDialog } from '../trace/SaveRecordsDialog';
 import { SaveScenarioDialog } from './SaveScenarioDialog';
 import { SaveBatchScenariosDialog } from './SaveBatchScenariosDialog';
 import { SaveTestDialog } from './SaveTestDialog';
@@ -43,6 +45,14 @@ import { DataGridParamInfo } from './DataGridInputModal';
 import { coerceDatagridValue } from '../../utils/datagrid';
 import { saveTextFile } from '../../utils/download';
 import { checkRow, formatCheckValue, hasExpectation } from '../../utils/expectedValues';
+import { findTraceValue, isTraceOutputName, isTraceHelperName } from '../../utils/trace/contract';
+import { TracePanel } from '../trace/TracePanel';
+import { saveTraceBatch, saveTraceRun, type TraceBatch, type TraceBatchRecord, type TraceRun } from '../../utils/trace/playerStore';
+import { useBatchTrace } from '../trace/useBatchTrace';
+
+// The trace views under the results; they bring the diagram library, so they load when first shown.
+const TraceWorkbench = lazy(() => import('../trace/TraceWorkbench'));
+const BatchSankey = lazy(() => import('../trace/BatchSankey'));
 
 interface ScorePanelProps {
   module: Module;
@@ -69,6 +79,9 @@ const EMPTY_SIGNATURE: DecisionSignatureVariable[] = [];
 const EMPTY_DATAGRID_PARAMS: Record<string, DataGridParamInfo> = {};
 const EMPTY_BATCH_RUN: BatchRun = { results: [], stats: null };
 const EMPTY_BATCH_RESULTS: BatchResult[] = [];
+
+// The trace output and its working variables are shown by the Trace card.
+const hideTraceOutput = (name: string): boolean => isTraceOutputName(name) || isTraceHelperName(name);
 
 /** A scenario loaded into the form, kept to show its expected values after the run. */
 interface LoadedScenarioState {
@@ -99,6 +112,7 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
   // step's run history (both in this browser tab only; see scoringSession.ts)
   const sessionKey = useMemo(() => scoringSessionKey(module.id, step.id), [module.id, step.id]);
   const inputNames = useMemo(() => (step.inputs ?? []).map(p => p.name), [step.inputs]);
+  const formParameters = useMemo(() => step.inputs ?? [], [step.inputs]);
   const {
     values: inputValues,
     setValues: setInputValues,
@@ -145,6 +159,7 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
   // Parallel requests of each mode's last run, reused by "Retry failed rows"
   const lastConcurrencyRef = useRef<Record<BatchMode, number>>({ batch: 2, casTable: 2 });
   const [showCasUpload, setShowCasUpload] = useState(false);
+  const [saveRecordsMode, setSaveRecordsMode] = useState<BatchMode | null>(null);
   const [showSaveScenario, setShowSaveScenario] = useState(false);
   const [showLoadScenario, setShowLoadScenario] = useState(false);
   const [showBatchScenarios, setShowBatchScenarios] = useState(false);
@@ -291,11 +306,12 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
   // The results on screen belong to the inputs captured with the run
   // (outputInputValues), not to the live form. Compared as they would be
   // sent (buildStepInput sends `value ?? null` per input), so re-typing the
-  // same value or an auto-fill to identical values is not a change.
+  // same value or an auto-fill to identical values is not a change. The trace
+  // level is left out: it changes how much is traced, not the results.
   const sentInputsKey = useCallback(
     (values: Record<string, unknown>) =>
-      JSON.stringify((step.inputs ?? []).map(p => values[p.name] ?? null)),
-    [step.inputs]
+      JSON.stringify(formParameters.map(p => values[p.name] ?? null)),
+    [formParameters]
   );
   const inputsChangedSinceRun = useMemo(
     () => !!output && !!outputInputValues && sentInputsKey(outputInputValues) !== sentInputsKey(inputValues),
@@ -335,6 +351,70 @@ export const ScorePanel: React.FC<ScorePanelProps> = ({
   }, [sessionKey, step, executeWithValues, recordRun]);
 
   const handleExecute = useCallback(() => runValues(inputValues), [runValues, inputValues]);
+
+  // Hands the run on screen to the flow player, which opens the decision
+  // revision the module was published from.
+  const navigate = useNavigate();
+  const decisionIdOfSource = sourceURI?.match(/^\/decisions\/flows\/([^/]+)/)?.[1] ?? null;
+  const handlePlayTrace = useCallback((outputs: Array<{ name: string; value: unknown }>) => {
+    if (!sourceURI || !decisionIdOfSource) return;
+    const key = saveTraceRun({
+      sourceURI,
+      decisionId: decisionIdOfSource,
+      moduleName: module.name,
+      at: Date.now(),
+      inputs: outputInputValues ?? null,
+      outputs: outputs.map(o => ({ name: o.name, value: o.value })),
+    });
+    navigate(`/flows/${encodeURIComponent(decisionIdOfSource)}?trace=${encodeURIComponent(key)}`);
+  }, [sourceURI, decisionIdOfSource, module.name, outputInputValues, navigate]);
+
+  // Batches whose rows return a decision trace: their paths, and the way to the flow.
+  const fileTrace = useBatchTrace(sourceURI ?? null, batchRuns.batch.results);
+  const casTrace = useBatchTrace(sourceURI ?? null, batchRuns.casTable.results);
+
+  // Hand traced records to the flow page: a batch, or the runs of "Run all scenarios".
+  const openBatchFlow = useCallback((records: TraceBatchRecord[], source: string) => {
+    if (!sourceURI || !decisionIdOfSource) return;
+    const key = saveTraceBatch({
+      sourceURI,
+      decisionId: decisionIdOfSource,
+      moduleName: module.name,
+      moduleId: module.id,
+      stepId: step.id,
+      at: Date.now(),
+      source,
+      records,
+    });
+    navigate(`/flows/${decisionIdOfSource}?batch=${key}`);
+  }, [sourceURI, decisionIdOfSource, module.name, module.id, step.id, navigate]);
+
+  // A line of the Decision trace card asks the player on this screen for its step.
+  const [stepRequest, setStepRequest] = useState<{ nodeId: string; seq: number } | null>(null);
+
+  // The trace views on this screen: the run on display, and each batch's records.
+  const hereRun = useMemo<TraceRun | null>(() => {
+    const outputs = output?.outputs;
+    if (!sourceURI || !decisionIdOfSource || !outputs || !findTraceValue(outputs)) return null;
+    return {
+      key: '', sourceURI, decisionId: decisionIdOfSource, moduleName: module.name, at: Date.now(),
+      inputs: outputInputValues ?? null, outputs: outputs.map(o => ({ name: o.name, value: o.value })),
+    };
+  }, [output, sourceURI, decisionIdOfSource, module.name, outputInputValues]);
+
+  const hereBatch = useCallback((mode: BatchMode, results: BatchResult[]): TraceBatch | null => {
+    if (!sourceURI || !decisionIdOfSource || results.length === 0) return null;
+    return {
+      key: '', sourceURI, decisionId: decisionIdOfSource, moduleName: module.name, moduleId: module.id, stepId: step.id,
+      at: Date.now(),
+      source: `${mode === 'batch' ? 'the uploaded file' : 'the CAS table'}, ${results.length.toLocaleString()} row${results.length === 1 ? '' : 's'}`,
+      records: results.map(r => ({ row: r.rowIndex + 1, inputs: r.input, outputs: r.output?.outputs ?? null, error: r.error })),
+    };
+  }, [sourceURI, decisionIdOfSource, module.name, module.id, step.id]);
+  const fileResults = batchRuns.batch.results;
+  const casResults = batchRuns.casTable.results;
+  const fileBatchHere = useMemo(() => (fileTrace.traced ? hereBatch('batch', fileResults) : null), [fileTrace.traced, hereBatch, fileResults]);
+  const casBatchHere = useMemo(() => (casTrace.traced ? hereBatch('casTable', casResults) : null), [casTrace.traced, hereBatch, casResults]);
 
   const handleReset = useCallback(() => {
     setInputValues({});
@@ -1644,7 +1724,7 @@ title;`;
                 </div>
               }
             >
-              <h3>Input Parameters ({step.inputs?.length ?? 0})</h3>
+              <h3>Input Parameters ({formParameters.length})</h3>
             </CardHeader>
             <CardBody>
               {(draftRestored || inputNotice) && (
@@ -1666,7 +1746,7 @@ title;`;
                 </div>
               )}
               <InputForm
-                parameters={step.inputs ?? []}
+                parameters={formParameters}
                 values={inputValues}
                 onChange={setInputValues}
                 disabled={executing}
@@ -1748,7 +1828,26 @@ title;`;
                   executionTime={executionTime}
                   expected={scenarioMatchesOutput ? loadedScenario?.expected : null}
                   expectedSource={loadedScenario?.name}
+                  hideOutput={hideTraceOutput}
                 />
+              </div>
+              <div className={outputStale ? 'score-panel__output--stale' : undefined}>
+                <TracePanel
+                  outputs={output.outputs ?? []}
+                  sourceURI={sourceURI}
+                  onPlay={decisionIdOfSource && !outputStale && !hereRun ? handlePlayTrace : undefined}
+                  onStepSelect={hereRun ? (nodeId) => setStepRequest(prev => ({ nodeId, seq: (prev?.seq ?? 0) + 1 })) : undefined}
+                />
+                {hereRun && (
+                  <Suspense fallback={<Loading size="small" message="Loading the diagram…" />}>
+                    <TraceWorkbench
+                      sourceURI={hereRun.sourceURI}
+                      run={hereRun}
+                      stepRequest={stepRequest}
+                      onOpenFlowPage={outputStale ? undefined : () => handlePlayTrace(hereRun.outputs)}
+                    />
+                  </Suspense>
+                )}
               </div>
               {loadedScenario && !scenarioMatchesOutput && (
                 <p className="score-panel__stale-note">
@@ -1773,7 +1872,7 @@ title;`;
         {visitedModes.has('batch') && (
           <div className="score-panel__mode-body" id="score-panel-batch" role="tabpanel" aria-labelledby="score-tab-batch" hidden={executionMode !== 'batch'}>
             <FileUpload
-              parameters={step.inputs ?? []}
+              parameters={formParameters}
               outputParameters={step.outputs ?? []}
               onExecuteBatch={handleBatchExecuteFile}
               executing={batchExecuting}
@@ -1794,6 +1893,24 @@ title;`;
             {batchRuns.batch.results.length > 0 && runningBatchMode !== 'batch' && (
               <BatchResults
                 results={batchRuns.batch.results}
+                trace={fileTrace}
+                renderPaths={fileBatchHere ? (play, backToTable, openInsideSankey) => (
+                  <Suspense fallback={<Loading size="small" message="Loading the diagram…" />}>
+                    <TraceWorkbench
+                      sourceURI={fileBatchHere.sourceURI}
+                      batch={fileBatchHere}
+                      bare
+                      playRequest={play}
+                      onBackToTable={backToTable}
+                      onOpenInsideSankey={openInsideSankey}
+                    />
+                  </Suspense>
+                ) : undefined}
+                renderSankey={fileBatchHere && fileTrace.aggregate && fileTrace.graph ? (focus) => (
+                  <Suspense fallback={<Loading size="small" message="Loading the Sankey…" />}>
+                    <BatchSankey batch={fileBatchHere} aggregate={fileTrace.aggregate!} graph={fileTrace.graph!} focus={focus} />
+                  </Suspense>
+                ) : undefined}
                 parameters={step.outputs ?? []}
                 stats={batchRuns.batch.stats}
                 retryOutcome={batchRuns.batch.retry}
@@ -1802,9 +1919,11 @@ title;`;
                 onClear={handleClearBatchResults}
                 onDownload={handleDownloadResults}
                 onUploadToCas={() => setShowCasUpload(true)}
+                onSaveRecords={decisionIdOfSource ? () => setSaveRecordsMode('batch') : undefined}
                 onSaveAsScenarios={moduleType === 'Decision' && sourceURI ? handleSaveAsScenarios : undefined}
               />
             )}
+
           </div>
         )}
 
@@ -1812,7 +1931,7 @@ title;`;
         {visitedModes.has('casTable') && (
           <div className="score-panel__mode-body" id="score-panel-casTable" role="tabpanel" aria-labelledby="score-tab-casTable" hidden={executionMode !== 'casTable'}>
             <CasTableScore
-              parameters={step.inputs ?? []}
+              parameters={formParameters}
               outputParameters={step.outputs ?? []}
               onExecuteBatch={handleBatchExecuteCas}
               executing={batchExecuting}
@@ -1835,6 +1954,24 @@ title;`;
             {batchRuns.casTable.results.length > 0 && runningBatchMode !== 'casTable' && (
               <BatchResults
                 results={batchRuns.casTable.results}
+                trace={casTrace}
+                renderPaths={casBatchHere ? (play, backToTable, openInsideSankey) => (
+                  <Suspense fallback={<Loading size="small" message="Loading the diagram…" />}>
+                    <TraceWorkbench
+                      sourceURI={casBatchHere.sourceURI}
+                      batch={casBatchHere}
+                      bare
+                      playRequest={play}
+                      onBackToTable={backToTable}
+                      onOpenInsideSankey={openInsideSankey}
+                    />
+                  </Suspense>
+                ) : undefined}
+                renderSankey={casBatchHere && casTrace.aggregate && casTrace.graph ? (focus) => (
+                  <Suspense fallback={<Loading size="small" message="Loading the Sankey…" />}>
+                    <BatchSankey batch={casBatchHere} aggregate={casTrace.aggregate!} graph={casTrace.graph!} focus={focus} />
+                  </Suspense>
+                ) : undefined}
                 parameters={step.outputs ?? []}
                 stats={batchRuns.casTable.stats}
                 retryOutcome={batchRuns.casTable.retry}
@@ -1843,9 +1980,11 @@ title;`;
                 onClear={handleClearBatchResults}
                 onDownload={handleDownloadResults}
                 onUploadToCas={() => setShowCasUpload(true)}
+                onSaveRecords={decisionIdOfSource ? () => setSaveRecordsMode('casTable') : undefined}
                 onSaveAsScenarios={moduleType === 'Decision' && sourceURI ? handleSaveAsScenarios : undefined}
               />
             )}
+
           </div>
         )}
       </div>
@@ -1860,6 +1999,24 @@ title;`;
         />
       )}
 
+      {saveRecordsMode && sourceURI && (
+        <SaveRecordsDialog
+          records={batchRuns[saveRecordsMode].results.map(r => ({
+            row: r.rowIndex + 1,
+            inputs: r.input,
+            outputs: r.output?.outputs ?? null,
+            error: r.error,
+            expected: r.expected,
+            runtimeMs: r.executionTime,
+          }))}
+          sourceURI={sourceURI}
+          moduleName={module.name}
+          inputs={step.inputs ?? []}
+          outputs={step.outputs ?? []}
+          onClose={() => setSaveRecordsMode(null)}
+        />
+      )}
+
       {showLoadScenario && sourceURI && (
         <LoadScenarioDialog
           sourceURI={sourceURI}
@@ -1867,6 +2024,7 @@ title;`;
           step={step}
           signature={decisionSignature}
           onLoad={handleLoadScenario}
+          onShowFlow={decisionIdOfSource ? (records, source) => openBatchFlow(records, `the runs of ${source}`) : undefined}
           onClose={() => setShowLoadScenario(false)}
         />
       )}

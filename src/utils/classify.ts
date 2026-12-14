@@ -158,3 +158,19 @@ export function buildBranchCaseExpression(bc: { simpleCondition?: Step['conditio
   }
   return bc.label ?? 'Case';
 }
+
+/** Every sub-decision URI the steps reference, at any depth of branches, in a parallel process too. */
+export function collectSubDecisionUris(steps: Step[]): string[] {
+  const uris: string[] = [];
+  for (const step of steps) {
+    if (step.customObject?.type === 'decision') uris.push(step.customObject.uri);
+    for (const pn of step.nodes ?? []) if (pn.uri) uris.push(pn.uri);
+    uris.push(...collectSubDecisionUris(extractSteps(step.onTrue)));
+    uris.push(...collectSubDecisionUris(extractSteps(step.onFalse)));
+    uris.push(...collectSubDecisionUris(step.steps ?? []));
+    for (const bc of step.branchCases ?? []) uris.push(...collectSubDecisionUris(extractSteps(bc.onTrue)));
+    uris.push(...collectSubDecisionUris(extractSteps(step.defaultCase)));
+    for (const tc of step.abTestCases ?? []) uris.push(...collectSubDecisionUris(extractSteps(tc.onTrue)));
+  }
+  return uris;
+}

@@ -20,3 +20,4 @@ export * from './ChunkErrorBoundary';
 export * from './DownloadFallback';
 export * from './ListTable';
 export * from './FileIntake';
+export * from './ClampedText';

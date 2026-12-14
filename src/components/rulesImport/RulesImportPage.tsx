@@ -32,7 +32,10 @@ import {
   autoFixNormalizable,
 } from '../../utils/rulesImport/validate';
 import { acceptedRuleSetIds, interpretImportResponse } from '../../utils/rulesImport/multipart';
-import { postRulesCsv, runPreflight } from '../../api/businessRulesImport';
+import { findRuleSets, postRulesCsv, runPreflight } from '../../api/businessRulesImport';
+import { getFolderByPath } from '../../api/folders';
+import { traceImportedRuleSet } from '../../api/traceGenerator';
+import { addTraceRows, hasTraceEntry } from '../../utils/rulesImport/traceRows';
 import { COL, ROWS_PER_PAGE } from '../../utils/rulesImport/constants';
 import {
   RULE_CSV_COLUMNS,
@@ -41,9 +44,23 @@ import {
   ImportOutcome,
   ImportPhase,
   PreflightState,
+  RuleSetGroup,
 } from '../../types/rulesImport';
 
 const HEADER_LINE = RULE_CSV_COLUMNS.join(',');
+
+interface TraceWriteLine {
+  name: string;
+  text: string;
+  error?: boolean;
+}
+
+interface TraceWriteState {
+  running: boolean;
+  /** What is being written now. */
+  current: string | null;
+  lines: TraceWriteLine[];
+}
 
 type WizardStep = 'upload' | 'review' | 'checks' | 'import';
 
@@ -66,6 +83,8 @@ export const RulesImportPage: React.FC = () => {
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [editedRows, setEditedRows] = useState<Set<number>>(new Set());
+  // The trace actions written after an import (rule sets with the trace entry rule).
+  const [traceWrite, setTraceWrite] = useState<TraceWriteState | null>(null);
   const [page, setPage] = useState(0);
   const [onlyIssueRows, setOnlyIssueRows] = useState(false);
   // CSV pasted into Paste text, read by Validate & Continue.
@@ -225,6 +244,7 @@ export const RulesImportPage: React.FC = () => {
   const resetForNewFile = useCallback(() => {
     setPreflight(null);
     setOutcome(null);
+    setTraceWrite(null);
     setAcceptedIds(new Map());
     setRetryScope(null);
     setEditedRows(new Set());
@@ -313,6 +333,23 @@ export const RulesImportPage: React.FC = () => {
     } else {
       setNotice('Nothing to normalize.');
     }
+  };
+
+  const handleAddTrace = () => {
+    const result = addTraceRows(rows);
+    if (result.added === 0) {
+      setNotice('Every rule set has the trace entry rule already.');
+      return;
+    }
+    setRows(result.rows);
+    // Rows moved, so marks by row number no longer point at the same rows.
+    setEditedRows(new Set());
+    setFocusTarget(null);
+    lastErrorJumpRef.current = -1;
+    setNotice(
+      `Added the trace entry rule to ${result.added} rule set${result.added === 1 ? '' : 's'}` +
+        `${result.already > 0 ? ` (${result.already} had it)` : ''}. The trace actions of the other rules are added after the import.`,
+    );
   };
 
   /** Rows still carrying a ruleset_id or rule_id from the environment they were exported from. */
@@ -481,6 +518,40 @@ export const RulesImportPage: React.FC = () => {
     }
   };
 
+  /** The rule set an accepted group became: the ID the import returned, else the one of that name in its folder. */
+  const importedRuleSetId = async (group: RuleSetGroup, ids: Map<string, string>): Promise<string> => {
+    const returned = ids.get(group.key);
+    if (returned) return returned;
+    const folder = group.folderPath ? await getFolderByPath(group.folderPath) : null;
+    const matches = await findRuleSets(group.name, folder ? `/folders/folders/${folder.id}` : undefined);
+    if (matches.length !== 1) {
+      throw new Error(matches.length === 0 ? 'The imported rule set could not be found.' : 'More than one rule set has this name, so the imported one is not known.');
+    }
+    return matches[0].id;
+  };
+
+  /** Rules Import "Add trace actions", second half: the rule set ID in the entry rule and the trace action in every rule. */
+  const writeImportedTraces = async (targets: RuleSetGroup[], ids: Map<string, string>) => {
+    const lines: TraceWriteLine[] = [];
+    setTraceWrite({ running: true, current: null, lines: [] });
+    for (const group of targets) {
+      setTraceWrite({ running: true, current: group.name, lines: [...lines] });
+      try {
+        const id = await importedRuleSetId(group, ids);
+        const done = await traceImportedRuleSet(id, group.name, (i, total) =>
+          setTraceWrite({ running: true, current: `${group.name}: rule ${i + 1} of ${total}`, lines: [...lines] }),
+        );
+        lines.push({
+          name: group.name,
+          text: `trace action added to ${done.traced} rule${done.traced === 1 ? '' : 's'}${done.unchanged > 0 ? `, ${done.unchanged} had it` : ''}`,
+        });
+      } catch (err) {
+        lines.push({ name: group.name, text: err instanceof Error ? err.message : 'The trace actions could not be written.', error: true });
+      }
+    }
+    setTraceWrite({ running: false, current: null, lines });
+  };
+
   const handleConfirmImport = async () => {
     setPhase('importing');
     setGlobalError(null);
@@ -496,6 +567,10 @@ export const RulesImportPage: React.FC = () => {
       setEditedRows(new Set());
       setPhase('imported');
       if (result.acceptedKeys.length > 0) void refreshChecksAfterImport();
+      const ids = acceptedRuleSetIds(raw, contentType);
+      const toTrace = groups.filter((g) => result.acceptedKeys.includes(g.key) && hasTraceEntry(rows, g.rowIndexes));
+      if (toTrace.length > 0) void writeImportedTraces(toTrace, ids);
+      else setTraceWrite(null);
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : 'Import failed.');
       setPhase('ready');
@@ -679,6 +754,19 @@ export const RulesImportPage: React.FC = () => {
               <Button variant="tertiary" size="small" onClick={handleAutoFix}>
                 Auto-fix formatting
               </Button>
+              <Button
+                variant="tertiary"
+                size="small"
+                onClick={handleAddTrace}
+                disabled={retryScope !== null}
+                title={
+                  retryScope !== null
+                    ? 'Not while only the rejected rule sets are to be imported again.'
+                    : 'Put the decision trace entry rule first in every rule set. After the import the app adds the trace action to every other rule.'
+                }
+              >
+                Add trace actions
+              </Button>
               <Button variant="secondary" size="small" onClick={handleDownloadCorrected}>
                 Download corrected CSV
               </Button>
@@ -854,6 +942,28 @@ export const RulesImportPage: React.FC = () => {
 
           {importBlockedReason && <p className="rules-import__blocked-hint">{importBlockedReason}</p>}
 
+          {traceWrite && (
+            <section className="rules-import__trace" aria-labelledby="rules-import-trace-title">
+              <h3 id="rules-import-trace-title" className="rules-import__trace-title">Trace actions</h3>
+              <p role="status" className="rules-import__trace-status">
+                {traceWrite.running
+                  ? `Adding trace actions${traceWrite.current ? `: ${traceWrite.current}` : ''}…`
+                  : traceWrite.lines.some((l) => l.error)
+                    ? 'Some trace actions could not be written; the rule sets were imported without them.'
+                    : 'Trace actions written. Each rule writes its row from trace level 1; use Add tracing on the decision to trace its branches and stamp the version.'}
+              </p>
+              {traceWrite.lines.length > 0 && (
+                <ul className="rules-import__trace-list">
+                  {traceWrite.lines.map((l) => (
+                    <li key={l.name} className={l.error ? 'rules-import__trace-error' : undefined}>
+                      <strong>{l.name}</strong>: {l.text}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+
           {outcome && (
             <ImportResultPanel
               outcome={outcome}
@@ -874,6 +984,7 @@ export const RulesImportPage: React.FC = () => {
         <ImportConfirmDialog
           entries={confirmEntries}
           scopeLabel={scopeLabel}
+          traceCount={scopeGroups.filter((g) => hasTraceEntry(rows, g.rowIndexes)).length}
           onConfirm={handleConfirmImport}
           onCancel={() => setPhase(preflightFresh ? 'ready' : 'editing')}
         />

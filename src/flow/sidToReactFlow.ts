@@ -85,6 +85,13 @@ function nodeBadges(
   return restApiNodeData(state, step, nodeType) ?? ruleSetNodeData(state, step, nodeType);
 }
 
+/** The edge label of an A/B test case, as the diagram draws it. */
+export function abTestCaseLabel(tc: { label?: string; percent?: number }): string {
+  return tc.label
+    ? `${tc.label}${tc.percent != null ? ` (${tc.percent}%)` : ''}`
+    : `${tc.percent ?? '?'}%`;
+}
+
 function nextId(state: ConversionState): string {
   return `n${state.idCounter++}`;
 }
@@ -186,9 +193,7 @@ function processSteps(
 
       const branchTerminals: Pending[] = [];
       for (const tc of step.abTestCases) {
-        const caseLabel = tc.label
-          ? `${tc.label}${tc.percent != null ? ` (${tc.percent}%)` : ''}`
-          : `${tc.percent ?? '?'}%`;
+        const caseLabel = abTestCaseLabel(tc);
         const trueSteps = extractSteps(tc.onTrue);
         if (trueSteps.length > 0) {
           const result = processSteps(state, trueSteps, [{ nodeId: abtestNid, edgeLabel: caseLabel }]);
@@ -274,6 +279,9 @@ function processSteps(
         };
         addNode(state, caseNid, 'condition', caseExpr, syntheticStep, {
           expression: caseExpr,
+          branchStepId: step.id,
+          caseId: bc.id,
+          caseIds: step.branchCases.map((c) => c.id),
         });
         connectPending(state, currentPending, caseNid);
         if (!firstId) firstId = caseNid;

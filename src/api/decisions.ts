@@ -106,3 +106,12 @@ export async function getWorkflowHistory(decisionId: string): Promise<WorkflowHi
   );
   return response.data;
 }
+
+/** The decision's revisions as "major.minor" by revision ID. */
+export async function getDecisionRevisionLabels(decisionId: string): Promise<Map<string, string>> {
+  const items = await fetchAllPaginated<{ id: string; majorRevision: number; minorRevision: number }>(
+    `/decisions/flows/${decisionId}/revisions`,
+    { pageSize: 200 },
+  );
+  return new Map(items.map((r) => [r.id, `${r.majorRevision}.${r.minorRevision}`]));
+}

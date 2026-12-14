@@ -1,0 +1,1676 @@
+/* Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved. */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* Decision tracing: the Trace card and the trace views. */
+
+.trace-panel {
+  margin-top: var(--space-2);
+}
+
+.trace-panel__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.trace-panel__header h3 {
+  margin: 0;
+}
+
+.trace-panel .sas-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.trace-bench {
+  margin-top: var(--space-4);
+}
+
+.trace-bench .sas-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* Inside the batch results' "Paths on the decision" view: no card of its own. */
+.trace-bench--bare {
+  margin-top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.trace-bench__note {
+  margin: 0;
+  color: var(--sas-gray-700);
+}
+
+/* The diagram beside its finder and player, a little lower than on the flow page. */
+.trace-bench__diagram .flow-diagram__canvas {
+  height: 520px;
+}
+
+.trace-bench .trace-pop {
+  margin-bottom: 0;
+}
+
+.trace-panel__note,
+.trace-panel__status {
+  margin: 0;
+  color: var(--sas-gray-700);
+}
+
+.trace-panel__explain {
+  margin: 0;
+  padding-left: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.trace-panel__line {
+  line-height: var(--line-height-normal);
+  overflow-wrap: anywhere;
+}
+
+.trace-panel__line-button {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--sas-gray-400);
+  cursor: pointer;
+}
+
+.trace-panel__line-button:hover {
+  text-decoration-color: currentColor;
+}
+
+.trace-panel__line-button:focus-visible {
+  outline: 2px solid var(--sas-blue-primary);
+  outline-offset: 2px;
+}
+
+.trace-panel__line--warn {
+  color: var(--sas-warning-dark);
+}
+
+/* The tag carries the warning in words, so the colour is never the only cue. */
+.trace-panel__line-tag {
+  display: inline-block;
+  margin-right: var(--space-2);
+  padding: 0 var(--space-1);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: var(--letter-spacing-wide);
+  color: var(--sas-warning-dark);
+  background-color: var(--sas-warning-light);
+  border-radius: var(--radius-sm);
+}
+
+.trace-panel__sequence h4 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+}
+
+.trace-panel__sequence ol,
+.trace-panel__problems,
+.trace-panel__helpers {
+  margin: 0;
+  padding-left: var(--space-6);
+}
+
+/* Kept a list item so the browser's disclosure arrow shows; the padding
+   gives the summary a target of at least --target-min. */
+.trace-panel__details summary {
+  cursor: pointer;
+  font-weight: var(--font-weight-medium);
+  color: var(--sas-gray-800);
+  display: list-item;
+  padding: 6px 0;
+  line-height: 20px;
+}
+
+.trace-panel__details summary:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+}
+
+.trace-panel__helpers code {
+  font-family: var(--font-family-mono);
+}
+
+/* ---- A run played on the flow diagram ----
+   Nodes on the path get a solid ring, the current one a heavier ring and a
+   "Now" tag (words, not colour alone); nodes off the path are dimmed by the
+   shared .flow-node--dimmed. Edges taken are drawn heavier, others recede. */
+
+.flow-node--replay-visited::before,
+.flow-node--replay-current::before {
+  content: '';
+  inset: -4px;
+}
+
+.flow-node--replay-visited::before {
+  border: 3px solid var(--sas-blue-primary);
+}
+
+.flow-node--replay-current::before {
+  inset: -6px;
+  border: 5px solid var(--sas-blue-dark);
+}
+
+.flow-diagram__canvas .react-flow__edge.flow-edge--replay .react-flow__edge-path {
+  stroke: var(--sas-blue-primary);
+  stroke-width: 3;
+}
+
+.flow-diagram__canvas .react-flow__edge.flow-edge--replay-off {
+  opacity: 0.3;
+}
+
+/* ---- The player in the diagram's side column ---- */
+
+.trace-player {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--sas-white);
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-lg);
+}
+
+.trace-player__title {
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+}
+
+.trace-player__meta {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--sas-text-muted);
+}
+
+.trace-player__transport {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.trace-player__copy,
+.trace-player__section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.trace-player__section-head .trace-player__section-title {
+  margin: 0;
+}
+
+.trace-player__copy-note {
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.trace-player__why {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--sas-blue-primary);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.trace-player__why:focus-visible,
+.trace-player__title:focus-visible {
+  outline: 2px solid var(--sas-blue-primary);
+  outline-offset: 2px;
+}
+
+.trace-player__speed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.trace-player__keys-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.trace-player__keys {
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.trace-player__keys summary {
+  cursor: pointer;
+}
+
+.trace-player__keys ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}
+
+.trace-player__keys p {
+  margin: var(--space-1) 0 0;
+}
+
+.trace-player__keys kbd {
+  padding: 0 4px;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  background: var(--sas-gray-100);
+  border: 1px solid var(--sas-gray-300);
+  border-radius: var(--radius-sm);
+}
+
+.trace-player__position {
+  margin-left: auto;
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.trace-player__now {
+  margin: 0;
+  padding: var(--space-2);
+  background: var(--sas-blue-lighter);
+  border-radius: var(--radius-md);
+}
+
+.trace-player__now-label {
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.trace-player__now ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-5);
+  font-size: var(--font-size-sm);
+}
+
+.trace-player__steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-md);
+}
+
+.trace-player__step {
+  display: flex;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--target-min);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  background: none;
+  text-align: left;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-800);
+  cursor: pointer;
+}
+
+.trace-player__step:hover {
+  background: var(--sas-gray-100);
+}
+
+.trace-player__step:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: -2px;
+}
+
+.trace-player__step[aria-current='step'] {
+  background: var(--sas-blue-light);
+  font-weight: var(--font-weight-semibold);
+}
+
+.trace-player__step-number {
+  flex: none;
+  min-width: 1.5em;
+  color: var(--sas-text-muted);
+}
+
+.trace-player__step-label {
+  overflow-wrap: anywhere;
+}
+
+.trace-player__step--later .trace-player__step-label {
+  color: var(--sas-text-muted);
+}
+
+.trace-player__vars {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  gap: 2px var(--space-2);
+  font-size: var(--font-size-sm);
+}
+
+.trace-player__vars dt {
+  font-family: var(--font-family-mono);
+  color: var(--sas-gray-700);
+  overflow-wrap: anywhere;
+}
+
+.trace-player__vars dd {
+  margin: 0;
+  font-family: var(--font-family-mono);
+  overflow-wrap: anywhere;
+}
+
+.trace-player__section-title {
+  margin: 0 0 var(--space-1);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: var(--letter-spacing-wide);
+  color: var(--sas-gray-700);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trace-player * {
+    scroll-behavior: auto;
+  }
+}
+
+/* ---- A batch on the flow diagram: edges as wide as their records ---- */
+
+.flow-diagram__canvas .react-flow__edge.flow-edge--band .react-flow__edge-path {
+  stroke: var(--sas-blue-primary);
+  stroke-opacity: 0.45;
+  stroke-linecap: butt;
+}
+
+.flow-diagram__canvas .react-flow__edge.flow-edge--band:hover .react-flow__edge-path,
+.flow-diagram__canvas .react-flow__edge.flow-edge--band:focus-visible .react-flow__edge-path {
+  stroke-opacity: 0.75;
+}
+
+.flow-diagram__canvas .react-flow__edge.flow-edge--band {
+  cursor: pointer;
+}
+
+.flow-diagram__canvas .react-flow__edge.flow-edge--band:focus-visible {
+  outline: none;
+}
+
+.flow-diagram__canvas .react-flow__edge.flow-edge--band:focus-visible .react-flow__edge-path {
+  stroke: var(--sas-blue-dark);
+}
+
+.flow-diagram__canvas .react-flow__edge.flow-edge--band-none .react-flow__edge-path {
+  stroke-dasharray: 4 4;
+  opacity: 0.5;
+}
+
+/* ---- Record strip in the player ---- */
+
+.trace-player__strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1);
+  background: var(--sas-gray-100);
+  border-radius: var(--radius-md);
+}
+
+.trace-player__strip-label {
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-800);
+  text-align: center;
+}
+
+/* ---- A traced batch above the diagram ---- */
+
+.trace-pop {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.trace-pop__stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.trace-pop__stat {
+  display: flex;
+  flex-direction: column;
+  min-width: 120px;
+  padding: var(--space-3) var(--space-4);
+  background: var(--sas-white);
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-lg);
+  font: inherit;
+  text-align: left;
+}
+
+.trace-pop__stat--button {
+  cursor: pointer;
+}
+
+.trace-pop__stat--button:hover {
+  border-color: var(--sas-blue-primary);
+}
+
+.trace-pop__stat--button:focus-visible,
+.trace-pop__chip:focus-visible,
+.trace-pop__bar:focus-visible,
+.trace-pop__link:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+}
+
+.trace-pop__stat-value {
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-semibold);
+  color: var(--sas-gray-900);
+}
+
+.trace-pop__stat-label {
+  font-size: var(--font-size-sm);
+  color: var(--sas-text-muted);
+}
+
+.trace-pop__card {
+  padding: var(--space-3) var(--space-4);
+  background: var(--sas-white);
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-lg);
+  min-width: 0;
+}
+
+.trace-pop__card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.trace-pop__card-head h3 {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+}
+
+.trace-pop__field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.trace-pop__field select {
+  width: auto;
+  min-height: var(--target-min);
+}
+
+.trace-pop__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.trace-pop__muted {
+  font-size: var(--font-size-sm);
+  color: var(--sas-text-muted);
+}
+
+.trace-pop__hint {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.trace-pop__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.trace-pop__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target-min);
+  padding: var(--space-1) var(--space-3);
+  background: var(--sas-white);
+  border: 1px solid var(--sas-gray-300);
+  border-radius: var(--radius-full);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
+.trace-pop__chip:hover {
+  border-color: var(--sas-blue-primary);
+}
+
+.trace-pop__chip[aria-pressed='true'] {
+  background: var(--sas-blue-light);
+  border-color: var(--sas-blue-primary);
+}
+
+.trace-pop__chip-label {
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.trace-pop__chip-count {
+  color: var(--sas-gray-700);
+}
+
+.trace-pop__bars {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.trace-pop__bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--space-2);
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.trace-pop__bar:hover {
+  background: var(--sas-gray-100);
+}
+
+.trace-pop__bar-label {
+  overflow-wrap: anywhere;
+  color: var(--sas-gray-800);
+}
+
+.trace-pop__bar-value {
+  color: var(--sas-gray-700);
+  white-space: nowrap;
+}
+
+.trace-pop__bar-track {
+  grid-column: 1 / -1;
+  height: 6px;
+  background: var(--sas-gray-100);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+
+.trace-pop__bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--sas-blue-primary);
+}
+
+.trace-pop__ruleset h4 {
+  margin: var(--space-2) 0 var(--space-1);
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+}
+
+.trace-pop__rules {
+  margin: 0 0 var(--space-2);
+  padding-left: var(--space-5);
+  font-size: var(--font-size-sm);
+}
+
+.trace-pop__rules li {
+  padding: 2px 0;
+}
+
+.trace-pop__link {
+  padding: 0;
+  background: none;
+  border: 0;
+  font: inherit;
+  color: var(--sas-blue-primary);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.trace-pop__link:hover {
+  color: var(--sas-blue-dark);
+}
+
+/* ---- Records dialog ---- */
+
+.trace-records__table {
+  max-height: 55vh;
+  overflow: auto;
+  margin-bottom: var(--space-2);
+}
+
+.trace-records__value {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+  /* Short codes stay whole; only long values wrap, at word breaks first. */
+  min-width: 7ch;
+  max-width: 28ch;
+  overflow-wrap: break-word;
+}
+
+/* Text past four lines is cut short; the full value is in the hover title. */
+.trace-records__long {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+}
+
+.trace-records__path {
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+  overflow-wrap: anywhere;
+}
+
+/* The row number plays the record: a play icon and a button outline say so. */
+.trace-records__intro {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.trace-records__play {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  background: var(--sas-white);
+  border: 1px solid var(--sas-blue-primary);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  color: var(--sas-blue-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.trace-records__play:hover {
+  background: var(--sas-gray-50);
+  color: var(--sas-blue-dark);
+}
+
+.trace-records__play:focus-visible {
+  outline: 2px solid var(--sas-blue-primary);
+  outline-offset: 2px;
+}
+
+.trace-records__play-icon {
+  font-size: 0.7em;
+  color: var(--sas-blue-primary);
+}
+
+.trace-records__note {
+  margin-right: auto;
+  font-size: var(--font-size-sm);
+  color: var(--sas-text-muted);
+}
+
+/* ---- Path column of batch results ---- */
+
+.batch-results__path {
+  min-width: 200px;
+  max-width: 360px;
+}
+
+.batch-results__path-label {
+  display: block;
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.batch-results__path-meta {
+  margin-right: var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--sas-text-muted);
+}
+
+/* Population tabs: Summary, Sankey, Funnel. */
+.trace-pop__tabs {
+  margin-bottom: 0;
+}
+
+.trace-pop__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.trace-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  background: var(--sas-white);
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-lg);
+  min-width: 0;
+}
+
+.trace-view__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.trace-view__check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target-min);
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.trace-view__radios {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: none;
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.trace-view__radios legend {
+  float: left;
+  margin-right: var(--space-2);
+  padding: 0;
+}
+
+.trace-view__radios label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--target-min);
+}
+
+/* Sankey: nodes as thin bars, links as translucent bands, like the flow's bands. */
+.trace-sankey__bar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.trace-sankey__canvas {
+  position: relative;
+  overflow-x: auto;
+}
+
+.trace-sankey__svg {
+  display: block;
+  font-size: var(--font-size-sm);
+}
+
+.trace-sankey__column {
+  fill: var(--sas-gray-600);
+  font-size: var(--font-size-xs, 12px);
+  font-weight: var(--font-weight-medium);
+}
+
+.trace-sankey__link {
+  fill: none;
+  stroke: var(--sas-blue-primary);
+  stroke-opacity: 0.28;
+  cursor: pointer;
+}
+
+.trace-sankey__link--active,
+.trace-sankey__link:hover {
+  stroke-opacity: 0.6;
+}
+
+.trace-sankey__link:focus-visible {
+  outline: none;
+  stroke-opacity: 0.75;
+  stroke: var(--sas-blue-dark);
+}
+
+/* A record played through the Sankey: its way is drawn strong up to where
+   the player is and lighter ahead; the rest recedes. The current node gets a
+   ring and a "Now" tag (words, not colour alone). */
+.trace-sankey__link--reached {
+  stroke: var(--sas-blue-dark);
+  stroke-opacity: 0.7;
+}
+
+.trace-sankey__link--ahead {
+  stroke-opacity: 0.35;
+}
+
+.trace-sankey__link--off {
+  stroke-opacity: 0.07;
+}
+
+.trace-sankey__node--off {
+  opacity: 0.3;
+}
+
+.trace-sankey__now {
+  fill: none;
+  stroke: var(--sas-blue-dark);
+  stroke-width: 3;
+}
+
+.trace-sankey__now-tag {
+  font-weight: var(--font-weight-semibold);
+  fill: var(--sas-blue-dark);
+}
+
+.trace-sankey__node {
+  cursor: pointer;
+}
+
+.trace-sankey__node:focus-visible {
+  outline: none;
+}
+
+.trace-sankey__node:focus-visible .trace-sankey__hit {
+  stroke: var(--sas-blue-primary);
+  stroke-width: 2;
+}
+
+.trace-sankey__hit {
+  fill: transparent;
+  rx: 4px;
+}
+
+.trace-sankey__node--none rect:first-child {
+  opacity: 0.6;
+}
+
+.trace-sankey__label {
+  fill: var(--sas-gray-900);
+}
+
+.trace-sankey__count {
+  fill: var(--sas-text-muted);
+}
+
+.trace-sankey__tip {
+  position: absolute;
+  z-index: 2;
+  max-width: 320px;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--font-size-sm);
+  color: var(--sas-white);
+  background: var(--sas-gray-900);
+  border-radius: var(--radius-md);
+  pointer-events: none;
+}
+
+/* Funnel: what is still in (blue) and what the rule took out (grey). */
+.trace-funnel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trace-funnel__row--top,
+.trace-funnel__button {
+  display: grid;
+  grid-template-columns: minmax(180px, 2fr) minmax(160px, 3fr) minmax(110px, auto);
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--target-min);
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+}
+
+.trace-funnel__button {
+  cursor: pointer;
+}
+
+.trace-funnel__button:hover {
+  background: var(--sas-gray-50);
+  border-color: var(--sas-gray-200);
+}
+
+.trace-funnel__button:focus-visible {
+  outline: 2px solid var(--sas-blue-primary);
+  outline-offset: 1px;
+}
+
+.trace-funnel__label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: var(--font-size-sm);
+}
+
+.trace-funnel__reason {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sas-gray-900);
+}
+
+.trace-funnel__track {
+  display: flex;
+  height: 12px;
+  background: var(--sas-gray-100);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.trace-funnel__in {
+  display: block;
+  height: 100%;
+  background: var(--sas-blue-primary);
+}
+
+.trace-funnel__out {
+  display: block;
+  height: 100%;
+  margin-left: 2px;
+  background: var(--sas-gray-600);
+}
+
+.trace-funnel__out--unknown {
+  background: repeating-linear-gradient(135deg, var(--sas-gray-500) 0 3px, var(--sas-gray-300) 3px 6px);
+}
+
+.trace-funnel__in + .trace-funnel__out {
+  margin-left: 2px;
+}
+
+.trace-funnel__track > .trace-funnel__out:first-child {
+  margin-left: 0;
+}
+
+.trace-funnel__count {
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--sas-gray-700);
+}
+
+/* Records dialog: chips and search on one line; sortable headers; tick column. */
+.trace-records__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-2);
+}
+
+.trace-records__tools input[type='search'] {
+  width: 16rem;
+  min-height: var(--target-min);
+}
+
+.trace-records__sort {
+  min-height: var(--target-min);
+  white-space: nowrap;
+  padding: 0;
+  font: inherit;
+  font-weight: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.trace-records__sort:hover {
+  color: var(--sas-blue-primary);
+}
+
+.trace-records__sort:focus-visible {
+  outline: 2px solid var(--sas-blue-primary);
+  outline-offset: 2px;
+}
+
+.trace-records__tick {
+  width: 2.5rem;
+  text-align: center;
+}
+
+.trace-records__tick input {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+/* Compare with the rest: these records (blue) against the others (grey). */
+.trace-compare {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+}
+
+.trace-compare__note {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+  background: var(--sas-gray-50);
+  border-left: 3px solid var(--sas-gray-400);
+  border-radius: var(--radius-sm, 2px);
+}
+
+.trace-compare__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trace-compare__item {
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--sas-gray-200);
+}
+
+.trace-compare__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+}
+
+.trace-compare__name {
+  font-weight: var(--font-weight-semibold);
+  color: var(--sas-gray-900);
+}
+
+.trace-compare__score {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--sas-gray-700);
+}
+
+.trace-compare__score-track {
+  display: inline-block;
+  width: 80px;
+  height: 6px;
+  background: var(--sas-gray-100);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+
+.trace-compare__score-track span {
+  display: block;
+  height: 100%;
+  background: var(--sas-gray-700);
+}
+
+.trace-compare__numbers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+}
+
+.trace-compare__numbers p {
+  margin: 0;
+}
+
+.trace-compare__boxes rect {
+  stroke-width: 1;
+}
+
+.trace-compare__here rect {
+  fill: var(--sas-blue-light);
+  stroke: var(--sas-blue-primary);
+}
+
+.trace-compare__rest rect {
+  fill: var(--sas-gray-200);
+  stroke: var(--sas-gray-600);
+}
+
+.trace-compare__whisker {
+  stroke: var(--sas-gray-500);
+  stroke-width: 1;
+}
+
+.trace-compare__median {
+  stroke: var(--sas-gray-900);
+  stroke-width: 2;
+}
+
+.trace-compare__shares {
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+
+.trace-compare__shares th,
+.trace-compare__shares td {
+  padding: 2px var(--space-3) 2px 0;
+  text-align: left;
+  font-weight: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.trace-compare__shares thead th {
+  color: var(--sas-gray-600);
+}
+
+.trace-compare__shares td {
+  min-width: 140px;
+}
+
+.trace-compare__bar {
+  display: inline-block;
+  max-width: 80px;
+  height: 8px;
+  margin-right: var(--space-2);
+  vertical-align: middle;
+  border-radius: 1px;
+}
+
+.trace-compare__bar--here {
+  background: var(--sas-blue-primary);
+}
+
+.trace-compare__bar--rest {
+  background: var(--sas-gray-500);
+}
+
+.trace-compare__axis {
+  fill: var(--sas-gray-600);
+  font-size: var(--font-size-xs);
+}
+
+.trace-records__label {
+  display: block;
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  color: var(--sas-text-muted);
+}
+
+.trace-records__label {
+  display: block;
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  color: var(--sas-text-muted);
+}
+
+/* Rule coverage figures, pass mark and branches. */
+.trace-cov__figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6, 24px);
+  margin: 0 0 var(--space-2);
+}
+
+.trace-cov__figures dt {
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-600);
+}
+
+.trace-cov__figures dd {
+  margin: 0;
+  font-size: var(--font-size-lg, 18px);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.trace-cov__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.trace-cov__mark {
+  width: 4.5rem;
+  min-height: var(--target-min);
+}
+
+.trace-cov__error {
+  color: var(--sas-error-dark);
+  font-size: var(--font-size-sm);
+}
+
+.trace-cov__subhead {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.trace-view__exports {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+/* ---- Add tracing (the trace generator) ---- */
+
+.trace-gen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* Stays at the foot of the dialog's scrolling body; the full list is in What will be written. */
+.trace-gen__sticky {
+  position: sticky;
+  bottom: 0;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--sas-gray-50);
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.trace-gen__intro {
+  margin: 0;
+}
+
+.trace-gen__section {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.trace-gen__section legend,
+.trace-gen__heading {
+  padding: 0 var(--space-1);
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+}
+
+.trace-gen__choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target-min);
+}
+
+.trace-gen__choice input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.trace-gen__ruleset summary {
+  cursor: pointer;
+  min-height: var(--target-min);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--font-weight-semibold);
+}
+
+.trace-gen__note {
+  margin: var(--space-1) 0;
+  color: var(--sas-warning-dark, var(--sas-gray-800));
+  font-size: var(--font-size-sm);
+}
+
+.trace-gen__table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.trace-gen__table th,
+.trace-gen__table td {
+  padding: var(--space-1) var(--space-2);
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--sas-gray-100);
+}
+
+.trace-gen__table thead th {
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-600);
+  font-weight: var(--font-weight-semibold);
+}
+
+.trace-gen__table tbody th {
+  font-weight: var(--font-weight-normal, 400);
+  white-space: nowrap;
+}
+
+.trace-gen__table .sas-input {
+  min-height: var(--target-min);
+}
+
+.trace-gen__watch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+}
+
+.trace-gen__list {
+  margin: 0;
+  padding-left: var(--space-5, 20px);
+}
+
+.trace-gen__status {
+  margin: 0;
+  font-weight: var(--font-weight-semibold);
+}
+
+/* Save scored records */
+.save-records__target {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-3);
+}
+
+.save-records__group {
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.save-records__group legend {
+  font-weight: var(--font-weight-bold);
+  padding: 0 var(--space-1);
+}
+
+.save-records__masks {
+  max-height: 16rem;
+  overflow: auto;
+}
+
+.save-records__rule,
+.save-records__band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.save-records__band {
+  margin-top: var(--space-1);
+}
+
+.save-records__inline {
+  width: auto;
+  min-width: 9rem;
+}
+
+.save-records__number {
+  width: 6rem;
+}
+
+.save-records__facts {
+  margin: var(--space-3) 0 0;
+  padding-left: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* ---- A batch as a Sankey on the batch results ----
+   With a record playing, the player sits beside the Sankey as it does beside
+   the flow diagram; on narrow screens it goes above. */
+.batch-sankey {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.batch-sankey--playing {
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 320px);
+}
+
+.batch-sankey__main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.batch-sankey__player {
+  position: sticky;
+  top: var(--space-4);
+}
+
+@media (max-width: 1100px) {
+  .batch-sankey--playing {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .batch-sankey__player {
+    position: static;
+    order: -1;
+  }
+}
+
+/* ---- Rule set panel on the paths ---- */
+
+.rs-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-md);
+  background: var(--sas-white);
+}
+
+.rs-panel__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rs-panel__title {
+  margin: 0;
+  font-size: var(--font-size-lg);
+}
+
+.rs-panel__title:focus-visible {
+  outline: 2px solid var(--sas-blue-primary);
+  outline-offset: 2px;
+}
+
+.rs-panel__spacer {
+  flex: 1;
+}
+
+.rs-panel__follow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-size-sm);
+}
+
+.rs-panel__summary,
+.rs-panel__played {
+  margin: 0;
+}
+
+.rs-panel__played {
+  padding: var(--space-2) var(--space-3);
+  background: var(--sas-gray-50);
+  border-left: 3px solid var(--sas-blue-primary);
+}
+
+.rs-panel__chains,
+.rs-panel__rules {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* An IF / ELSE IF chain: its rules framed together, with what that means in words. */
+.rs-panel__chain--multi {
+  padding: var(--space-2);
+  border: 1px dashed var(--sas-gray-300);
+  border-radius: var(--radius-md);
+}
+
+.rs-panel__chain-title {
+  display: block;
+  margin-bottom: var(--space-2);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--sas-gray-700);
+}
+
+.rs-panel__rule {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--sas-gray-200);
+  border-radius: var(--radius-sm);
+}
+
+/* Fired for the played row: a thicker green edge and the "✓ Fired" badge, never colour alone. */
+.rs-panel__rule--fired {
+  border-left: 4px solid var(--sas-success-dark);
+}
+
+.rs-panel__rule-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rs-panel__keyword {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--sas-gray-700);
+}
+
+.rs-panel__rule-name {
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.rs-panel__not {
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}
+
+.rs-panel__reason {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-sm);
+}
+
+.rs-panel__count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  font-size: var(--font-size-sm);
+}
+
+.rs-panel__bar {
+  display: inline-block;
+  width: 120px;
+  height: 8px;
+  background: var(--sas-gray-100);
+  border: 1px solid var(--sas-gray-300);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.rs-panel__bar span {
+  display: block;
+  height: 100%;
+  background: var(--sas-blue-primary);
+}
+
+.rs-panel__logic {
+  margin-top: var(--space-1);
+  font-size: var(--font-size-sm);
+}
+
+.rs-panel__logic summary {
+  cursor: pointer;
+  color: var(--sas-gray-700);
+}
+
+.rs-panel__line {
+  font-family: var(--font-family-mono);
+  overflow-wrap: anywhere;
+}
+
+.rs-panel__lead {
+  font-family: var(--font-family-primary);
+  font-weight: var(--font-weight-semibold);
+  color: var(--sas-gray-700);
+}
+
+.rs-panel__foot {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--sas-gray-700);
+}

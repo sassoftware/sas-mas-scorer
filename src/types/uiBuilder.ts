@@ -227,7 +227,16 @@ export interface UISettings {
   /** Offer "Save as test case": the last run saved as a decision scenario (3.1). */
   saveScenario?: boolean;
   /** Append every run to a CAS table, as an audit log (3.1). */
-  runLog?: { caslib: string; table: string };
+  runLog?: {
+    caslib: string;
+    table: string;
+    /**
+     * 'runlog' (default): one row per run, inputs and outputs as JSON text.
+     * 'records': the stored records pair (<table> and <table>_TRACE), under the
+     * table's masks, drop rules and keep-for period (3.3).
+     */
+    format?: 'runlog' | 'records';
+  };
 }
 
 /** "When <result> <op> <value>, show <message>": only compares what MAS returned. */

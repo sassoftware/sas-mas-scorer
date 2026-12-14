@@ -30,6 +30,11 @@ interface OutputDisplayProps {
   expected?: Record<string, unknown> | null;
   /** Where the expected values come from, e.g. the scenario name */
   expectedSource?: string;
+  /**
+   * Outputs left out of the table (the decision trace and its working
+   * variables, which the Trace card shows). The JSON view and Copy keep them.
+   */
+  hideOutput?: (name: string) => boolean;
 }
 
 export const OutputDisplay: React.FC<OutputDisplayProps> = ({
@@ -38,6 +43,7 @@ export const OutputDisplay: React.FC<OutputDisplayProps> = ({
   executionTime,
   expected,
   expectedSource,
+  hideOutput,
 }) => {
   const [viewMode, setViewMode] = useState<'table' | 'json'>('table');
 
@@ -192,7 +198,7 @@ export const OutputDisplay: React.FC<OutputDisplayProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {(output.outputs ?? []).map((variable) => {
+                  {(output.outputs ?? []).filter((v) => !hideOutput?.(v.name)).map((variable) => {
                     const check = checks?.byName.get(variable.name.toLowerCase());
                     return (
                       <tr

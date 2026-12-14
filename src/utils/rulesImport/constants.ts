@@ -41,8 +41,15 @@ export const MAX_LEN: Record<RuleCsvColumn, number> = {
   expression_order: 32,
 };
 
-/** 'or' chains an additional condition onto the preceding rule (seen in real exports). */
+/**
+ * Conditionals a file may carry. 'or' chains an additional condition onto
+ * the preceding rule (seen in real exports). 'else' is recognised so it can
+ * be reported and fixed: the rule import refuses it.
+ */
 export const CONDITIONALS = ['if', 'elseif', 'else', 'or'] as const;
+
+/** Conditionals the rule import accepts ("Valid values … IF, ELSEIF and OR"). */
+export const IMPORT_CONDITIONALS = ['if', 'elseif', 'or'] as const;
 
 /** Valid signature-term data types (businessRules OpenAPI signatureTerm enum, minus service-only 'any'). */
 export const DATATYPES = ['string', 'decimal', 'integer', 'date', 'datetime', 'datagrid', 'boolean'] as const;
