@@ -65,3 +65,32 @@ export function saveTextFile(content: string, filename: string, mimeType = 'text
     );
   }
 }
+
+/**
+ * Save a text file built as a Blob (a large one, written in blocks). Where
+ * downloads are blocked, or may be, its text is handed to the copy fallback
+ * as saveTextFile does.
+ */
+export async function saveTextBlob(blob: Blob, filename: string): Promise<void> {
+  const name = safeFilename(filename);
+  const blocked = downloadsBlocked();
+  if (blocked !== true) triggerDownload(blob, name);
+  if (blocked !== false) {
+    const content = await blob.text();
+    window.dispatchEvent(
+      new CustomEvent<DownloadFallbackDetail>(DOWNLOAD_FALLBACK_EVENT, {
+        detail: { filename: name, content, blocked: blocked === true },
+      })
+    );
+  }
+}
+
+/**
+ * Save a binary file. A binary file cannot be offered for copying, so this
+ * returns false (and saves nothing) where downloads are known to be blocked.
+ */
+export function saveBlobFile(blob: Blob, filename: string): boolean {
+  if (downloadsBlocked() === true) return false;
+  triggerDownload(blob, safeFilename(filename));
+  return true;
+}

@@ -23,3 +23,4 @@
 @import './rulesImport.css';
 @import './scr.css';
 @import './trace.css';
+/* tables.css loads with the Tables page (components/tables/TablesPage.tsx). */

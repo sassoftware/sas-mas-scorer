@@ -68,6 +68,7 @@ const FlowListPage = lazy(() => import('./components/flows/FlowListPage'));
 const FlowDetailPage = lazy(() => import('./components/flows/FlowDetailPage'));
 const SegTreeListPage = lazy(() => import('./components/segTrees/SegTreeListPage'));
 const SegTreeExplorerPage = lazy(() => import('./components/segTrees/SegTreeExplorerPage'));
+const TablesPage = lazy(() => import('./components/tables/TablesPage'));
 const JobMonitoringPage = lazy(() =>
   import('./components/jobMonitoring').then((m) => ({ default: m.JobMonitoringPage }))
 );
@@ -126,6 +127,7 @@ const VIEW_TITLES: Record<ViewType, string> = {
   'rules-import': 'Rules Import',
   scr: 'SCR Endpoints',
   'scr-detail': 'SCR Endpoint',
+  tables: 'Tables',
 };
 
 function App() {
@@ -218,6 +220,7 @@ function App() {
       isSchemaBuilderView: hash === '/schema-builder' || hash === '/schema-builder/',
       isRulesImportView: hash === '/rules-import' || hash === '/rules-import/',
       isScrListView: hash === '/scr' || hash === '/scr/',
+      isTablesView: hash === '/tables' || hash === '/tables/',
       scrEndpointId: scrDetailMatch ? decodeURIComponent(scrDetailMatch[1]) : null,
       flowDetailId: flowDetailMatch ? decodeURIComponent(flowDetailMatch[1]) : null,
       jobDetailId: jobDetailMatch ? decodeURIComponent(jobDetailMatch[1]) : null,
@@ -229,7 +232,7 @@ function App() {
     };
   };
 
-  const { moduleId, stepId, uiAppId, uiAppEditId, uiAppNewModuleId, uiAppNewScrId, isUIAppsListView, isCoverageView, isFlowsListView, isSegTreesListView, isPublishingView, isJobMonitoringView, isSchemaBuilderView, isRulesImportView, isScrListView, scrEndpointId, flowDetailId, jobDetailId, segTreeId, isStandalone, uiAppDef } = getRouteParams();
+  const { moduleId, stepId, uiAppId, uiAppEditId, uiAppNewModuleId, uiAppNewScrId, isUIAppsListView, isCoverageView, isFlowsListView, isSegTreesListView, isPublishingView, isJobMonitoringView, isSchemaBuilderView, isRulesImportView, isScrListView, isTablesView, scrEndpointId, flowDetailId, jobDetailId, segTreeId, isStandalone, uiAppDef } = getRouteParams();
 
   // Determine active view from current route
   const getActiveView = (): ViewType => {
@@ -237,6 +240,7 @@ function App() {
     if (isJobMonitoringView) return 'job-monitoring';
     if (isSchemaBuilderView) return 'schema-builder';
     if (isRulesImportView) return 'rules-import';
+    if (isTablesView) return 'tables';
     if (scrEndpointId) return 'scr-detail';
     if (isScrListView) return 'scr';
     if (flowDetailId) return 'flow-detail';
@@ -487,6 +491,10 @@ function App() {
       setSelectedModule(null);
       setSelectedStep(null);
       navigate('/rules-import');
+    } else if (view === 'tables') {
+      setSelectedModule(null);
+      setSelectedStep(null);
+      navigate('/tables');
     } else if (view === 'module-details' || view === 'score') {
       // The sidebar's Current Module section: Details opens the module,
       // Execute Score the step last scored in it. With no step yet, Execute
@@ -691,6 +699,11 @@ function App() {
     // Schema → Code View
     if (activeView === 'schema-builder') {
       return <SchemaBuilder onBack={handleBackToModules} />;
+    }
+
+    // Tables
+    if (activeView === 'tables') {
+      return <TablesPage />;
     }
 
     // Business Rules Import View

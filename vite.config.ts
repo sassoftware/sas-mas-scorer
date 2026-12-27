@@ -113,8 +113,10 @@ function goTemplateSafeScripts(): Plugin {
             // Inline stylesheets: concatenated in document order into one payload
             // that the loader adds before any script runs, so the app never
             // renders unstyled.
+            // Tag names are matched whole: the bundle itself may hold text
+            // such as "<styleSheet" (the XLSX writer) that is not a tag.
             const styles: string[] = [];
-            html = html.replace(/<style([^>]*)>([\s\S]*?)<\/style>/gi, (match, _attrs: string, css: string) => {
+            html = html.replace(/<style(\s[^>]*)?>([\s\S]*?)<\/style>/gi, (match, _attrs: string | undefined, css: string) => {
               if (!css.trim()) return match;
               styles.push(css);
               return '';
@@ -122,8 +124,8 @@ function goTemplateSafeScripts(): Plugin {
 
             // Inline scripts, in document order. Scripts with a src are left alone.
             const scripts: string[] = [];
-            html = html.replace(/<script([^>]*)>([\s\S]*?)<\/script>/gi, (match, attrs: string, code: string) => {
-              if (!code.trim() || /\bsrc\s*=/i.test(attrs)) return match;
+            html = html.replace(/<script(\s[^>]*)?>([\s\S]*?)<\/script>/gi, (match, attrs: string | undefined, code: string) => {
+              if (!code.trim() || /\bsrc\s*=/i.test(attrs ?? '')) return match;
               // new Function() runs code in classic (non-module) context, where
               // import.meta is a SyntaxError. Substitute a safe equivalent — the
               // value is unused in singlefile mode (no real preload happens).

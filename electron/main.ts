@@ -34,7 +34,7 @@ import {
   initTokenStore,
   flushTokenStore,
 } from './tokenStore';
-import { registerHttpBridge } from './httpBridge';
+import { registerHttpBridge, settleRequests } from './httpBridge';
 import { registerContainerIpc } from './containers/ipc';
 import { stopAllCli } from './containers/exec';
 
@@ -517,6 +517,8 @@ app.whenReady().then(async () => {
 // operating system (on macOS, a Keychain prompt nobody answers), and the Quit
 // menu and SIGTERM both come through here.
 const QUIT_FLUSH_LIMIT_MS = 5_000;
+/** How long quitting waits for requests still running (ending Tables sessions). */
+const QUIT_REQUESTS_LIMIT_MS = 2_000;
 /** If the app is still there this long after quitting began, it exits. */
 const QUIT_EXIT_LIMIT_MS = 10_000;
 let quitAfterFlush = false;
@@ -525,7 +527,7 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   quitAfterFlush = true;
   const limit = new Promise<void>((resolve) => setTimeout(resolve, QUIT_FLUSH_LIMIT_MS));
-  void Promise.race([flushTokenStore(), limit]).finally(() => {
+  void Promise.race([Promise.all([flushTokenStore(), settleRequests(QUIT_REQUESTS_LIMIT_MS)]), limit]).finally(() => {
     setTimeout(() => app.exit(0), QUIT_EXIT_LIMIT_MS);
     app.quit();
   });
