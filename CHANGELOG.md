@@ -2,7 +2,7 @@
 
 All notable changes to the SAS MAS Scorer will be documented in this file.
 
-## [3.4.0] - Unreleased
+## [3.4.0] - 2026-12-27
 
 ### Added
 
@@ -48,11 +48,18 @@ All notable changes to the SAS MAS Scorer will be documented in this file.
 - **Downloads use less memory** — CSV and XLSX downloads are written block by block as the rows arrive (a 200,000-row CSV peaks at about a quarter of the memory), so large downloads no longer risk running out
 - **Sorted or filtered Compute tables scroll quickly** — the sorted or filtered result is kept as a WORK table (the last four are kept), instead of a view that sorted the whole table again for every block of rows; statistics and the table profile wait behind the grid's reads in the CAS and compute sessions
 - **Faster column statistics on Compute tables** — the counts of rows, missing and distinct values come from the same pass that finds the most frequent values, instead of reading the column twice (about half the time on 2 million rows, up to 3 times faster on columns with many distinct values)
+- **Flow diagrams look as they did before 3.2.0** — the diagram layout library (dagre 3.1.5) orders sibling branches as dagre 3.0 did: all 326 decision flows on our test environment are laid out exactly as before 3.2.0, so the 14 Yes/No pairs that swapped sides then swap back. No nodes overlap and the number of crossing lines is the same. Segmentation trees are unchanged
+- **More Parquet files open** (hyparquet 1.35): DECIMAL, LIST, MAP, DATE and JSON columns declared only through their logical type are read, timestamps before 1970 are rounded to the containing millisecond, and large Parquet files read faster
+- **Library updates**: axios 1.23, React Router 7.18.8, and Electron 45.8.2 for the desktop app; in the build tools, electron-builder 26.18.1, ESLint 10.17, typescript-eslint 8.77 and globals 17.15
 
 ### Fixed
 
 - Tables with more than 1,000 columns showed only the first 1,000 in the Columns, Profile and Governance views; every column is read now
 - Two column statistics of a Compute table run at the same time could overwrite each other's results; each now runs in one turn of the session
+
+### Security
+
+- **cross-spawn 7.1.2** (critical advisory: command and argument injection on Windows) in the build and lint tools, through `npm audit fix`; nothing the app ships changes
 
 ## [3.3.0] - 2026-12-14
 
