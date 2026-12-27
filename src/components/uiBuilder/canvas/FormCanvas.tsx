@@ -207,6 +207,7 @@ export const FormCanvas: React.FC<Props> = ({
         <button
           type="button"
           className="cb-field__select"
+          data-field-id={field.parameterId}
           aria-pressed={selected}
           aria-label={`${field.label}: ${description}`}
           onClick={(e) => {
@@ -216,7 +217,8 @@ export const FormCanvas: React.FC<Props> = ({
           onKeyDown={(e) => {
             if (e.key === 'Delete' || e.key === 'Backspace') {
               e.preventDefault();
-              onRemoveField(field.parameterId);
+              // Focus moves to the next field, so a held key would remove them all.
+              if (!e.repeat) onRemoveField(field.parameterId);
             }
           }}
         />
@@ -257,6 +259,7 @@ export const FormCanvas: React.FC<Props> = ({
         )}
         <span className="cb-field__meta" aria-hidden="true">
           {directionText(field)} · {widgetLabels[field.widget]}
+          {!field.visible && ' · hidden'}
           {missing && ' · not in the signature'}
           {describeCondition(definition, field) && ` · ${describeCondition(definition, field)}`}
         </span>
@@ -324,6 +327,7 @@ export const FormCanvas: React.FC<Props> = ({
                 <button
                   type="button"
                   className="cb-section__title"
+                  data-section-id={section.id}
                   aria-pressed={sectionSelected}
                   aria-label={`Section ${section.title || '(untitled)'}: section settings`}
                   onClick={() => onSelect({ kind: 'section', id: section.id })}

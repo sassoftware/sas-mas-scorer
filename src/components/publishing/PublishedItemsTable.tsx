@@ -259,6 +259,7 @@ export const PublishedItemsTable: React.FC<PublishedItemsTableProps> = ({
         storageKey="published"
         columns={columns}
         rows={pageItems}
+        resultCount={sorted.length}
         rowKey={(r) => r.id}
         sort={sort}
         onSortChange={setSort}

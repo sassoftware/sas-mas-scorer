@@ -123,7 +123,7 @@ export const TracePanel: React.FC<TracePanelProps> = ({ outputs, sourceURI, onPl
         }
       >
         <div className="trace-panel__header">
-          <h3>Decision trace</h3>
+          <h2>Decision trace</h2>
           <Badge variant="default">
             {total} row{total === 1 ? '' : 's'}
           </Badge>
@@ -202,7 +202,7 @@ export const TracePanel: React.FC<TracePanelProps> = ({ outputs, sourceURI, onPl
         )}
         {sequence.length > 0 && (
           <div className="trace-panel__sequence">
-            <h4>Rule sets that ran after that, in order</h4>
+            <h3>Rule sets that ran after that, in order</h3>
             <ol>
               {sequence.map((v, i) => (
                 <li key={i}>

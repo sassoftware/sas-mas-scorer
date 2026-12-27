@@ -4,6 +4,7 @@
 import React from 'react';
 import { Alert } from './Alert';
 import { Button } from './Button';
+import { resetFailedViews } from './lazyView';
 
 export interface ChunkErrorBoundaryProps {
   children: React.ReactNode;
@@ -42,9 +43,16 @@ export class ChunkErrorBoundary extends React.Component<
     console.error('Unhandled error while rendering:', error, info.componentStack);
   }
 
-  /** Re-render the children in place. Recovers a one-off render error, and a
-   *  genuinely missing chunk simply throws again and brings the alert back. */
+  componentWillUnmount() {
+    // Leaving the failed page: opening it again downloads it again.
+    if (this.state.hasError) resetFailedViews();
+  }
+
+  /** Re-render the children in place. Recovers a one-off render error or a
+   *  dropped download (lazyView); a genuinely missing chunk simply throws
+   *  again and brings the alert back. */
   handleRetry = () => {
+    resetFailedViews();
     this.setState({ hasError: false });
   };
 

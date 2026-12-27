@@ -1,7 +1,8 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { Suspense, lazy, useState } from 'react';
+import React, { Suspense, useState } from 'react';
+import { lazyView } from '../common/lazyView';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../layout/Layout';
 import { Card, CardBody, CardHeader } from '../common/Card';
@@ -29,7 +30,7 @@ const isElectron = !!window.electronAPI;
 // Local containers: desktop build only. The build-mode check lets the web and
 // jobdef builds drop the panel's code entirely.
 const LocalContainersPanel =
-  __BUILD_MODE__ === 'electron' ? lazy(() => import('../containers/LocalContainersPanel')) : null;
+  __BUILD_MODE__ === 'electron' ? lazyView(() => import('../containers/LocalContainersPanel')) : null;
 const showLocalContainers = !!LocalContainersPanel && !!window.electronAPI?.containers;
 
 type RuntimeFilter = 'all' | ScrRuntime;
@@ -260,6 +261,7 @@ export const ScrEndpointsPage: React.FC = () => {
               rowActions={(e) => [{ id: 'remove', label: 'Remove from the list', onSelect: () => handleRemove(e.id) }]}
               rowActionsLabel={(e) => `More actions for ${endpointName(e)}`}
               emptyMessage="No saved endpoints match."
+              resultCount={sorted.length}
             />
           </>
         )}

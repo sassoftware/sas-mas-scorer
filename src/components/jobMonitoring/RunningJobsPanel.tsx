@@ -4,7 +4,6 @@
 import React, { useEffect, useState } from 'react';
 import { ExecutionJob } from '../../types/jobExecution';
 import { Button } from '../common/Button';
-import { Loading } from '../common/Loading';
 import { JobStateBadge } from './JobStateBadge';
 import { elapsedSince, formatDuration, formatTimestamp } from './utils';
 
@@ -35,7 +34,13 @@ export const RunningJobsPanel: React.FC<RunningJobsPanelProps> = ({
     // A quiet grey box, as in the Job Monitoring frame (Figma 11/13).
     return (
       <div className="job-monitoring__running-empty" role="status">
-        {loading ? <Loading size="small" message="Loading running jobs…" /> : 'No jobs are currently running.'}
+        {/* Not <Loading>: it is a status region itself, and nested ones can be read twice. */}
+        {loading ? (
+          <span className="sas-loading--inline">
+            <span className="sas-spinner" aria-hidden="true" />
+            Loading running jobs…
+          </span>
+        ) : 'No jobs are currently running.'}
       </div>
     );
   }

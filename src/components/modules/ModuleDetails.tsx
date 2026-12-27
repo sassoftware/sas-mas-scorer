@@ -9,12 +9,17 @@ import { Button } from '../common/Button';
 import { Loading } from '../common/Loading';
 import { Alert } from '../common/Alert';
 import { DataTable, Column } from '../common/DataTable';
+import { Pagination } from '../common/Pagination';
+import { ConfirmDialog } from '../jobMonitoring/ConfirmDialog';
 import { PageHeader } from '../layout/Layout';
 import { ClampedText } from '../common/ClampedText';
 import { getSasViyaUrl } from '../../config';
 import { listUIDefinitions } from '../../storage/uiStorage';
 import { UIDefinitionSummary } from '../../types/uiBuilder';
 import { getEntries, Entry, getDecisionSourceInfo, DecisionSourceInfo, getPublishedModelInfo, PublishedModelInfo } from '../../api';
+
+/** Entries of a Data module shown at once; a lookup table can hold thousands. */
+const ENTRIES_PAGE_SIZE = 100;
 
 interface ModuleDetailsProps {
   module: Module;
@@ -78,6 +83,7 @@ export const ModuleDetails: React.FC<ModuleDetailsProps> = ({
   const [entriesCount, setEntriesCount] = useState(0);
   const [loadingEntries, setLoadingEntries] = useState(false);
   const [entriesError, setEntriesError] = useState<string | null>(null);
+  const [entriesPage, setEntriesPage] = useState(1);
 
   // Decision source info state
   const [decisionInfo, setDecisionInfo] = useState<DecisionSourceInfo | null>(null);
@@ -133,6 +139,7 @@ export const ModuleDetails: React.FC<ModuleDetailsProps> = ({
 
   // Fetch entries for Data type modules
   useEffect(() => {
+    setEntriesPage(1);
     if (moduleType !== 'Data' || !sourceURI) {
       setEntries([]);
       setEntriesCount(0);
@@ -162,6 +169,8 @@ export const ModuleDetails: React.FC<ModuleDetailsProps> = ({
     fetchEntries();
     return () => { cancelled = true; };
   }, [moduleType, sourceURI]);
+
+  const shownEntries = entries.slice((entriesPage - 1) * ENTRIES_PAGE_SIZE, entriesPage * ENTRIES_PAGE_SIZE);
 
   // Extract source application link from sourceURI property
   const sourceLink = useMemo(() => {
@@ -316,7 +325,7 @@ export const ModuleDetails: React.FC<ModuleDetailsProps> = ({
         {/* Module Info Card - Full Width */}
         <Card className="module-details__info-card">
           <CardHeader>
-            <h3>Module Information</h3>
+            <h2>Module Information</h2>
           </CardHeader>
           <CardBody>
             <dl className="module-details__info-list module-details__info-list--wide">
@@ -413,7 +422,7 @@ export const ModuleDetails: React.FC<ModuleDetailsProps> = ({
         {/* Steps Section */}
         <Card className="module-details__steps-card">
           <CardHeader>
-            <h3 ref={stepsHeadingRef} tabIndex={-1}>Steps ({steps.length})</h3>
+            <h2 ref={stepsHeadingRef} tabIndex={-1}>Steps ({steps.length})</h2>
           </CardHeader>
           <CardBody>
             {loadingSteps ? (
@@ -434,14 +443,14 @@ export const ModuleDetails: React.FC<ModuleDetailsProps> = ({
         {moduleType === 'Data' && (
           <Card className="module-details__entries-card">
             <CardHeader>
-              <h3>
+              <h2>
                 Entries{' '}
                 {!loadingEntries && (
                   entriesCount > entries.length
                     ? `(${entries.length} of ${entriesCount})`
                     : `(${entries.length})`
                 )}
-              </h3>
+              </h2>
             </CardHeader>
             <CardBody>
               {loadingEntries ? (
@@ -453,24 +462,36 @@ export const ModuleDetails: React.FC<ModuleDetailsProps> = ({
               ) : entries.length === 0 ? (
                 <p className="module-details__empty-message">No entries found.</p>
               ) : (
-                <div className="module-details__entries-table-wrapper">
-                  <table className="module-details__entries-table sas-table sas-table--compact sas-table--hoverable">
-                    <thead className="sas-table__head">
-                      <tr>
-                        <th className="sas-table__th">Key</th>
-                        <th className="sas-table__th">Value</th>
-                      </tr>
-                    </thead>
-                    <tbody className="sas-table__body">
-                      {entries.map((entry, index) => (
-                        <tr key={index} className="sas-table__row">
-                          <td className="sas-table__td">{entry.key}</td>
-                          <td className="sas-table__td">{entry.value}</td>
+                <>
+                  <div className="module-details__entries-table-wrapper">
+                    <table className="module-details__entries-table sas-table sas-table--compact sas-table--hoverable">
+                      <thead className="sas-table__head">
+                        <tr>
+                          <th className="sas-table__th">Key</th>
+                          <th className="sas-table__th">Value</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="sas-table__body">
+                        {shownEntries.map((entry, index) => (
+                          <tr key={index} className="sas-table__row">
+                            <td className="sas-table__td">{entry.key}</td>
+                            <td className="sas-table__td">{entry.value}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {entries.length > ENTRIES_PAGE_SIZE && (
+                    <Pagination
+                      label="Entries pages"
+                      page={entriesPage}
+                      totalPages={Math.ceil(entries.length / ENTRIES_PAGE_SIZE)}
+                      pageSize={ENTRIES_PAGE_SIZE}
+                      totalItems={entries.length}
+                      onPageChange={setEntriesPage}
+                    />
+                  )}
+                </>
               )}
             </CardBody>
           </Card>
@@ -480,7 +501,7 @@ export const ModuleDetails: React.FC<ModuleDetailsProps> = ({
         {(submodules.length > 0 || loadingSubmodules) && (
           <Card className="module-details__submodules-card">
             <CardHeader>
-              <h3>Submodules ({submodules.length})</h3>
+              <h2>Submodules ({submodules.length})</h2>
             </CardHeader>
             <CardBody>
               {loadingSubmodules ? (
@@ -504,10 +525,10 @@ export const ModuleDetails: React.FC<ModuleDetailsProps> = ({
               <button type="button" className="module-details__link" onClick={onViewAllUIApps}>View all UI apps</button>
             )}
           >
-            <h3>
+            <h2>
               UI Apps built from this module{' '}
               <span className="module-details__count">{apps === null ? '…' : apps.length}</span>
-            </h3>
+            </h2>
           </CardHeader>
           <CardBody>
             {apps === null ? (
@@ -541,41 +562,36 @@ export const ModuleDetails: React.FC<ModuleDetailsProps> = ({
         {/* Delete Module Section */}
         <Card className="module-details__danger-card">
           <CardBody>
-            {deleteError && (
-              <Alert variant="error" title="Delete Failed" dismissible onClose={() => setDeleteError(null)}>
-                {deleteError}
-              </Alert>
-            )}
-            {!showDeleteConfirm ? (
-              <div className="module-details__danger-content">
-                <div className="module-details__danger-info">
-                  <p className="module-details__danger-title">Delete this module</p>
-                  <p className="module-details__danger-description">
-                    Once deleted, this module and all its steps will be permanently removed.
-                  </p>
-                </div>
-                <Button variant="danger" onClick={handleDeleteClick}>
-                  Delete Module
-                </Button>
+            <div className="module-details__danger-content">
+              <div className="module-details__danger-info">
+                <p className="module-details__danger-title">Delete this module</p>
+                <p className="module-details__danger-description">
+                  Once deleted, this module and all its steps will be permanently removed.
+                </p>
               </div>
-            ) : (
-              <div className="module-details__delete-confirm">
-                <Alert variant="warning" title="Confirm Deletion">
-                  Are you sure you want to delete <strong>{module.name}</strong>? This action cannot be undone.
-                </Alert>
-                <div className="module-details__delete-actions">
-                  <Button variant="tertiary" onClick={handleDeleteCancel} disabled={deleting}>
-                    Cancel
-                  </Button>
-                  <Button variant="danger" onClick={handleDeleteConfirm} loading={deleting}>
-                    {deleting ? 'Deleting...' : 'Yes, Delete Module'}
-                  </Button>
-                </div>
-              </div>
-            )}
+              <Button variant="danger" onClick={handleDeleteClick}>
+                Delete Module
+              </Button>
+            </div>
           </CardBody>
         </Card>
       </div>
+
+      {showDeleteConfirm && (
+        <ConfirmDialog
+          title="Delete module"
+          message={
+            <p>
+              Are you sure you want to delete <strong>{module.name}</strong>? This action cannot be undone.
+            </p>
+          }
+          confirmLabel="Delete Module"
+          busy={deleting}
+          error={deleteError}
+          onConfirm={handleDeleteConfirm}
+          onCancel={handleDeleteCancel}
+        />
+      )}
     </div>
   );
 };

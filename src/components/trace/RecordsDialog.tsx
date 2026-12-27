@@ -1,8 +1,8 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useId, useMemo, useState } from 'react';
-import { Button, Modal } from '../common';
+import React, { useDeferredValue, useId, useMemo, useState } from 'react';
+import { Button, ClampedText, Modal } from '../common';
 import { NODE_TYPE_LABELS } from '../../flow/constants';
 import type { TraceAggregate } from '../../utils/trace/aggregate';
 import type { TraceBatch } from '../../utils/trace/playerStore';
@@ -74,6 +74,22 @@ export function resolveSelection(
   }
 }
 
+const collator = new Intl.Collator(undefined, { numeric: true });
+
+/** Records by a key: numbers by size, anything else as text; equal keys in record order. */
+export function sortRecords(records: readonly number[], key: (record: number) => string | number, dir: 1 | -1): number[] {
+  // Each key is read once: a list can hold tens of thousands of records.
+  const keyed = records.map((i) => {
+    const value = key(i);
+    return { i, value, text: String(value) };
+  });
+  keyed.sort((a, b) => {
+    const c = typeof a.value === 'number' && typeof b.value === 'number' ? a.value - b.value : collator.compare(a.text, b.text);
+    return c * dir || a.i - b.i;
+  });
+  return keyed.map((k) => k.i);
+}
+
 type SortKey = { by: 'row' | 'path' | `out:${string}`; dir: 1 | -1 };
 
 /**
@@ -124,6 +140,8 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
   }, [nodeId, node, graph, aggregate, records]);
   const [chip, setChip] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  // Typing stays responsive on a long list; matching follows.
+  const deferredQuery = useDeferredValue(query);
   const [sort, setSort] = useState<SortKey>({ by: 'row', dir: 1 });
   const [shown, setShown] = useState(PAGE);
   const [ticked, setTicked] = useState<Set<number>>(new Set());
@@ -148,34 +166,31 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
     return rec.outputs ? outcomeValue(rec.outputs.find((o) => o.name === name)?.value) : '';
   };
 
-  const list = useMemo(() => {
-    let base = chip ? (chips.find((c) => c.id === chip)?.records ?? records) : records;
-    const q = query.trim().toLowerCase();
-    if (q) {
-      base = base.filter((i) => {
-        if (String(batch.records[i].row) === q) return true;
-        if (pathText(i).toLowerCase().includes(q)) return true;
-        return outputNames.some((n) => outText(i, n).toLowerCase().includes(q));
-      });
-    }
+  // The records the chip shows, search aside: also the group compared with the rest.
+  const group = useMemo(() => (chip ? (chips.find((c) => c.id === chip)?.records ?? records) : records), [chip, chips, records]);
+  const sorted = useMemo(() => {
     const key = (i: number): string | number => {
       if (sort.by === 'row') return batch.records[i].row;
       if (sort.by === 'path') return pathText(i);
       const v = batch.records[i].outputs?.find((o) => o.name === sort.by.slice(4))?.value;
       return typeof v === 'number' ? v : outcomeValue(v);
     };
-    return [...base].sort((a, b) => {
-      const x = key(a);
-      const y = key(b);
-      const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true });
-      return c * sort.dir || a - b;
+    return sortRecords(group, key, sort.dir);
+    // pathText reads only batch and aggregate.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [group, sort, batch, aggregate]);
+  const list = useMemo(() => {
+    const q = deferredQuery.trim().toLowerCase();
+    if (!q) return sorted;
+    return sorted.filter((i) => {
+      if (String(batch.records[i].row) === q) return true;
+      if (pathText(i).toLowerCase().includes(q)) return true;
+      return outputNames.some((n) => outText(i, n).toLowerCase().includes(q));
     });
     // pathText and outText read only batch and aggregate.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chip, chips, records, query, sort, batch, aggregate, outputNames]);
+  }, [sorted, deferredQuery, batch, aggregate, outputNames]);
   const page = useMemo(() => list.slice(0, shown), [list, shown]);
-  // The group compared with the rest: the records the chip shows, search aside.
-  const group = useMemo(() => (chip ? (chips.find((c) => c.id === chip)?.records ?? records) : records), [chip, chips, records]);
 
   // What each shown record did at the node: replayed for the visible rows only.
   const here = useMemo(() => {
@@ -321,9 +336,10 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
             />
           </label>
         )}
-        {tab === 'records' && query && (
-          <span className="trace-pop__muted" role="status">
-            {list.length.toLocaleString()} match{list.length === 1 ? '' : 'es'}
+        {/* Always there: a live region added together with its text may not be announced. */}
+        {tab === 'records' && (
+          <span className="trace-pop__muted trace-records__matches" role="status">
+            {query && `${list.length.toLocaleString()} match${list.length === 1 ? '' : 'es'}`}
           </span>
         )}
       </div>
@@ -420,7 +436,7 @@ export const RecordsDialog: React.FC<RecordsDialogProps> = ({ batch, aggregate, 
                           <td key={n} className="sas-table__td trace-records__value">
                             {(() => {
                               const text = outText(i, n);
-                              return text.length > 120 ? <span className="trace-records__long" title={text}>{text}</span> : text;
+                              return text.length > 120 ? <ClampedText text={text} label={`${n} of row ${rec.row}`} /> : text;
                             })()}
                           </td>
                         ))}

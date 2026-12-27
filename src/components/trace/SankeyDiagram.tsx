@@ -249,21 +249,24 @@ export const SankeyDiagram: React.FC<SankeyDiagramProps> = ({ model, label, onSe
                     : lit.reached.has(l.target)
                       ? ' trace-sankey__link--reached'
                       : ' trace-sankey__link--ahead';
+                const d = `M${l.x0},${l.y0} C${mid},${l.y0} ${mid},${l.y1} ${l.x1},${l.y1}`;
                 return (
-                  <path
-                    key={l.id}
-                    d={`M${l.x0},${l.y0} C${mid},${l.y0} ${mid},${l.y1} ${l.x1},${l.y1}`}
-                    strokeWidth={l.w}
-                    className={`trace-sankey__link${active ? ' trace-sankey__link--active' : ''}${play}`}
-                    tabIndex={0}
-                    role="button"
-                    aria-label={`${linkText(l)}. Show records.`}
-                    onClick={() => selectLink(l)}
-                    onKeyDown={(e) => onKey(e, () => selectLink(l))}
-                    onMouseMove={(e) => show(e, l.id, linkText(l))}
-                    onFocus={(e) => show(e, l.id, linkText(l))}
-                    onBlur={() => setHover(null)}
-                  />
+                  <React.Fragment key={l.id}>
+                    <path
+                      d={d}
+                      strokeWidth={l.w}
+                      className={`trace-sankey__link${active ? ' trace-sankey__link--active' : ''}${play}`}
+                      tabIndex={0}
+                      role="button"
+                      aria-label={`${linkText(l)}. Show records.`}
+                      onClick={() => selectLink(l)}
+                      onKeyDown={(e) => onKey(e, () => selectLink(l))}
+                      onMouseMove={(e) => show(e, l.id, linkText(l))}
+                      onFocus={(e) => show(e, l.id, linkText(l))}
+                      onBlur={() => setHover(null)}
+                    />
+                    <path d={d} strokeWidth={l.w + 10} className="trace-sankey__link-focus" aria-hidden="true" />
+                  </React.Fragment>
                 );
               })}
             </g>

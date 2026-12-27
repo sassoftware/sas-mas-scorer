@@ -77,7 +77,7 @@ export const JobCodePanel: React.FC<JobCodePanelProps> = ({
           </Button>
         </div>
       </div>
-      <pre className={`job-code__pre line-numbers language-${lang}`}>
+      <pre className={`job-code__pre line-numbers language-${lang}`} tabIndex={0} role="region" aria-label="Job code">
         <code ref={codeRef} className={`language-${lang}`}>{code}</code>
       </pre>
     </div>

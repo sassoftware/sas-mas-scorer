@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   getSegmentationTreeById,
@@ -21,6 +21,7 @@ import { buildDeepLink } from '../../utils/deepLinks';
 import { downloadTextFile } from '../../utils/csv';
 import { formatTimestamp } from '../../utils/formatters';
 import { Alert, Button, Loading } from '../common';
+import { lazyView } from '../common/lazyView';
 import FlowDeepLink from '../flows/FlowDeepLink';
 import SegTreeBreadcrumb from './SegTreeBreadcrumb';
 import SegTreeSplitView, { type ResultPrefixes } from './SegTreeSplitView';
@@ -34,8 +35,8 @@ import SegTreeTraceDialog from './SegTreeTraceDialog';
 import SegTreeTestsDialog from './SegTreeTestsDialog';
 
 // The diagram brings in the canvas library; load it only when its tab is opened.
-const SegTreeDiagram = lazy(() => import('./SegTreeDiagram'));
-const SegTreeIcicle = lazy(() => import('./SegTreeIcicle'));
+const SegTreeDiagram = lazyView(() => import('./SegTreeDiagram'));
+const SegTreeIcicle = lazyView(() => import('./SegTreeIcicle'));
 
 interface SegTreeExplorerPageProps {
   treeId: string;

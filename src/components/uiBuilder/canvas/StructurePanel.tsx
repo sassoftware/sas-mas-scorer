@@ -83,12 +83,11 @@ export const StructurePanel: React.FC<Props> = ({
       <button
         type="button"
         className="cb-tree__row cb-tree__row--submit"
-        aria-label={`Run button "${submitLabel}", ${SUBMIT_PLACE[position]}: app settings`}
         onClick={() => onSelect({ kind: 'app' })}
       >
         <span className="cb-tree__icon"><PlayIcon /></span>
         <span className="cb-tree__name">Run button</span>
-        <span className="cb-tree__hint">{submitLabel}</span>
+        <span className="cb-tree__hint">{submitLabel}<span className="sr-only">, {SUBMIT_PLACE[position]}: app settings</span></span>
       </button>
     </li>
   );
@@ -126,7 +125,6 @@ export const StructurePanel: React.FC<Props> = ({
           type="button"
           className={`cb-tree__row cb-tree__row--field${selected ? ' cb-tree__row--selected' : ''}${field.visible ? '' : ' cb-tree__row--hidden'}`}
           aria-pressed={selected}
-          aria-label={`${field.label}, ${kind.spoken}${field.visible ? '' : ', hidden'}`}
           title={field.direction === 'static' ? undefined : field.parameterId}
           draggable
           onDragStart={(e) => {
@@ -136,7 +134,7 @@ export const StructurePanel: React.FC<Props> = ({
           onDragEnd={() => onDragStateChange(false)}
           onClick={() => onSelect({ kind: 'field', id: field.parameterId })}
         >
-          <span className="cb-tree__name">{field.label}</span>
+          <span className="cb-tree__name">{field.label}<span className="sr-only">, {kind.spoken}</span></span>
           {!field.visible && <span className="cb-tree__hint">hidden</span>}
           <span className={`sas-badge sas-badge--small ${kind.className}`} aria-hidden="true">{kind.badge}</span>
         </button>
@@ -162,7 +160,7 @@ export const StructurePanel: React.FC<Props> = ({
         <span className="cb-tree__name">Title, layout and columns</span>
       </button>
 
-      <h3 className="cb-tree__heading" id="cb-tree-structure">Structure</h3>
+      <h2 className="cb-tree__heading" id="cb-tree-structure">Structure</h2>
       <p className="cb-tree__legend" aria-hidden="true">
         <span className="sas-badge sas-badge--small sas-badge--direction-input">IN</span> input
         <span className="sas-badge sas-badge--small sas-badge--direction-output">OUT</span> result
@@ -185,11 +183,10 @@ export const StructurePanel: React.FC<Props> = ({
                     type="button"
                     className={`cb-tree__row cb-tree__row--section${selected ? ' cb-tree__row--selected' : ''}`}
                     aria-pressed={selected}
-                    aria-label={`Section ${title}, ${fields.length} item${fields.length === 1 ? '' : 's'}`}
                     onClick={() => onSelect({ kind: 'section', id: section.id })}
                   >
-                    <span className="cb-tree__name">{title}</span>
-                    <span className="cb-tree__count" aria-hidden="true">{fields.length}</span>
+                    <span className="cb-tree__name"><span className="sr-only">Section </span>{title}</span>
+                    <span className="cb-tree__count">{fields.length}<span className="sr-only"> item{fields.length === 1 ? '' : 's'}</span></span>
                   </button>
                   <ul className="cb-tree__fields" aria-label={`In ${title}`}>
                     {fields.map(fieldRow)}
@@ -220,7 +217,7 @@ export const StructurePanel: React.FC<Props> = ({
 
       {open.length > 0 && (
         <section className="cb-tree__open" aria-labelledby="cb-tree-open">
-          <h3 className="cb-tree__heading" id="cb-tree-open">Not on the page ({open.length})</h3>
+          <h2 className="cb-tree__heading" id="cb-tree-open">Not on the page ({open.length})</h2>
           <ul className="cb-tree__fields cb-tree__fields--open">
             {open.map(({ param, direction }) => {
               const kind = KIND[direction];
@@ -229,7 +226,6 @@ export const StructurePanel: React.FC<Props> = ({
                   <button
                     type="button"
                     className="cb-tree__row cb-tree__row--open"
-                    aria-label={`${param.name}, ${kind.spoken}, ${param.type}: add it to the page`}
                     draggable
                     onDragStart={(e) => {
                       startDrag(e, { kind: 'param', name: param.name, direction });
@@ -238,7 +234,7 @@ export const StructurePanel: React.FC<Props> = ({
                     onDragEnd={() => onDragStateChange(false)}
                     onClick={() => onAddParameter(param, direction)}
                   >
-                    <span className="cb-tree__name">{param.name}</span>
+                    <span className="cb-tree__name">{param.name}<span className="sr-only">, {kind.spoken}, {param.type}: add it to the page</span></span>
                     <span className={`sas-badge sas-badge--small ${kind.className}`} aria-hidden="true">{kind.badge}</span>
                     <span className="cb-tree__plus" aria-hidden="true"><PlusIcon /></span>
                   </button>

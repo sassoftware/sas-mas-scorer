@@ -409,6 +409,11 @@ export const useJobMonitoring = (
   // newer token (e.g. user clicked Refresh again mid-walk, or switched window).
   const statsTokenRef = useRef(0);
 
+  // The latest running-jobs request, and whether it is still out: an older
+  // answer is dropped, and the poll skips its turn instead of piling up.
+  const runningTokenRef = useRef(0);
+  const runningInFlightRef = useRef<number | null>(null);
+
   // The cache was cleared while this page stayed mounted (logout, then a
   // login as another user or against another server): drop the previous
   // session's figures and running list so the next walk starts cold.
@@ -418,6 +423,7 @@ export const useJobMonitoring = (
     if (generationRef.current === cacheGeneration) return;
     generationRef.current = cacheGeneration;
     statsTokenRef.current += 1;
+    runningInFlightRef.current = null;
     setStats(null);
     setRunningJobs([]);
   }, []);
@@ -523,6 +529,8 @@ export const useJobMonitoring = (
     if (!enabled) return;
     resetIfCacheCleared();
     const generation = cacheGeneration;
+    const token = ++runningTokenRef.current;
+    runningInFlightRef.current = token;
     if (!silent) {
       setRunningLoading(true);
       setRunningError(null);
@@ -532,7 +540,7 @@ export const useJobMonitoring = (
       if (!mountedRef.current) return;
       // The session changed while the request was out: the answer is the
       // previous server's, and the next poll fetches the new one.
-      if (generation !== cacheGeneration) return;
+      if (generation !== cacheGeneration || token !== runningTokenRef.current) return;
       setRunningJobs(result.items);
       cachedRunningJobs = result.items;
       runningFailuresRef.current = 0;
@@ -540,10 +548,12 @@ export const useJobMonitoring = (
       setRunningError(null);
     } catch (err) {
       if (!mountedRef.current || generation !== cacheGeneration) return;
+      if (token !== runningTokenRef.current) return;
       setRunningError(errorMessage(err, 'Failed to load running jobs'));
       runningFailuresRef.current += 1;
       setRunningRetryAt(Date.now() + pollRetryDelayMs(runningFailuresRef.current));
     } finally {
+      if (runningInFlightRef.current === token) runningInFlightRef.current = null;
       if (mountedRef.current && !silent) setRunningLoading(false);
     }
   }, [enabled, resetIfCacheCleared]);
@@ -628,7 +638,11 @@ export const useJobMonitoring = (
 
   useEffect(() => {
     if (!enabled || !visible || runningRetryAt !== null) return;
-    const handle = setInterval(() => fetchRunning(true), RUNNING_POLL_MS);
+    const handle = setInterval(() => {
+      // A request of a previous session does not hold up the poll.
+      if (runningInFlightRef.current !== null && generationRef.current === cacheGeneration) return;
+      fetchRunning(true);
+    }, RUNNING_POLL_MS);
     return () => clearInterval(handle);
   }, [enabled, visible, runningRetryAt, fetchRunning]);
 

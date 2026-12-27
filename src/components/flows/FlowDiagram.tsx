@@ -170,7 +170,9 @@ export default function FlowDiagram({
   // (sub-decisions expanded, another flow); badge updates reuse its positions.
   const laidOutRef = useRef<LaidOut | null>(null);
 
-  const { initialNodes, initialEdges, groups, groupBoxes, layout, relaidOut, fullGraph } = useMemo(() => {
+  // Kept apart from the drawing below: hiding or showing the trace steps must
+  // not give the page another graph, which it would replay every record on.
+  const fullGraph = useMemo<DiagramGraph>(() => {
     // The caches keep their identity while they are filled in place, so the
     // page's version bump is what invalidates this memo; it is read here so
     // the dependency is a real one.
@@ -178,10 +180,11 @@ export default function FlowDiagram({
     const converted = convertFlowToGraph(
       flow, subDecisionCache ?? new Map(), restApiCache ?? new Map(), ruleSetCache ?? new Map(), unavailableRefs,
     );
-    const full: DiagramGraph = { nodes: converted.nodes, edges: converted.edges, groups: converted.groups };
-    let rawNodes = converted.nodes;
-    let rawEdges = converted.edges;
-    let rawGroups = converted.groups;
+    return { nodes: converted.nodes, edges: converted.edges, groups: converted.groups };
+  }, [flow, subDecisionCache, restApiCache, ruleSetCache, cacheVersion, unavailableRefs]);
+
+  const { initialNodes, initialEdges, groups, groupBoxes, layout, relaidOut } = useMemo(() => {
+    let { nodes: rawNodes, edges: rawEdges, groups: rawGroups } = fullGraph;
     if (hideTraceSteps) {
       const spliced = spliceOutNodes(rawNodes, rawEdges, (n) => isMarkerNode(n.data));
       rawNodes = spliced.nodes;
@@ -196,7 +199,7 @@ export default function FlowDiagram({
       const placed = rawNodes.map((n) => ({ ...n, position: previous.positions.get(n.id) ?? n.position }));
       return {
         initialNodes: placed, initialEdges: rawEdges, groups: rawGroups,
-        groupBoxes: previous.groupBoxes, layout: previous, relaidOut: false, fullGraph: full,
+        groupBoxes: previous.groupBoxes, layout: previous, relaidOut: false,
       };
     }
     const { nodes: layoutedNodes, edges: layoutedEdges, groupBoxes: boxes } = layoutGraph(rawNodes, rawEdges, rawGroups);
@@ -207,9 +210,9 @@ export default function FlowDiagram({
     };
     return {
       initialNodes: layoutedNodes, initialEdges: layoutedEdges, groups: rawGroups,
-      groupBoxes: boxes, layout: next, relaidOut: true, fullGraph: full,
+      groupBoxes: boxes, layout: next, relaidOut: true,
     };
-  }, [flow, subDecisionCache, restApiCache, ruleSetCache, cacheVersion, unavailableRefs, hideTraceSteps]);
+  }, [fullGraph, hideTraceSteps]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
@@ -433,6 +436,10 @@ export default function FlowDiagram({
       <div
         ref={canvasRef}
         className={`flow-diagram__canvas${traceRoles ? ' flow-diagram__canvas--tracing' : ''}`}
+        role="group"
+        aria-label="Decision diagram"
+        tabIndex={-1}
+        data-trace-view
         onKeyDown={handleCanvasKeyDown}
       >
         <FlowTraceContext.Provider value={traceRoles}>

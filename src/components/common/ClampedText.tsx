@@ -44,7 +44,7 @@ export const ClampedText: React.FC<ClampedTextProps> = ({ text, lines = 3, label
           className="clamped-text__toggle"
           aria-expanded={open}
           aria-controls={id}
-          aria-label={label ? `${open ? 'Show less of' : 'Show all of'} ${label}` : undefined}
+          aria-label={label ? `${open ? 'Show less of' : 'Show more of'} ${label}` : undefined}
           onClick={(e) => {
             e.stopPropagation();
             setOpen((v) => !v);

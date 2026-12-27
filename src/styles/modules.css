@@ -201,18 +201,6 @@
   margin: 0;
 }
 
-.module-details__delete-confirm {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.module-details__delete-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-3);
-}
-
 /* Module Details - Source Link */
 .module-details__source-link {
   display: inline-flex;

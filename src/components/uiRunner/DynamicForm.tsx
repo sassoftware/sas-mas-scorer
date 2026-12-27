@@ -97,9 +97,26 @@ export const DynamicForm: React.FC<Props> = ({
   // Renders left in which to find the first invalid field: one now, one more
   // after a collapsed section holding it has opened.
   const focusAttemptsRef = useRef(0);
+  const display = layout.display ?? 'page';
+  const shown = shownSections(layout);
+  const current = Math.min(Math.max(active, 0), Math.max(shown.length - 1, 0));
+  const focusedStepRef = useRef(current);
+  const stepTitleRef = useRef<HTMLHeadingElement>(null);
 
   // Pre-build case-insensitive map for output values (MAS may return different casing)
   const outputCIMap = buildCaseInsensitiveMap(outputValues);
+
+  // Steps: focus follows to the new step's title. Not when it is elsewhere on
+  // the page (Clear All, the run history). Runs before the invalid-field focus
+  // below, so a blocked run still ends on the field.
+  useEffect(() => {
+    if (focusedStepRef.current === current) return;
+    focusedStepRef.current = current;
+    const focused = document.activeElement;
+    if (!focused || focused === document.body || rootRef.current?.contains(focused)) {
+      stepTitleRef.current?.focus();
+    }
+  }, [current]);
 
   useEffect(() => {
     if (!focusErrorsRequest) return;
@@ -138,8 +155,23 @@ export const DynamicForm: React.FC<Props> = ({
     });
   };
 
-  const handleFieldChange = (parameterId: string, value: unknown) => {
-    onInputChange({ ...inputValues, [parameterId]: value });
+  // One lasting change handler per field, so the memoised widgets keep their
+  // props while another field is typed in.
+  const latestRef = useRef({ inputValues, onInputChange });
+  latestRef.current = { inputValues, onInputChange };
+  const changeHandlersRef = useRef(new Map<string, (value: unknown) => void>());
+  const changeHandler = (parameterId: string) => {
+    let handler = changeHandlersRef.current.get(parameterId);
+    if (!handler) {
+      handler = (value) => {
+        const latest = latestRef.current;
+        // Kept here too, so two changes before the next render both count.
+        latest.inputValues = { ...latest.inputValues, [parameterId]: value };
+        latest.onInputChange(latest.inputValues);
+      };
+      changeHandlersRef.current.set(parameterId, handler);
+    }
+    return handler;
   };
 
   const renderSection = (section: UISection, sIdx: number, plain = false) => {
@@ -230,7 +262,7 @@ export const DynamicForm: React.FC<Props> = ({
                   <WidgetRenderer
                     field={field}
                     value={value}
-                    onChange={isInput ? (v) => handleFieldChange(field.parameterId, v) : undefined}
+                    onChange={isInput ? changeHandler(field.parameterId) : undefined}
                     disabled={disabled || !isInput || isStatic}
                     parameter={isInput && inputParameters ? findParameter(inputParameters, field.parameterId) : undefined}
                     id={isInput ? controlId : undefined}
@@ -252,10 +284,6 @@ export const DynamicForm: React.FC<Props> = ({
       </div>
     );
   };
-
-  const display = layout.display ?? 'page';
-  const shown = shownSections(layout);
-  const current = Math.min(Math.max(active, 0), Math.max(shown.length - 1, 0));
 
   if (display === 'tabs' && shown.length > 0) {
     const onKey = (e: React.KeyboardEvent) => {
@@ -306,7 +334,7 @@ export const DynamicForm: React.FC<Props> = ({
               <li key={x.id} className={i < current ? 'ui-runner__step--done' : i === current ? 'ui-runner__step--on' : ''} />
             ))}
           </ol>
-          <h4 className="ui-runner__steps-title" aria-live="polite">
+          <h4 className="ui-runner__steps-title" ref={stepTitleRef} tabIndex={-1}>
             Step {current + 1} of {shown.length}{s.title ? `: ${s.title}` : ''}
           </h4>
         </div>

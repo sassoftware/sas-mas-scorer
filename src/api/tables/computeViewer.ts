@@ -352,9 +352,12 @@ function dropOldViews(): void {
 
 const memName = (table: string) => (/^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(table) ? table : `'${table.replace(/'/g, "''")}'n`);
 
+const viewKey = (libref: string, table: string, where: string, sort: readonly SortKey[]) =>
+  `${libref}\u0000${table}\u0000${where}\u0000${orderByClause(sort)}`;
+
 /** The view a filtered or sorted read pages over, with its row count. */
 function viewFor(libref: string, table: string, where: string, sort: readonly SortKey[]): Promise<View> {
-  const key = `${libref}\u0000${table}\u0000${where}\u0000${orderByClause(sort)}`;
+  const key = viewKey(libref, table, where, sort);
   let v = views.get(key);
   if (v) {
     // Most recently used last.
@@ -393,12 +396,15 @@ export function runCode(code: string): Promise<void> {
  * Runs SAS code, then reads the tables it made, in one turn of the session
  * (nothing else runs in between, so two of these cannot overwrite each
  * other's WORK tables), after the grid's reads. Each read gives text rows.
+ * Rejects without running anything when `signal` was aborted before its turn.
  */
 export function runCodeAndRead(
   code: string,
   reads: ReadonlyArray<{ lib: string; table: string; start: number; limit: number; format: boolean }>,
+  signal?: AbortSignal,
 ): Promise<string[][][]> {
   return run(async (sid) => {
+    if (signal?.aborted) throw new Error('No longer needed.');
     await submit(sid, code);
     const out: string[][][] = [];
     for (const r of reads) {
@@ -437,6 +443,25 @@ export async function computeCount(libref: string, table: string, where: string,
     });
   }
   return (await viewFor(libref, table, where, sort)).count;
+}
+
+/**
+ * Rows a filter would leave, for the filter editor's preview: only counted,
+ * where computeCount stores the rows for the grid to page over (and drops an
+ * older result for them). The WHERE clause is the same, so is the number.
+ */
+export async function computeCountOnly(libref: string, table: string, where: string, signal?: AbortSignal): Promise<number> {
+  if (!where) return computeCount(libref, table, '', []);
+  const made = views.get(viewKey(libref, table, where, []));
+  if (made) return (await made).count;
+  const code = [
+    'options validvarname=any validmemname=extend;',
+    'proc sql noprint;',
+    `create table work._MSTCNT as select count(*) as _mst_count from ${libref}.${memName(table)} where ${where};`,
+    'quit;',
+  ].join('\n');
+  const [[row]] = await runCodeAndRead(code, [{ lib: 'WORK', table: '_MSTCNT', start: 0, limit: 1, format: false }], signal);
+  return Number(row?.[0] ?? 0);
 }
 
 /** Rows `start`..`start + limit - 1` (0-based), formatted, in column order. */

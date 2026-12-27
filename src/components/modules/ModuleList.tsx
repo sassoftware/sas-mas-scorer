@@ -175,7 +175,7 @@ export const ModuleList: React.FC<ModuleListProps> = ({
               <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
               <path d="M7 11V7a5 5 0 0 1 10 0v4" />
             </svg>
-            <h3 className="module-list__login-title">Authentication Required</h3>
+            <h2 className="module-list__login-title">Authentication Required</h2>
             <p className="module-list__login-text">
               Please log in to your SAS Viya account to view and score modules.
             </p>
@@ -238,6 +238,7 @@ export const ModuleList: React.FC<ModuleListProps> = ({
         onRowClick={onSelectModule}
         loading={loading}
         loadingMessage="Loading modules..."
+        resultCount={displayCount}
         emptyMessage={searchTerm ? `No modules found matching "${searchTerm}".` : 'No modules found. Create a module to get started.'}
       />
 

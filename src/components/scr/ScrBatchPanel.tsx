@@ -1,12 +1,13 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { lazy, Suspense, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardBody, CardHeader } from '../common/Card';
 import { Button } from '../common/Button';
 import { Alert } from '../common/Alert';
 import { ProgressBar } from '../common/ProgressBar';
+import { lazyView } from '../common/lazyView';
 import {
   displayValue,
   errorFromRequestLog,
@@ -22,7 +23,7 @@ import { scrTraceBatch } from '../trace/useTraceViews';
 import { saveTraceBatch } from '../../utils/trace/playerStore';
 
 // The trace views under the results; they bring the diagram library, so they load when first shown.
-const TraceWorkbench = lazy(() => import('../trace/TraceWorkbench'));
+const TraceWorkbench = lazyView(() => import('../trace/TraceWorkbench'));
 
 /** Rows per request on a batch-mode container. */
 const BATCH_SIZE = 200;
@@ -32,6 +33,8 @@ const CONCURRENCY = 4;
 const PREVIEW_ROWS = 100;
 /** Python images: failed rows whose request log is read for the real error. */
 const LOG_LOOKUPS = 25;
+/** Progress is drawn at most this often, not once per scored row. */
+const PROGRESS_INTERVAL_MS = 100;
 
 interface RowResult {
   row: number;
@@ -49,7 +52,7 @@ interface ScrBatchPanelProps {
   onDone: () => void;
 }
 
-export const ScrBatchPanel: React.FC<ScrBatchPanelProps> = ({ info, onStepId, onDone }) => {
+const ScrBatchPanelComponent: React.FC<ScrBatchPanelProps> = ({ info, onStepId, onDone }) => {
   const [fileName, setFileName] = useState<string | null>(null);
   const [records, setRecords] = useState<Record<string, string>[] | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
@@ -59,8 +62,18 @@ export const ScrBatchPanel: React.FC<ScrBatchPanelProps> = ({ info, onStepId, on
   const [runError, setRunError] = useState<string | null>(null);
   const [durationMs, setDurationMs] = useState<number | null>(null);
   const cancelRef = useRef(false);
+  const mountedRef = useRef(true);
   const fileRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
+
+  // Leaving the page ends the run: no further rows are sent.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cancelRef.current = true;
+    };
+  }, []);
 
   // Traced records: their paths on the decision revision the traces name.
   const traceBatch = useMemo(
@@ -109,6 +122,8 @@ export const ScrBatchPanel: React.FC<ScrBatchPanelProps> = ({ info, onStepId, on
     cancelRef.current = false;
     setRunning(true);
     setRunError(null);
+    setResults(null);
+    setDurationMs(null);
     setProgress(0);
     const started = performance.now();
     const out: RowResult[] = prepared.rows.map((inputs, i) => ({
@@ -120,11 +135,19 @@ export const ScrBatchPanel: React.FC<ScrBatchPanelProps> = ({ info, onStepId, on
     }));
     const todo = out.filter((r) => !badRows.has(r.row));
     let done = 0;
+    let lastProgressAt = 0;
+    const publishProgress = () => {
+      const now = performance.now();
+      if (done < todo.length && now - lastProgressAt < PROGRESS_INTERVAL_MS) return;
+      lastProgressAt = now;
+      setProgress(done / todo.length);
+    };
     try {
       if (info.mode === 'batch') {
         for (let start = 0; start < todo.length && !cancelRef.current; start += BATCH_SIZE) {
           const chunk = todo.slice(start, start + BATCH_SIZE);
           const batch = await scoreBatch(info, chunk.map((r) => r.inputs));
+          if (!mountedRef.current) return;
           if (!batch.ok) {
             // SCR fails the whole batch for one bad value and does not say which row.
             for (const r of chunk) {
@@ -143,7 +166,7 @@ export const ScrBatchPanel: React.FC<ScrBatchPanelProps> = ({ info, onStepId, on
             for (const r of chunk) if (r.status === 'not sent') { r.status = 'failed'; r.error = 'No result for this row'; }
           }
           done += chunk.length;
-          setProgress(done / todo.length);
+          publishProgress();
         }
       } else {
         let next = 0;
@@ -153,6 +176,7 @@ export const ScrBatchPanel: React.FC<ScrBatchPanelProps> = ({ info, onStepId, on
             const r = todo[next++];
             try {
               const res = await scoreRecord(info, r.inputs);
+              if (!mountedRef.current) return;
               r.requestId = res.metadata.requestId;
               r.elapsedMs = res.metadata.elapsedNanos !== undefined ? res.metadata.elapsedNanos / 1e6 : undefined;
               if (res.ok) {
@@ -175,7 +199,7 @@ export const ScrBatchPanel: React.FC<ScrBatchPanelProps> = ({ info, onStepId, on
               r.error = err instanceof Error ? err.message : String(err);
             }
             done++;
-            setProgress(done / todo.length);
+            publishProgress();
           }
         };
         await Promise.all(Array.from({ length: Math.min(CONCURRENCY, todo.length) }, worker));
@@ -184,10 +208,12 @@ export const ScrBatchPanel: React.FC<ScrBatchPanelProps> = ({ info, onStepId, on
     } catch (err) {
       setRunError(err instanceof Error ? err.message : String(err));
     } finally {
-      setResults([...out]);
-      setDurationMs(performance.now() - started);
-      setRunning(false);
-      onDone();
+      if (mountedRef.current) {
+        setResults([...out]);
+        setDurationMs(performance.now() - started);
+        setRunning(false);
+        onDone();
+      }
     }
   };
 
@@ -212,14 +238,25 @@ export const ScrBatchPanel: React.FC<ScrBatchPanelProps> = ({ info, onStepId, on
     downloadTextFile(toCsv(columns, rows), `${base}_${info.name}_scored.csv`);
   };
 
-  const scored = results?.filter((r) => r.status === 'scored').length ?? 0;
-  const failed = results?.filter((r) => r.status === 'failed').length ?? 0;
+  const { scored, failed, notSent } = useMemo(() => {
+    const counts = { scored: 0, failed: 0, notSent: 0 };
+    for (const r of results ?? []) {
+      if (r.status === 'scored') counts.scored++;
+      else if (r.status === 'failed') counts.failed++;
+      else counts.notSent++;
+    }
+    return counts;
+  }, [results]);
+  const resultNote = running || !results
+    ? ''
+    : `Run finished: ${scored} scored, ${failed} failed${notSent > 0 ? `, ${notSent} not sent` : ''}.`;
 
   return (
     <>
     <Card>
       <CardHeader>Score a file</CardHeader>
       <CardBody>
+        <span className="sr-only" role="status">{resultNote}</span>
         <p className="scr-hint">
           A CSV file with a header row; columns are matched to inputs by name (ignoring case).{' '}
           {info.mode === 'batch'
@@ -232,7 +269,9 @@ export const ScrBatchPanel: React.FC<ScrBatchPanelProps> = ({ info, onStepId, on
             type="file"
             accept=".csv,text/csv"
             className="sr-only"
-            id={`scr-file-${info.name}`}
+            tabIndex={-1}
+            aria-hidden="true"
+            disabled={running}
             onChange={(e) => {
               handleFile(e.target.files?.[0]);
               e.target.value = '';
@@ -281,7 +320,7 @@ export const ScrBatchPanel: React.FC<ScrBatchPanelProps> = ({ info, onStepId, on
               </Alert>
             )}
             <div className="scr-batch__run">
-              <Button onClick={run} loading={running} disabled={running || sendable === 0 || blockedByMissing}>
+              <Button onClick={run} loading={running} disabled={sendable === 0 || blockedByMissing}>
                 Score {sendable} row{sendable === 1 ? '' : 's'}
               </Button>
               {running && (
@@ -301,7 +340,7 @@ export const ScrBatchPanel: React.FC<ScrBatchPanelProps> = ({ info, onStepId, on
             <div className="scr-result__meta">
               <span>{scored} scored</span>
               {failed > 0 && <span className="scr-error-text">{failed} failed</span>}
-              {results.length - scored - failed > 0 && <span>{results.length - scored - failed} not sent</span>}
+              {notSent > 0 && <span>{notSent} not sent</span>}
               {durationMs !== null && <span>{(durationMs / 1000).toFixed(1)} s</span>}
               <Button size="small" variant="secondary" onClick={download}>
                 Download results (CSV)
@@ -365,3 +404,6 @@ export const ScrBatchPanel: React.FC<ScrBatchPanelProps> = ({ info, onStepId, on
     </>
   );
 };
+
+// Memoised: the page also holds the one-record form, which changes per keystroke.
+export const ScrBatchPanel = React.memo(ScrBatchPanelComponent);

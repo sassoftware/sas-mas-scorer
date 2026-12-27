@@ -11,7 +11,7 @@ import { tableKey, type TableRef } from '../../utils/tables/tableKey';
 import { registerViewCache } from '../../utils/viewCaches';
 import type { GridColumn, SortKey } from '../../utils/tables/where';
 import { casColumns, casCount, casRawRows, casRows } from './casViewer';
-import { computeColumns, computeCount, computeRawRows, computeRows } from './computeViewer';
+import { computeColumns, computeCount, computeCountOnly, computeRawRows, computeRows } from './computeViewer';
 
 export interface RowQuery {
   where: string;
@@ -21,6 +21,8 @@ export interface RowQuery {
 export interface TableReader {
   columns(): Promise<GridColumn[]>;
   count(q: RowQuery): Promise<number>;
+  /** Rows a WHERE clause would leave, without preparing them for reading; skipped when `signal` is aborted before its turn. */
+  countPreview(where: string, signal?: AbortSignal): Promise<number>;
   /** Rows `start`..`start + limit - 1` (0-based), formatted text, in the order of `columns`. */
   rows(q: RowQuery, start: number, limit: number, columns: readonly GridColumn[]): Promise<string[][]>;
   /** The same rows unformatted, as stored (numbers as numbers, missing as null); not kept. */
@@ -70,6 +72,8 @@ const qKey = (q: RowQuery) => `${q.where}|${q.sort.map((s) => `${s.column}${s.de
 export function readerFor(t: TableRef): TableReader {
   const raw = rawReader(t);
   const k = tableKey(t);
+  // CAS counts under the filter alone; Compute's count also makes the sorted rows.
+  const countKey = (q: RowQuery) => `${k}|count|${t.provider === 'cas' ? q.where : qKey(q)}`;
   const reader: TableReader = {
     columns: () => {
       let c = columnCache.get(k);
@@ -86,7 +90,8 @@ export function readerFor(t: TableRef): TableReader {
       }
       return c;
     },
-    count: (q) => remember(`${k}|count|${qKey(q)}`, () => raw.count(q)),
+    count: (q) => remember(countKey(q), () => raw.count(q)),
+    countPreview: (where, signal) => (t.provider === 'cas' ? reader.count({ where, sort: [] }) : raw.countPreview(where, signal)),
     rows: (q, start, limit, columns) =>
       start === 0 && limit === FIRST_BLOCK
         ? remember(`${k}|rows|${qKey(q)}|${columns.map((c) => c.name).join(',')}`, () => raw.rows(q, start, limit, columns))
@@ -101,6 +106,7 @@ function rawReader(t: TableRef): TableReader {
     return {
       columns: () => casColumns(t.server, t.caslib, t.name),
       count: (q) => casCount(t.server, t.caslib, t.name, q.where || undefined),
+      countPreview: (where) => casCount(t.server, t.caslib, t.name, where || undefined),
       rows: (q, start, limit, columns) =>
         casRows(t.server, t.caslib, t.name, { start, limit, where: q.where || undefined, sort: q.sort, vars: columns.map((c) => c.name) }),
       rawRows: (q, start, limit, columns) =>
@@ -110,6 +116,7 @@ function rawReader(t: TableRef): TableReader {
   return {
     columns: () => computeColumns(t.libref, t.name),
     count: (q) => computeCount(t.libref, t.name, q.where, q.sort),
+    countPreview: (where, signal) => computeCountOnly(t.libref, t.name, where, signal),
     rows: (q, start, limit) => computeRows(t.libref, t.name, { start, limit, where: q.where, sort: q.sort }),
     rawRows: (q, start, limit) => computeRawRows(t.libref, t.name, { start, limit, where: q.where, sort: q.sort }),
   };

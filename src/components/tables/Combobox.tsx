@@ -10,6 +10,7 @@
  */
 
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { useRefocus } from './focus';
 
 export interface ComboOption<T> {
   key: string;
@@ -93,6 +94,7 @@ export function Combobox<T>({ label, hideLabel, placeholder, noun, search, onPic
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const seq = useRef(0);
+  const refocus = useRefocus(inputRef, !!disabled || busy);
 
   // Searches as the text changes while the list is open; a later answer wins.
   useEffect(() => {
@@ -152,8 +154,8 @@ export function Combobox<T>({ label, hideLabel, placeholder, noun, search, onPic
       setText('');
       setResult(null);
     } finally {
+      refocus();
       setBusy(false);
-      inputRef.current?.focus();
     }
   };
 

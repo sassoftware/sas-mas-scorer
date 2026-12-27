@@ -75,6 +75,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+  max-width: 100%;
   min-height: var(--target-min);
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--sas-gray-300);
@@ -95,10 +96,13 @@
 }
 
 .tables-session__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: var(--font-weight-semibold);
 }
 
 .tables-session__state {
+  flex: none;
   color: var(--sas-text-muted);
 }
 
@@ -527,6 +531,11 @@
   color: var(--sas-text-muted);
 }
 
+.tview__sorts .tables-chip button {
+  min-width: 24px;
+  min-height: 24px;
+}
+
 .tview__spacer {
   flex: 1;
 }
@@ -667,7 +676,7 @@
   border: none;
   background: none;
   cursor: pointer;
-  width: 22px;
+  width: 24px;
   height: 26px;
   color: var(--sas-gray-700);
   border-radius: var(--radius-sm);
@@ -2835,6 +2844,7 @@
 }
 
 .tprof-help__btn {
+  position: relative;
   width: 16px;
   height: 16px;
   padding: 0;
@@ -2846,6 +2856,13 @@
   line-height: 14px;
   color: var(--sas-gray-700);
   cursor: help;
+}
+
+/* The mark stays small in dense headings; its target is 24px. */
+.tprof-help__btn::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
 }
 
 .tprof-help__tip {
@@ -5508,6 +5525,8 @@ button.tchart__bar-row {
 }
 
 .tfilter__chip-x {
+  min-width: 24px;
+  min-height: 24px;
   padding: 0 8px 0 4px;
   font-size: var(--font-size-md);
   line-height: 1;
@@ -5521,10 +5540,15 @@ button.tchart__bar-row {
 
 .tfilter__chip-main:focus-visible,
 .tfilter__chip-x:focus-visible,
-.tfilter__seg button:focus-visible,
 .tfilter__code:focus-visible {
   outline: var(--focus-outline);
   outline-offset: 1px;
+}
+
+/* Inside the button: the switch clips what lies outside it. */
+.tfilter__seg button:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: -2px;
 }
 
 .tfilter__join {
@@ -5559,6 +5583,10 @@ button.tchart__bar-row {
   background: var(--sas-blue-dark);
   color: var(--sas-white);
   font-weight: var(--font-weight-semibold);
+}
+
+.tfilter__seg .tfilter__seg--on:focus-visible {
+  outline-color: var(--sas-white);
 }
 
 .tfilter__where {

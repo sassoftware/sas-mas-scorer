@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SubmitPosition, UIDefinition, UILayout, WidgetType } from '../../../types/uiBuilder';
 import { Step, StepParameter } from '../../../types';
 import { Button } from '../../common/Button';
@@ -20,6 +20,7 @@ import {
   moveField,
   moveSection,
   nudgeField,
+  orderedFields,
   removeField,
   removeSection,
   renameSection,
@@ -88,6 +89,16 @@ export const CanvasEditor: React.FC<Props> = ({
     if (selectionResetKey) setSelection(null);
   }, [selectionResetKey]);
 
+  // Removing a field or section also removes the button that had focus: focus
+  // goes to the neighbour on the canvas once the removal is drawn.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const focusNextRef = useRef<string | null>(null);
+  useEffect(() => {
+    const selector = focusNextRef.current;
+    focusNextRef.current = null;
+    if (selector) rootRef.current?.querySelector<HTMLElement>(selector)?.focus();
+  });
+
   // A drag that ends outside any drop target must not leave the hints on.
   useEffect(() => {
     if (!dragging) return;
@@ -136,6 +147,11 @@ export const CanvasEditor: React.FC<Props> = ({
   const removeFieldWithNote = (parameterId: string) => {
     const loc = findField(definition, parameterId);
     if (!loc) return;
+    const fields = orderedFields(definition.layout.sections.find(s => s.id === loc.sectionId)!);
+    const neighbour = fields[loc.index + 1] ?? fields[loc.index - 1];
+    focusNextRef.current = neighbour
+      ? `[data-field-id="${CSS.escape(neighbour.parameterId)}"]`
+      : `[data-section-id="${CSS.escape(loc.sectionId)}"]`;
     onChange(
       removeField(definition, parameterId),
       loc.field.direction === 'static' ? 'Remove text block' : `Remove field ${loc.field.label}`
@@ -193,7 +209,7 @@ export const CanvasEditor: React.FC<Props> = ({
   };
 
   return (
-    <div className="cb">
+    <div className="cb" ref={rootRef}>
       <StructurePanel
         definition={definition}
         step={step}
@@ -266,6 +282,10 @@ export const CanvasEditor: React.FC<Props> = ({
         onSectionColorChange={(id, color) => onChange(setSectionColor(definition, id, color), 'Change section colour', `section-color:${id}`)}
         onMoveSection={(id, delta) => onChange(moveSection(definition, id, delta), 'Move section')}
         onRemoveSection={(id) => {
+          const sections = definition.layout.sections;
+          const at = sections.findIndex(s => s.id === id);
+          const neighbour = sections[at + 1] ?? sections[at - 1];
+          focusNextRef.current = neighbour ? `[data-section-id="${CSS.escape(neighbour.id)}"]` : '.cb-page__title';
           onChange(removeSection(definition, id), 'Remove section');
           setSelection(null);
           announce('Removed the section. Undo (Ctrl+Z) brings it back.');

@@ -19,7 +19,7 @@ export default function CollapsibleSection({ title, children, defaultOpen = true
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="flow-section">
-      <h4 className="flow-section__heading">
+      <h2 className="flow-section__heading">
         <button
           type="button"
           className="flow-section__toggle"
@@ -29,7 +29,7 @@ export default function CollapsibleSection({ title, children, defaultOpen = true
           <span className="flow-section__arrow" aria-hidden="true">{open ? '▾' : '▸'}</span>
           {title}
         </button>
-      </h4>
+      </h2>
       {open && <div className="flow-section__body">{children}</div>}
     </div>
   );

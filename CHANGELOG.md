@@ -2,6 +2,40 @@
 
 All notable changes to the SAS MAS Scorer will be documented in this file.
 
+## [3.5.0] - Unreleased
+
+This release follows a performance and accessibility review of the whole app: 69 findings, each checked in the code before it was fixed.
+
+### Added
+
+- **Skip to main content** — the first Tab stop on every page jumps past the header and the sidebar. Opening a page moves the focus to it and screen readers announce its name
+- **Column widths from the menu** — the column menu of a table changes a column's width, so it no longer takes a drag
+- **Announcements for screen readers** — a finished score, batch or UI App run, a container that is ready or has stopped, bulk edits and checks in Rules Import, loading messages, and how many rows a search or filter leaves
+
+### Changed
+
+- **Large traced batches are faster** — with 50,000 records on a 276-node decision, the batch is worked out in 1.6 s instead of 6.6 s, and sorting the records list by path takes 0.25 s instead of 4.7 s; a search in the list no longer sorts it again. **Show trace steps** no longer works the batch out again or sends the player back to the first step, and **Distinct paths** shows 50 paths at a time
+- **The filter preview only counts** — *rows would match* on SAS library tables counts the rows instead of copying all of them to WORK (about 3 to 4 times faster for filters that match many rows), and no longer pushes out the result the grid is reading
+- **Leaving a page ends its run** — **Score a file** on an SCR endpoint and in a UI App stops sending rows when you leave the page; requests already under way still finish
+- **Typing stays quick beside large results** — the score form, the SCR record form, UI Apps, Add tracing and the segmentation tree outline redraw only what changed
+- **Fewer requests** — a module search with a type filter reads the module list once instead of twice, sorting a CAS table no longer counts its rows again, a CAS table's columns and preview rows are read together, and the running-jobs refresh waits for the previous one
+- **Long lists open faster** — a Data module's entries are shown 100 at a time, and the Columns and Governance views draw their rows as you scroll
+- **Keyboard focus is kept** — in dialogs whose buttons are busy or change, after adding or removing terms, tags, contacts and notes, when closing table tabs, panels, the decision player and container logs, when browsing folders, after loading a table into memory, and in the steps of a UI App
+- **Easier to read** — field borders and red buttons have enough contrast, results of a previous run and diagram nodes off the path are marked instead of faded, and the current page in the sidebar has a bar
+- **Windows high contrast** — the focused field and the selected tab can be seen
+- **Narrow windows and 400% zoom** — page headers, job tabs and the compute context button wrap, so pages no longer scroll sideways
+- **Delete Module** and deleting a UI App ask in a dialog
+
+### Fixed
+
+- A CAS table sorted by a column with repeated values could show some rows twice and leave others out, in the grid, in copies and in downloads. Sorted reads of very large tables take a little longer
+- A slow answer for one module could replace the module opened after it, so its page, and **Delete Module**, showed the wrong module
+- **Try again** on a page that failed to download did nothing until the app was reloaded
+- Arrow keys, Home and End in a column menu of a table also moved the active cell and cleared the selection
+- **Try again** in the table tree did not work from the keyboard, and the tree could drop out of the Tab order after filtering or collapsing it
+- In full screen, Tab moved into the page hidden behind the table
+- Heading levels were skipped on several pages, the job log could not be scrolled with the keyboard, and **Show more** and the UI Builder's structure list could not be used by voice under their visible names
+
 ## [3.4.0] - 2026-12-27
 
 ### Added

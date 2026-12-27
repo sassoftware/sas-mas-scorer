@@ -123,12 +123,14 @@ export const TablesPage: React.FC = () => {
   const openLibrary = (lib: LibraryRef) => openTab({ kind: 'library', lib });
 
   const closeTable = (key: string) => {
-    setOpen((list) => {
-      const i = list.findIndex((o) => keyOf(o) === key);
-      const next = list.filter((o) => keyOf(o) !== key);
-      if (activeKey === key) setActiveKey(next.length ? keyOf(next[Math.min(i, next.length - 1)]) : null);
-      return next;
-    });
+    const i = open.findIndex((o) => keyOf(o) === key);
+    const next = open.filter((o) => keyOf(o) !== key);
+    const nextActive = activeKey !== key ? activeKey : next.length ? keyOf(next[Math.min(i, next.length - 1)]) : null;
+    setOpen(next);
+    setActiveKey(nextActive);
+    // The pressed control goes with the tab: focus the tab that is open now, or the tree's find box after the last one.
+    const at = next.findIndex((o) => keyOf(o) === nextActive);
+    requestAnimationFrame(() => document.getElementById(at >= 0 ? `tables-tab-${at}` : 'tables-tree-filter')?.focus());
   };
 
   const onTabKey = (e: React.KeyboardEvent, i: number) => {
@@ -140,6 +142,8 @@ export const TablesPage: React.FC = () => {
     };
     if (e.key === 'ArrowRight') go(i + 1);
     else if (e.key === 'ArrowLeft') go(i - 1);
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(open.length - 1);
     else if (e.key === 'Delete') closeTable(keyOf(open[i]));
     else return;
     e.preventDefault();

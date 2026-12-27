@@ -85,13 +85,24 @@ export const Modal: React.FC<ModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Escape closes the topmost modal only. Registered once per mount so the
-  // stack order reflects mount order, not the parents' render order.
+  // Escape closes the topmost modal only, and Tab brings lost focus back to
+  // it. Registered once per mount so the stack order reflects mount order, not
+  // the parents' render order.
   useEffect(() => {
     const id = instance.current;
     openModals.push(id);
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || openModals[openModals.length - 1] !== id) return;
+      if (openModals[openModals.length - 1] !== id) return;
+      if (e.key === 'Tab') {
+        // Nothing holds focus, so the dialog's own Tab trap does not see the key.
+        const active = document.activeElement;
+        if (!active || active === document.body) {
+          e.preventDefault();
+          dialogRef.current?.focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (e.key !== 'Escape') return;
       e.preventDefault();
       onCloseRef.current();
     };
@@ -102,6 +113,19 @@ export const Modal: React.FC<ModalProps> = ({
       if (index !== -1) openModals.splice(index, 1);
     };
   }, []);
+
+  // After any render: when the focused control was removed or disabled (the
+  // pressed button of a footer that changed), keep focus in the dialog. A
+  // just-disabled control can still be the active element here. Effects of the
+  // content run first, so focus it placed itself is kept.
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog || openModals[openModals.length - 1] !== instance.current) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || (dialog.contains(active) && active.matches(':disabled'))) {
+      dialog.focus({ preventScroll: true });
+    }
+  });
 
   // Keep Tab inside the dialog.
   const handleDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {

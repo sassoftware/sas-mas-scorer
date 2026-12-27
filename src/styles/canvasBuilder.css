@@ -111,6 +111,12 @@
   box-shadow: inset 0 -2px 0 var(--sas-blue-primary);
 }
 
+/* Inset: the group's rounded box would clip a ring drawn outside. */
+.cb-segmented button:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: -3px;
+}
+
 /* --- Left: the app's structure --- */
 
 .cb-tree {
@@ -278,6 +284,14 @@
 .cb-tree__add svg {
   width: 100%;
   height: 100%;
+}
+
+/* Positioned, so the row's sr-only text is clipped with it and cannot widen
+   the scrolling panel. */
+.cb-tree__name,
+.cb-tree__hint,
+.cb-tree__count {
+  position: relative;
 }
 
 .cb-tree__name {
@@ -553,6 +567,16 @@
   border-color: var(--sas-gray-300);
 }
 
+/* Only the preview is faded: the field can be selected, so its label and
+   details stay readable. */
+.cb-field--hidden {
+  border: 1px dashed var(--sas-gray-500);
+}
+
+.cb-field--hidden .cb-field__preview {
+  opacity: 0.6;
+}
+
 .cb-field--selected,
 .cb-field--selected:hover {
   border: 2px solid var(--sas-blue-primary);
@@ -562,10 +586,6 @@
 
 .cb-field--drop {
   box-shadow: inset 0 3px 0 var(--sas-blue-primary);
-}
-
-.cb-field--hidden {
-  opacity: 0.6;
 }
 
 .cb-field--missing {

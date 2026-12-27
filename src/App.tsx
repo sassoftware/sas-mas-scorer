@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState, useCallback, useEffect, useRef, lazy, Suspense } from 'react';
+import { useState, useCallback, useEffect, useRef, Suspense } from 'react';
 import { useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { Module, ModuleType, Step } from './types';
 import { UIDefinition, UIDefinitionSummary } from './types/uiBuilder';
@@ -14,6 +14,7 @@ import { Button } from './components/common/Button';
 import { EmptyState } from './components/common/EmptyState';
 import { CopyFailureDetails } from './components/common/Alert';
 import { ChunkErrorBoundary } from './components/common/ChunkErrorBoundary';
+import { lazyView } from './components/common/lazyView';
 import { useModules, useModuleTypeCounts, useSteps, useSubmodules } from './hooks';
 import { useSasAuth } from './auth';
 import { deleteModule, getModule } from './api/modules';
@@ -40,48 +41,48 @@ import './styles/index.css';
 // HTML file (inlineDynamicImports in vite.config.ts).
 const loadModuleDetails = () => import('./components/modules/ModuleDetails');
 const loadScorePanel = () => import('./components/scoring/ScorePanel');
-const ModuleDetails = lazy(() => loadModuleDetails().then((m) => ({ default: m.ModuleDetails })));
-const ScorePanel = lazy(() => loadScorePanel().then((m) => ({ default: m.ScorePanel })));
-const UIAppsList = lazy(() =>
+const ModuleDetails = lazyView(() => loadModuleDetails().then((m) => ({ default: m.ModuleDetails })));
+const ScorePanel = lazyView(() => loadScorePanel().then((m) => ({ default: m.ScorePanel })));
+const UIAppsList = lazyView(() =>
   import('./components/uiApps/UIAppsList').then((m) => ({ default: m.UIAppsList }))
 );
-const UIBuilder = lazy(() =>
+const UIBuilder = lazyView(() =>
   import('./components/uiBuilder/UIBuilder').then((m) => ({ default: m.UIBuilder }))
 );
-const UIRunner = lazy(() =>
+const UIRunner = lazyView(() =>
   import('./components/uiRunner/UIRunner').then((m) => ({ default: m.UIRunner }))
 );
-const CoverageAnalysis = lazy(() =>
+const CoverageAnalysis = lazyView(() =>
   import('./components/coverage/CoverageAnalysis').then((m) => ({ default: m.CoverageAnalysis }))
 );
-const PublishingOverview = lazy(() =>
+const PublishingOverview = lazyView(() =>
   import('./components/publishing/PublishingOverview').then((m) => ({ default: m.PublishingOverview }))
 );
-const RulesImportPage = lazy(() =>
+const RulesImportPage = lazyView(() =>
   import('./components/rulesImport/RulesImportPage').then((m) => ({ default: m.RulesImportPage }))
 );
 // Electron only: the web and jobdef builds never render it.
-const ConnectionSettings = lazy(() =>
+const ConnectionSettings = lazyView(() =>
   import('./components/settings/ConnectionSettings').then((m) => ({ default: m.ConnectionSettings }))
 );
-const FlowListPage = lazy(() => import('./components/flows/FlowListPage'));
-const FlowDetailPage = lazy(() => import('./components/flows/FlowDetailPage'));
-const SegTreeListPage = lazy(() => import('./components/segTrees/SegTreeListPage'));
-const SegTreeExplorerPage = lazy(() => import('./components/segTrees/SegTreeExplorerPage'));
-const TablesPage = lazy(() => import('./components/tables/TablesPage'));
-const JobMonitoringPage = lazy(() =>
+const FlowListPage = lazyView(() => import('./components/flows/FlowListPage'));
+const FlowDetailPage = lazyView(() => import('./components/flows/FlowDetailPage'));
+const SegTreeListPage = lazyView(() => import('./components/segTrees/SegTreeListPage'));
+const SegTreeExplorerPage = lazyView(() => import('./components/segTrees/SegTreeExplorerPage'));
+const TablesPage = lazyView(() => import('./components/tables/TablesPage'));
+const JobMonitoringPage = lazyView(() =>
   import('./components/jobMonitoring').then((m) => ({ default: m.JobMonitoringPage }))
 );
-const JobDetailPage = lazy(() =>
+const JobDetailPage = lazyView(() =>
   import('./components/jobMonitoring').then((m) => ({ default: m.JobDetailPage }))
 );
-const ScrEndpointsPage = lazy(() =>
+const ScrEndpointsPage = lazyView(() =>
   import('./components/scr/ScrEndpointsPage').then((m) => ({ default: m.ScrEndpointsPage }))
 );
-const ScrEndpointPage = lazy(() =>
+const ScrEndpointPage = lazyView(() =>
   import('./components/scr/ScrEndpointPage').then((m) => ({ default: m.ScrEndpointPage }))
 );
-const SchemaBuilder = lazy(() =>
+const SchemaBuilder = lazyView(() =>
   import('./components/schemaBuilder/SchemaBuilder').then((m) => ({ default: m.SchemaBuilder }))
 );
 
@@ -297,7 +298,8 @@ function App() {
   const moduleTypeCounts = useModuleTypeCounts(
     moduleSearchFilter,
     isAuthenticated && moduleListShownRef.current,
-    moduleCountsKey
+    moduleCountsKey,
+    moduleListParams.sort
   );
   const refreshModuleList = useCallback(() => {
     setModuleCountsKey((k) => k + 1);
@@ -375,26 +377,34 @@ function App() {
 
   // Load module from URL when needed
   useEffect(() => {
+    // Cleared when the URL moves on, so a slow answer for the previous module
+    // cannot replace the one open now.
+    let live = true;
     if (moduleId && isAuthenticated) {
-      if (!selectedModuleRef.current || selectedModuleRef.current.id !== moduleId) {
+      setModuleError(null);
+      if (selectedModuleRef.current?.id === moduleId) {
+        setModuleLoading(false);
+      } else {
+        setSelectedModule(null);
         setModuleLoading(true);
-        setModuleError(null);
         getModule(moduleId)
           .then((module) => {
+            if (!live) return;
             setSelectedModule(module);
             setLastModule(module);
           })
           .catch((err) => {
-            setModuleError(err instanceof Error ? err.message : 'Failed to load module');
+            if (live) setModuleError(err instanceof Error ? err.message : 'Failed to load module');
           })
           .finally(() => {
-            setModuleLoading(false);
+            if (live) setModuleLoading(false);
           });
       }
     } else if (!moduleId && !uiAppId && !uiAppEditId && !uiAppNewModuleId && !uiAppNewScrId && !isUIAppsListView && !isCoverageView && !isFlowsListView && !isSegTreesListView && !isPublishingView && !isJobMonitoringView && !isSchemaBuilderView && !isRulesImportView && !isScrListView && !scrEndpointId && !flowDetailId && !jobDetailId && !segTreeId) {
       setSelectedModule(null);
       setSelectedStep(null);
     }
+    return () => { live = false; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [moduleId, isAuthenticated]);
 
@@ -653,23 +663,23 @@ function App() {
     await checkAuth();
   }, [loadActiveConnection, checkAuth, navigate]);
 
-  // Each view gets its own document title (browser tab, history menu, the
-  // first thing a screen reader announces after navigation).
+  // Each view gets its own title: the document's (browser tab, history menu)
+  // and the main region's name, read out when navigation moves focus there.
   const activeViewForTitle = getActiveView();
+  let viewTitle = VIEW_TITLES[activeViewForTitle];
+  if (activeViewForTitle === 'module-details' && selectedModule) {
+    viewTitle = selectedModule.name;
+  } else if (activeViewForTitle === 'score' && selectedModule && selectedStep) {
+    viewTitle = `${selectedStep.id} - ${selectedModule.name}`;
+  } else if (
+    (activeViewForTitle === 'ui-app-run' || activeViewForTitle === 'ui-app-edit') &&
+    activeUIDefinition
+  ) {
+    viewTitle = activeUIDefinition.name;
+  }
   useEffect(() => {
-    let label = VIEW_TITLES[activeViewForTitle];
-    if (activeViewForTitle === 'module-details' && selectedModule) {
-      label = selectedModule.name;
-    } else if (activeViewForTitle === 'score' && selectedModule && selectedStep) {
-      label = `${selectedStep.id} - ${selectedModule.name}`;
-    } else if (
-      (activeViewForTitle === 'ui-app-run' || activeViewForTitle === 'ui-app-edit') &&
-      activeUIDefinition
-    ) {
-      label = activeUIDefinition.name;
-    }
-    document.title = `${label} - ${BASE_DOCUMENT_TITLE}`;
-  }, [activeViewForTitle, selectedModule, selectedStep, activeUIDefinition]);
+    document.title = `${viewTitle} - ${BASE_DOCUMENT_TITLE}`;
+  }, [viewTitle]);
 
   // Render content based on current view
   const renderView = () => {
@@ -995,6 +1005,7 @@ function App() {
     <>
       <Layout
         activeView={getActiveView()}
+        viewTitle={viewTitle}
         // Sidebar exits ask first while the UI Builder has unsaved changes.
         onNavigate={(view) => runWithLeaveGuard(() => handleNavigate(view))}
         lastModule={selectedModule ?? lastModule}

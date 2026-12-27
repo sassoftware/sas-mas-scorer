@@ -11,7 +11,7 @@
  * Loaded on its own (React.lazy): the diagram library comes with it.
  */
 
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Alert, Badge, Button, Card, CardBody, CardHeader, Loading } from '../common';
 import FlowDiagram, {
   type DiagramGraph, type DiagramPopulation, type DiagramReplay, type FocusRequest, type SelectVia,
@@ -103,9 +103,16 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
   const [scenarioSave, setScenarioSave] = useState<{ records: number[]; from: RecordSelection } | null>(null);
   const [playing, setPlaying] = useState<{
     list: number[]; pos: number; nodeId: string | null; from: RecordSelection | null;
-    /** Asked for from the table: the player takes the focus, and closes back to the table. */
-    fromTable?: number;
+    /** Asked for from the table: the player closes back to it. */
+    fromTable?: boolean;
+    /** A new number for every play asked for: the player takes the focus. */
+    focusSeq: number;
   } | null>(null);
+  const focusSeq = useRef(0);
+  // The play request that already took the focus: hiding and showing the card
+  // makes a new player, which must not take it again.
+  const focusedSeq = useRef<number | null>(null);
+  const handleFocused = useCallback((request: number) => { focusedSeq.current = request; }, []);
   useEffect(() => { setPlaying(null); setRecordsSelection(null); setScenarioSave(null); }, [batch]);
   // Replay in the table, for a row or the ticked rows: play it, with previous
   // and next record through the ticked rows, or else all traced rows.
@@ -119,7 +126,7 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
     const pos = list.indexOf(playRequest.record);
     if (pos < 0) return;
     setRecordsSelection(null);
-    setPlaying({ list, pos, nodeId: null, from: null, fromTable: playRequest.seq });
+    setPlaying({ list, pos, nodeId: null, from: null, fromTable: true, focusSeq: ++focusSeq.current });
   }, [batch, playRequest]);
 
   const batchRun = useMemo<TraceRun | null>(() => {
@@ -150,7 +157,7 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
     if (!playing) return;
     const at = playing.nodeId ? frames.findIndex((f) => f.nodeId === playing.nodeId) : -1;
     setPlayIndex(at >= 0 ? at : 0);
-  }, [playing, frames]);
+  }, [playing]); // eslint-disable-line react-hooks/exhaustive-deps -- only another record moves the player; new frames of the same one keep its place
   const frame = frames.length > 0 ? frames[Math.min(playIndex, frames.length - 1)] : null;
   const diagramReplay = useMemo<DiagramReplay | null>(
     () => (frame ? { visited: frame.visited, current: frame.nodeId, edges: frame.edges } : null),
@@ -174,8 +181,10 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
     reveal(next.nodeId);
   }, [frames, reveal]);
 
+  const playerFocus = playing?.focusSeq ?? stepRequest?.seq;
+
   const playRecord = useCallback((record: number, list: number[], nodeId: string | null) => {
-    setPlaying({ list, pos: Math.max(0, list.indexOf(record)), nodeId, from: recordsSelection });
+    setPlaying({ list, pos: Math.max(0, list.indexOf(record)), nodeId, from: recordsSelection, focusSeq: ++focusSeq.current });
     setRecordsSelection(null);
   }, [recordsSelection]);
 
@@ -299,7 +308,8 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
                         onIndex={handlePlayIndex}
                         onClose={playing ? backToRecords : undefined}
                         closeLabel={playing ? closeLabel : undefined}
-                        focusRequest={playing?.fromTable ?? stepRequest?.seq}
+                        focusRequest={playerFocus === focusedSeq.current ? undefined : playerFocus}
+                        onFocused={handleFocused}
                         strip={playing && batch && playingRecord ? {
                           label: `Row ${playingRecord.row}${playingRecord.label ? ` (${playingRecord.label})` : ''} · ${playing.pos + 1} of ${playing.list.length}`,
                           onPrevious: playing.pos > 0 ? () => setPlaying({ ...playing, pos: playing.pos - 1 }) : undefined,
@@ -401,7 +411,7 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({ sourceURI, run, 
         )}
       >
         <div className="trace-panel__header">
-          <h3>{batch ? 'Paths on the decision' : 'Path on the decision'}</h3>
+          <h2>{batch ? 'Paths on the decision' : 'Path on the decision'}</h2>
           {trace && <Badge variant="default">Revision {revision}</Badge>}
         </div>
       </CardHeader>

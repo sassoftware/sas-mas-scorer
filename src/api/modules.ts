@@ -7,6 +7,7 @@ import { getDecision, getDecisionRevision } from './decisions';
 import {
   cachedRequest,
   CACHE_FRESH_MS,
+  IN_FLIGHT_ONLY,
   invalidateRequestCache,
   type RequestOptions,
 } from './requestCache';
@@ -56,19 +57,26 @@ export const getModules = async (params: GetModulesParams = {}): Promise<ModuleC
  * Every module matching `filter`/`sortBy`, for client-side filtering that the
  * MAS filter grammar cannot express (module type is derived from stepsIds).
  * One request when the service honours the large page; continues correctly
- * when it caps the page instead.
+ * when it caps the page instead. Callers asking for the same list at the same
+ * time share one read; nothing is kept once it has arrived.
  */
 const ALL_MODULES_PAGE_SIZE = 10000;
+const ALL_MODULES_KEY = 'modules:';
 
 export const getAllModules = async (
   params: Pick<GetModulesParams, 'filter' | 'sortBy'> = {}
 ): Promise<Module[]> => {
-  return fetchAllPaginated<Module>('/modules', {
-    client: apiClient,
-    params: { filter: params.filter, sortBy: params.sortBy },
-    headers: { Accept: SAS_CONTENT_TYPES.COLLECTION },
-    pageSize: ALL_MODULES_PAGE_SIZE,
-  });
+  return cachedRequest(
+    `${ALL_MODULES_KEY}${params.sortBy ?? ''}|${params.filter ?? ''}`,
+    () =>
+      fetchAllPaginated<Module>('/modules', {
+        client: apiClient,
+        params: { filter: params.filter, sortBy: params.sortBy },
+        headers: { Accept: SAS_CONTENT_TYPES.COLLECTION },
+        pageSize: ALL_MODULES_PAGE_SIZE,
+      }),
+    IN_FLIGHT_ONLY
+  );
 };
 
 /**
@@ -85,6 +93,8 @@ const moduleCacheKey = (moduleId: string): string => `module:${moduleId}`;
 export const invalidateModuleCache = (moduleId?: string): void => {
   invalidateRequestCache(moduleId ? moduleCacheKey(moduleId) : 'module:');
   invalidateRequestCache('publishedModel:');
+  // A list read that started before the change must not answer a refresh after it.
+  invalidateRequestCache(ALL_MODULES_KEY);
 };
 
 /** The module. Cached for a minute, see requestCache.ts; `{ refresh: true }` skips that. */

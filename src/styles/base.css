@@ -49,11 +49,20 @@ a:hover {
 
 /* Keyboard focus: one visible ring for every focusable element.
    Controls that draw their own ring (.sas-input etc.) set outline: none and
-   use box-shadow: var(--focus-ring) instead; on coloured surfaces override
+   use box-shadow: var(--focus-ring) instead (forced colours drop shadows, so
+   there they get the outline back, below); on coloured surfaces override
    outline-color (see .sas-header rules in components.css). */
 :focus-visible {
   outline: var(--focus-outline);
   outline-offset: var(--focus-outline-offset);
+}
+
+/* !important because the controls' own outline: none is more specific.
+   Elements focused only by script (dialogs, <main>) are left out. */
+@media (forced-colors: active) {
+  :focus-visible:not([tabindex='-1']) {
+    outline: 2px solid CanvasText !important;
+  }
 }
 
 /* Reduced motion: one app-wide brake. Every looping animation (spinners,

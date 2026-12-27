@@ -45,6 +45,7 @@
   --sas-warning-light: #FFF3E0;
   --sas-error: #F44336;
   --sas-error-dark: #B3261E;
+  --sas-error-darker: #8C1D18; /* hover of a solid --sas-error-dark button */
   --sas-error-light: #FFEBEE;
   --sas-info: #2196F3;
   --sas-info-dark: #14579E;

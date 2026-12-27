@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React from 'react';
+import { memo } from 'react';
 import { UIField } from '../../types/uiBuilder';
 import { StepParameter } from '../../types';
 import { TextWidget } from './widgets/TextWidget';
@@ -39,7 +39,8 @@ interface Props {
   invalid?: boolean;
 }
 
-export const WidgetRenderer: React.FC<Props> = ({ field, value, onChange, ...rest }) => {
+/** Memoised: typing in one field must not redraw the tables and charts of the others. */
+export const WidgetRenderer = memo(function WidgetRenderer({ field, value, onChange, ...rest }: Props) {
   const inputProps: InputWidgetProps = {
     field,
     value,
@@ -103,4 +104,4 @@ export const WidgetRenderer: React.FC<Props> = ({ field, value, onChange, ...res
     default:
       return <ReadonlyWidget field={field} value={value} />;
   }
-};
+});

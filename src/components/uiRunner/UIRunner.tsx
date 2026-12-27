@@ -25,7 +25,7 @@ import { RunHistory } from '../scoring/RunHistory';
 import { RunRecord, useRunHistory } from '../scoring/scoringSession';
 import { useStepExecution, useStep } from '../../hooks';
 import { getModule } from '../../api/modules';
-import { Module, Step } from '../../types';
+import { ExecutionState, Module, Step } from '../../types';
 import { inspectEndpoint, scoreForApp, scrStep, type ScrEndpointInfo } from '../../api/scr';
 import {
   buildRunValues,
@@ -53,6 +53,13 @@ interface UIRunnerProps {
    */
   preview?: boolean;
 }
+
+/** What a screen reader user hears when a run ends (errors are announced by their alert). */
+const RUN_STATUS: Record<ExecutionState, string> = {
+  completed: 'Run finished. Results are shown.',
+  timedOut: 'The run timed out. Results may not be available.',
+  submitted: 'The run was submitted. Its results are not available yet.',
+};
 
 const nameList = (names: string[]) => names.join(', ');
 
@@ -131,9 +138,13 @@ export const UIRunner: React.FC<UIRunnerProps> = ({
   const [module, setModule] = useState<Module | null>(null);
   const [moduleError, setModuleError] = useState<string | null>(null);
   // Pre-run check: off until the first blocked run, then live as the user
-  // corrects fields. The counter remounts the summary so each blocked run is
-  // announced, and asks the form to focus the first invalid field.
-  const [blockedRuns, setBlockedRuns] = useState(0);
+  // corrects fields.
+  const [runBlocked, setRunBlocked] = useState(false);
+  // Counts every blocked run or Next, never reset: remounts the summary so
+  // each one is announced, and asks the form to focus the first invalid field.
+  const [focusRequest, setFocusRequest] = useState(0);
+  // The end of a run, announced: results only change text further down.
+  const [runStatus, setRunStatus] = useState('');
   const [driftDismissed, setDriftDismissed] = useState(false);
 
   // An SCR app scores its endpoint directly; MAS hooks get empty ids (no-ops).
@@ -209,11 +220,11 @@ export const UIRunner: React.FC<UIRunnerProps> = ({
   );
 
   const fieldErrors = useMemo(() => {
-    if (blockedRuns > 0) return validateInputs(definition, step, inputValues);
+    if (runBlocked) return validateInputs(definition, step, inputValues);
     if (!stepCheck) return {};
     const ids = new Set(definition.layout.sections.find(s => s.id === stepCheck)?.fields.map(f => f.parameterId) ?? []);
     return Object.fromEntries(Object.entries(validateInputs(definition, step, inputValues)).filter(([k]) => ids.has(k)));
-  }, [blockedRuns, stepCheck, definition, step, inputValues]);
+  }, [runBlocked, stepCheck, definition, step, inputValues]);
   const invalidCount = Object.keys(fieldErrors).length;
 
   // Map outputs when execution completes
@@ -296,16 +307,18 @@ export const UIRunner: React.FC<UIRunnerProps> = ({
 
   const handleExecute = useCallback(async () => {
     if (!step) return;
+    setRunStatus('');
     const errors = validateInputs(definition, step, inputValues);
     if (Object.keys(errors).length > 0) {
-      setBlockedRuns(n => n + 1);
+      setRunBlocked(true);
+      setFocusRequest(n => n + 1);
       // Tabs or steps: show the first section holding a problem.
       const shown = shownSections(definition.layout);
       const at = shown.findIndex(s => s.fields.some(f => f.parameterId in errors));
       if (at >= 0) setActiveSection(at);
       return;
     }
-    setBlockedRuns(0);
+    setRunBlocked(false);
     setStepCheck(null);
     try {
       // Converted by the signature's types; fields whose parameter the step
@@ -332,6 +345,7 @@ export const UIRunner: React.FC<UIRunnerProps> = ({
           recordRun({ at: Date.now(), ...entry });
           logRun(entry);
           setScrRun({ executing: false, error: null, ms: result.elapsedMs });
+          setRunStatus(RUN_STATUS.completed);
         } catch (err) {
           setScrRun({ executing: false, error: err instanceof Error ? err.message : String(err), ms: null });
           const failed = { inputs: data, outputs: null, latencyMs: 0, error: err instanceof Error ? err.message : String(err) };
@@ -350,6 +364,7 @@ export const UIRunner: React.FC<UIRunnerProps> = ({
         };
         recordRun({ at: Date.now(), ...entry, executionState: result.executionState });
         logRun(entry);
+        setRunStatus(RUN_STATUS[result.executionState] ?? 'Run finished.');
       } catch (err) {
         const failed = {
           inputs: values,
@@ -384,7 +399,8 @@ export const UIRunner: React.FC<UIRunnerProps> = ({
     setInputValues(getInitialInputValues(definition));
     setOutputValues({});
     setLastRun(null);
-    setBlockedRuns(0);
+    setRunStatus('');
+    setRunBlocked(false);
     setStepCheck(null);
     setActiveSection(0);
     reset();
@@ -545,7 +561,7 @@ export const UIRunner: React.FC<UIRunnerProps> = ({
   );
 
   const validationSummary = invalidCount > 0 && (
-    <Alert key={blockedRuns} variant="error" title="Not run: check the highlighted fields">
+    <Alert key={focusRequest} variant="error" title="Not run: check the highlighted fields">
       {invalidCount === 1 ? '1 field needs' : `${invalidCount} fields need`} attention:{' '}
       {nameList(Object.keys(fieldErrors).map(fieldLabel))}. These checks cover only the
       step signature's types and sizes and this app's field settings.
@@ -554,13 +570,17 @@ export const UIRunner: React.FC<UIRunnerProps> = ({
 
   const previewBadge = preview && <Badge variant="warning">Preview run</Badge>;
 
+  const runStatusRegion = <div className="sr-only" role="status">{runStatus}</div>;
+
+  // Its key sets it apart from Next, which it replaces on the last step.
   const executeButton = (
     <Button
+      key="run"
       variant="primary"
       size="large"
       onClick={handleExecute}
       loading={executing}
-      disabled={executing || !step}
+      disabled={!step}
       style={accentButtonStyle(definition.settings)}
     >
       {executing ? 'Executing...' : submitLabel}
@@ -596,6 +616,7 @@ export const UIRunner: React.FC<UIRunnerProps> = ({
 
     return (
       <div className="ui-runner">
+        {runStatusRegion}
         {renderHeader(
           <>
             {previewBadge}
@@ -623,7 +644,7 @@ export const UIRunner: React.FC<UIRunnerProps> = ({
                   disabled={executing}
                   inputParameters={step?.inputs}
                   fieldErrors={fieldErrors}
-                  focusErrorsRequest={blockedRuns}
+                  focusErrorsRequest={focusRequest}
                   submit={submitPosition === 'top' ? { node: executeButton, position: 'top' } : undefined}
                 />
               </CardBody>
@@ -688,6 +709,7 @@ export const UIRunner: React.FC<UIRunnerProps> = ({
     const problems = Object.keys(validateInputs(definition, step, inputValues)).filter(k => ids.has(k));
     if (problems.length > 0) {
       setStepCheck(section.id);
+      setFocusRequest(n => n + 1);
       return;
     }
     setStepCheck(null);
@@ -699,13 +721,14 @@ export const UIRunner: React.FC<UIRunnerProps> = ({
         <Button variant="secondary" onClick={() => { setStepCheck(null); setActiveSection(current - 1); }}>Back</Button>
       )}
       {current === runStep ? executeButton : current < shown.length - 1 && (
-        <Button variant="primary" onClick={goNext}>Next</Button>
+        <Button key="next" variant="primary" onClick={goNext}>Next</Button>
       )}
     </div>
   ) : null;
 
   return (
     <div className="ui-runner">
+      {runStatusRegion}
       {renderHeader()}
 
       {driftNotice}
@@ -738,7 +761,7 @@ export const UIRunner: React.FC<UIRunnerProps> = ({
             disabled={executing}
             inputParameters={step?.inputs}
             fieldErrors={fieldErrors}
-            focusErrorsRequest={blockedRuns}
+            focusErrorsRequest={focusRequest}
             submit={formSubmit}
             active={current}
             onActiveChange={setActiveSection}

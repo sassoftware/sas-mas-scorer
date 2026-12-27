@@ -16,6 +16,21 @@ import { ColorChoice } from './ColorChoice';
 import { MessageRulesEditor } from './MessageRulesEditor';
 import { RunLogSettings } from './RunLogSettings';
 
+/** Arrow keys, Home and End move between the widget tiles; Space or Enter chooses one. */
+const moveBetweenTiles = (e: React.KeyboardEvent<HTMLElement>) => {
+  const tiles = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]'));
+  const at = tiles.indexOf(document.activeElement as HTMLElement);
+  if (at < 0) return;
+  let next: number;
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (at + 1) % tiles.length;
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (at - 1 + tiles.length) % tiles.length;
+  else if (e.key === 'Home') next = 0;
+  else if (e.key === 'End') next = tiles.length - 1;
+  else return;
+  e.preventDefault();
+  tiles[next].focus();
+};
+
 interface Props {
   definition: UIDefinition;
   step: Step | null;
@@ -341,13 +356,14 @@ export const Inspector: React.FC<Props> = (props) => {
                 : ''}
               Widgets this {param ? param.type : ''} {field.direction} can use. Click one, or drag it onto another field on the canvas to use it there.
             </p>
-            <div className="cb-widgets" role="radiogroup" aria-labelledby={fid('step1')}>
+            <div className="cb-widgets" role="radiogroup" aria-labelledby={fid('step1')} onKeyDown={moveBetweenTiles}>
               {compatible.map(w => (
                 <button
                   key={w}
                   type="button"
                   role="radio"
                   aria-checked={field.widget === w}
+                  tabIndex={field.widget === w ? 0 : -1}
                   className={`cb-widgets__tile${field.widget === w ? ' cb-widgets__tile--on' : ''}`}
                   draggable
                   onDragStart={(e) => {

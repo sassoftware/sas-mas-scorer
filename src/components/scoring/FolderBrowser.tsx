@@ -60,6 +60,21 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({
   const nextRequest = () => ++requestIdRef.current;
   const isCurrent = (token: number) => token === requestIdRef.current;
 
+  // A listing the user asked for replaces or disables the control they pressed.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const restoreFocusRef = useRef(false);
+  useEffect(() => {
+    if (loading || !restoreFocusRef.current) return;
+    restoreFocusRef.current = false;
+    const active = document.activeElement;
+    // Lost (on <body> or the dialog itself) or left on a disabled button; a
+    // control the user moved to meanwhile keeps it.
+    if (!active || active.contains(rootRef.current) || (rootRef.current?.contains(active) && active.matches(':disabled'))) {
+      listRef.current?.focus({ preventScroll: true });
+    }
+  }, [loading]);
+
   // Load root folders
   const loadRoot = useCallback(async () => {
     const token = nextRequest();
@@ -149,12 +164,14 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({
 
   // Navigate into a folder
   const handleOpenFolder = useCallback((folderId: string, folderName: string) => {
+    restoreFocusRef.current = true;
     const newBreadcrumbs = [...breadcrumbs, { id: folderId, name: folderName }];
     loadFolder(folderId, newBreadcrumbs);
   }, [breadcrumbs, loadFolder]);
 
   // Navigate via breadcrumb
   const handleBreadcrumbClick = useCallback((index: number) => {
+    restoreFocusRef.current = true;
     if (index < 0) {
       // Go to root
       loadRoot();
@@ -172,12 +189,14 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({
 
   const handleNextPage = useCallback(() => {
     if (!currentFolderId) return;
+    restoreFocusRef.current = true;
     const newStart = pagination.start + pagination.limit;
     loadFolder(currentFolderId, breadcrumbs, newStart);
   }, [currentFolderId, pagination, breadcrumbs, loadFolder]);
 
   const handlePrevPage = useCallback(() => {
     if (!currentFolderId) return;
+    restoreFocusRef.current = true;
     const newStart = Math.max(0, pagination.start - pagination.limit);
     loadFolder(currentFolderId, breadcrumbs, newStart);
   }, [currentFolderId, pagination, breadcrumbs, loadFolder]);
@@ -214,7 +233,7 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({
     : {};
 
   return (
-    <div className="folder-browser" {...groupProps}>
+    <div className="folder-browser" ref={rootRef} {...groupProps}>
       {/* Breadcrumbs */}
       <nav className="folder-browser__breadcrumbs" aria-label="Folder path">
         <button
@@ -242,7 +261,14 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({
       </nav>
 
       {/* Folder list */}
-      <div className="folder-browser__list" aria-busy={loading}>
+      <div
+        className="folder-browser__list"
+        ref={listRef}
+        tabIndex={-1}
+        role="group"
+        aria-label={`Contents of ${breadcrumbs.length > 0 ? breadcrumbs[breadcrumbs.length - 1].name : 'SAS Content'}`}
+        aria-busy={loading}
+      >
         {loading ? (
           <div className="folder-browser__loading" role="status">Loading folders...</div>
         ) : error ? (

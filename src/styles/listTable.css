@@ -105,7 +105,7 @@
   font: inherit;
   color: var(--sas-gray-900);
   background: var(--sas-white);
-  border: 1px solid var(--sas-gray-300);
+  border: 1px solid var(--sas-gray-400);
   border-radius: var(--radius-md);
 }
 

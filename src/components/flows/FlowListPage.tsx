@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { lazy, Suspense, useState, useEffect, useMemo, useCallback } from 'react';
+import { Suspense, useState, useEffect, useMemo, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { listAllDecisions } from '../../api/decisions';
 import type { DecisionFlow } from '../../types/sid';
@@ -13,12 +13,13 @@ import {
   ListChip, ListColumn, ListSort, ListTable, ListToolbar,
   activeColumnFilters, filterOptions, formatSortParam, parseSortParam, sortRows, timeValue,
 } from '../common/ListTable';
+import { lazyView } from '../common/lazyView';
 import { PageHeader } from '../layout/Layout';
 import { masModuleRoute, type DecisionMasModules } from '../../api/modelPublish';
 import { useDecisionMasIndex } from '../coverage/DecisionScoreAction';
 
 // Opened on demand, with the rest of the trace code.
-const TraceTableLoader = lazy(() => import('../trace/TraceTableLoader'));
+const TraceTableLoader = lazyView(() => import('../trace/TraceTableLoader'));
 
 const PAGE_SIZE = 20;
 
@@ -263,6 +264,7 @@ export default function FlowListPage() {
         loading={loading}
         loadingMessage="Loading decisions..."
         emptyMessage={empty}
+        resultCount={total}
       />
 
       {totalPages > 1 && (

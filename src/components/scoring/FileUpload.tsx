@@ -86,7 +86,7 @@ const mappedColumnsOf = (
   return columns;
 };
 
-export const FileUpload: React.FC<FileUploadProps> = ({
+const FileUploadComponent: React.FC<FileUploadProps> = ({
   parameters,
   outputParameters = NO_OUTPUTS,
   onExecuteBatch,
@@ -280,13 +280,14 @@ export const FileUpload: React.FC<FileUploadProps> = ({
         )}
 
         {table && currentAdapter?.defaultDelimiter !== undefined && (
-          <div className="csv-upload__delimiter-picker">
+          <div className="csv-upload__delimiter-picker" role="group" aria-label="Delimiter">
             <span className="csv-upload__delimiter-label">Delimiter:</span>
             {DELIMITER_PRESETS.map(preset => (
               <button
                 key={preset.label}
                 type="button"
                 className={`csv-upload__delimiter-chip ${delimiter === preset.value ? 'csv-upload__delimiter-chip--active' : ''}`}
+                aria-pressed={delimiter === preset.value}
                 onClick={() => handleDelimiterChange(preset.value)}
                 disabled={loading || executing}
               >
@@ -440,7 +441,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
               variant="primary"
               size="large"
               onClick={handleRunAll}
-              disabled={!summary.ready || executing || table.rows.length === 0}
+              disabled={!summary.ready || table.rows.length === 0}
               loading={executing}
             >
               {executing ? 'Executing...' : `Run All (${table.rows.length} rows)`}
@@ -469,5 +470,8 @@ export const FileUpload: React.FC<FileUploadProps> = ({
     </Card>
   );
 };
+
+// Memoised: it stays mounted while the panel's form and progress change.
+export const FileUpload = React.memo(FileUploadComponent);
 
 export default FileUpload;

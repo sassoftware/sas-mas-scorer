@@ -71,7 +71,7 @@ export const ScrApiCallCard: React.FC<ScrApiCallCardProps> = ({ info, onClose })
           </div>
         }
       >
-        <h3>API Call Example</h3>
+        <h2>API Call Example</h2>
       </CardHeader>
       <CardBody>
         <div className="score-panel__api-mode-toggle" role="group" aria-label="Rows">

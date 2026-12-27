@@ -193,7 +193,7 @@ const fetchRowsUpTo = async (
   return rows;
 };
 
-export const CasTableScore: React.FC<CasTableScoreProps> = ({
+const CasTableScoreComponent: React.FC<CasTableScoreProps> = ({
   parameters,
   outputParameters = NO_OUTPUTS,
   onExecuteBatch,
@@ -366,6 +366,10 @@ export const CasTableScore: React.FC<CasTableScoreProps> = ({
     setTotalRowCount(tableInfo?.rowCount ?? 0);
 
     setLoadingRows(true);
+    // The row preview does not need the columns, so it is read alongside them.
+    // Its failure is handled below; the catch only covers a failed column read.
+    const previewPromise = getTableRows(selectedServer, selectedCaslib, tableName, 0, 5);
+    previewPromise.catch(() => undefined);
     try {
       // Fetch column metadata via dataTables endpoint
       const cols = await getTableColumns(selectedServer, selectedCaslib, tableName);
@@ -414,9 +418,9 @@ export const CasTableScore: React.FC<CasTableScoreProps> = ({
       setSuggestedExpected(suggestions);
       setExpectedSources(suggestions);
 
-      // Fetch a small row preview (best-effort — don't fail if this errors)
+      // The small row preview (best-effort — don't fail if this errors)
       try {
-        const preview = await getTableRows(selectedServer, selectedCaslib, tableName, 0, 5);
+        const preview = await previewPromise;
         if (!isCurrent()) return;
         setPreviewRows(preview.rows);
         if (preview.count > 0) {
@@ -720,7 +724,7 @@ export const CasTableScore: React.FC<CasTableScoreProps> = ({
           </Button>
         ) : undefined}
       >
-        <h3>CAS Table</h3>
+        <h2>CAS Table</h2>
       </CardHeader>
       <CardBody>
         {/* Server & Caslib Selection */}
@@ -1007,7 +1011,7 @@ export const CasTableScore: React.FC<CasTableScoreProps> = ({
                 variant="primary"
                 size="large"
                 onClick={handleRunAll}
-                disabled={!summary.ready || executing || fetchingForScore || totalRowCount === 0 || pendingRun !== null}
+                disabled={!summary.ready || totalRowCount === 0 || pendingRun !== null}
                 loading={executing || fetchingForScore}
               >
                 {executing ? 'Executing...' : fetchingForScore ? fetchLabel : `Run All (${effectiveRowCount.toLocaleString()} rows)`}
@@ -1099,5 +1103,8 @@ export const CasTableScore: React.FC<CasTableScoreProps> = ({
     </Card>
   );
 };
+
+// Memoised: it stays mounted while the panel's form and progress change.
+export const CasTableScore = React.memo(CasTableScoreComponent);
 
 export default CasTableScore;

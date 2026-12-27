@@ -22,6 +22,7 @@ import { nodeRuleCounts, ruleChains, type ListedRule } from '../../utils/trace/r
 import type { TraceRow } from '../../utils/trace/contract';
 import { reasonText, rowValueText } from '../../utils/trace/explain';
 import type { RecordSelection } from './TracePopulation';
+import { focusTraceView } from './focusTraceView';
 
 /** What one row did at the rule set step (each time it passed it). */
 export interface RuleSetVisit {
@@ -61,6 +62,8 @@ export const RuleSetPanel: React.FC<RuleSetPanelProps> = ({
 }) => {
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
+  // What had the focus when the user opened the panel; Close gives it back.
+  const openerRef = useRef<HTMLElement | null>(null);
   const [bundle, setBundle] = useState<RuleSetBundle | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -75,8 +78,17 @@ export const RuleSetPanel: React.FC<RuleSetPanelProps> = ({
   }, [ruleSetId, versionId]);
 
   useEffect(() => {
-    if (focusSeq) headingRef.current?.focus();
+    if (!focusSeq) return;
+    openerRef.current = document.activeElement as HTMLElement | null;
+    headingRef.current?.focus();
   }, [focusSeq]);
+
+  const close = () => {
+    const opener = openerRef.current;
+    if (opener?.isConnected && opener !== document.body) opener.focus();
+    else focusTraceView(headingRef.current);
+    onClose();
+  };
 
   const chains = useMemo<ListedRule[][]>(() => (bundle ? ruleChains(ruleSetViewOf(bundle).rules, bundle.rules) : []), [bundle]);
   const known = useMemo(() => new Set(chains.flat().map((r) => r.view.name.toLowerCase())), [chains]);
@@ -183,7 +195,7 @@ export const RuleSetPanel: React.FC<RuleSetPanelProps> = ({
             Node details
           </Button>
         )}
-        <Button variant="tertiary" size="small" onClick={onClose}>
+        <Button variant="tertiary" size="small" onClick={close}>
           Close
         </Button>
       </div>

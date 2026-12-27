@@ -9,6 +9,7 @@ import { isTraceVariableName } from '../../utils/trace/contract';
 import { rowValueText } from '../../utils/trace/explain';
 import type { TraceRow } from '../../utils/trace/contract';
 import { copyText } from '../../utils/apiErrors';
+import { focusTraceView, TRACE_VIEW_SCOPE } from './focusTraceView';
 
 interface TracePlayerProps {
   run: TraceRun;
@@ -32,6 +33,8 @@ interface TracePlayerProps {
    * player replaces): the player then takes the focus and comes into view.
    */
   focusRequest?: number;
+  /** Told when a focus request was carried out, so it is not made again when the player is shown anew. */
+  onFocused?: (request: number) => void;
 }
 
 /** Time between steps while playing, by speed. */
@@ -51,9 +54,6 @@ const shortcutsOn = (): boolean => {
     return true;
   }
 };
-
-/** The part of the page a player's shortcuts belong to: its card, the batch Sankey, or the flow page. */
-const SCOPE = '.trace-bench, .batch-sankey, .flow-detail';
 
 const MAX_VALUE_CHARS = 80;
 
@@ -113,7 +113,7 @@ function shortValue(v: unknown): string {
  * step's trace rows say, and the watched values so far. Everything shown
  * comes from the run's trace and outputs.
  */
-export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, index, onIndex, onClose, closeLabel, strip, focusRequest }) => {
+export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, index, onIndex, onClose, closeLabel, strip, focusRequest, onFocused }) => {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<Speed>('normal');
   const [keysOn, setKeysOn] = useState(shortcutsOn);
@@ -146,9 +146,10 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
     const onKey = (e: KeyboardEvent) => {
       const section = sectionRef.current;
       if (!keys.current.keysOn || !section || section.offsetParent === null) return;
-      const scope = section.closest(SCOPE) ?? section;
+      const scope = section.closest(TRACE_VIEW_SCOPE) ?? section;
       const target = e.target instanceof Node ? e.target : null;
-      if (!target || target === document.body || target === document.documentElement) {
+      // A click on blank page content focuses the page's <main> (Layout): nothing in particular.
+      if (!target || target === document.body || target === document.documentElement || target.nodeName === 'MAIN') {
         const box = section.getBoundingClientRect();
         if (box.bottom <= 0 || box.top >= window.innerHeight) return;
       } else if (!scope.contains(target)) {
@@ -208,7 +209,8 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
     if (!title) return;
     title.focus({ preventScroll: true });
     title.scrollIntoView?.({ block: 'nearest' });
-  }, [focusRequest, ready]);
+    onFocused?.(focusRequest);
+  }, [focusRequest, ready, onFocused]);
 
   const toggleKeys = (on: boolean) => {
     setKeysOn(on);
@@ -277,11 +279,11 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
       </div>
       {strip && (
         <div className="trace-player__strip" role="group" aria-label="Rows">
-          <Button variant="tertiary" size="small" onClick={strip.onPrevious} disabled={!strip.onPrevious} aria-label="Previous row" aria-keyshortcuts={keysOn ? 'Shift+ArrowLeft' : undefined}>
+          <Button variant="tertiary" size="small" onClick={() => strip.onPrevious?.()} aria-disabled={!strip.onPrevious || undefined} aria-label="Previous row" aria-keyshortcuts={keysOn ? 'Shift+ArrowLeft' : undefined}>
             ‹ Row
           </Button>
           <span className="trace-player__strip-label" aria-live="polite">{strip.label}</span>
-          <Button variant="tertiary" size="small" onClick={strip.onNext} disabled={!strip.onNext} aria-label="Next row" aria-keyshortcuts={keysOn ? 'Shift+ArrowRight' : undefined}>
+          <Button variant="tertiary" size="small" onClick={() => strip.onNext?.()} aria-disabled={!strip.onNext || undefined} aria-label="Next row" aria-keyshortcuts={keysOn ? 'Shift+ArrowRight' : undefined}>
             Row ›
           </Button>
         </div>
@@ -316,11 +318,12 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
         )}
       </div>
 
+      {/* aria-disabled, not disabled: the button just pressed keeps the focus at either end. */}
       <div className="trace-player__transport">
-        <Button variant="tertiary" size="small" onClick={() => onIndex(0)} disabled={index === 0} aria-label="First step" aria-keyshortcuts={keysOn ? 'Home' : undefined}>
+        <Button variant="tertiary" size="small" onClick={() => { if (index > 0) onIndex(0); }} aria-disabled={index === 0 || undefined} aria-label="First step" aria-keyshortcuts={keysOn ? 'Home' : undefined}>
           «
         </Button>
-        <Button variant="tertiary" size="small" onClick={() => onIndex(index - 1)} disabled={index === 0} aria-label="Previous step" aria-keyshortcuts={keysOn ? 'ArrowLeft' : undefined}>
+        <Button variant="tertiary" size="small" onClick={() => { if (index > 0) onIndex(index - 1); }} aria-disabled={index === 0 || undefined} aria-label="Previous step" aria-keyshortcuts={keysOn ? 'ArrowLeft' : undefined}>
           ‹
         </Button>
         <Button
@@ -334,10 +337,10 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
         >
           {playing ? 'Pause' : atEnd ? 'Play again' : 'Play'}
         </Button>
-        <Button variant="tertiary" size="small" onClick={() => onIndex(index + 1)} disabled={atEnd} aria-label="Next step" aria-keyshortcuts={keysOn ? 'ArrowRight' : undefined}>
+        <Button variant="tertiary" size="small" onClick={() => { if (!atEnd) onIndex(index + 1); }} aria-disabled={atEnd || undefined} aria-label="Next step" aria-keyshortcuts={keysOn ? 'ArrowRight' : undefined}>
           ›
         </Button>
-        <Button variant="tertiary" size="small" onClick={() => onIndex(last)} disabled={atEnd} aria-label="Last step" aria-keyshortcuts={keysOn ? 'End' : undefined}>
+        <Button variant="tertiary" size="small" onClick={() => { if (!atEnd) onIndex(last); }} aria-disabled={atEnd || undefined} aria-label="Last step" aria-keyshortcuts={keysOn ? 'End' : undefined}>
           »
         </Button>
         <label className="trace-player__speed" htmlFor={speedId}>
@@ -442,7 +445,15 @@ export const TracePlayer: React.FC<TracePlayerProps> = ({ run, frames, status, i
       )}
 
       {onClose && (
-        <Button variant="tertiary" size="small" onClick={onClose}>
+        <Button
+          variant="tertiary"
+          size="small"
+          onClick={() => {
+            // Before the player goes; a records list reopened by onClose takes the focus and gives it back there.
+            focusTraceView(sectionRef.current);
+            onClose();
+          }}
+        >
           {closeLabel ?? 'Stop playing'}
         </Button>
       )}

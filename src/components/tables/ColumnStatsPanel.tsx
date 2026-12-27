@@ -223,8 +223,11 @@ export const ColumnStatsPanel: React.FC<Props> = ({ table, column, where, catalo
                           const d: FilterDraft | null = missing
                             ? { column: column.name, op: 'missing', values: [] }
                             : valueFilter(column, t.value, undefined, false);
-                          if (d) onFilter(d);
-                          else onStatus?.(`The shown value ${t.value} cannot be filtered on exactly. Use Add filter and enter the value.`);
+                          if (d) {
+                            // The filter reads the statistics again, which removes this button.
+                            titleRef.current?.focus();
+                            onFilter(d);
+                          } else onStatus?.(`The shown value ${t.value} cannot be filtered on exactly. Use Add filter and enter the value.`);
                         }}
                       >
                         <span className={`tstats__v${missing ? ' tstats__v--missing' : ''}`}>{missing ? '(missing)' : t.value}</span>

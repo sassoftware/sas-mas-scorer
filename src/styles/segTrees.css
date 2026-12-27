@@ -506,7 +506,7 @@
 
 .segtree-branch__outcome {
   font-weight: var(--font-weight-semibold);
-  color: var(--sas-teal-dark);
+  color: #00736C; /* --sas-teal-dark is only 4.1:1 on white */
 }
 
 .segtree-branch__stats {
@@ -783,7 +783,7 @@
 .segtree-path__outcome-name {
   margin: 0 0 var(--space-2);
   font-weight: var(--font-weight-semibold);
-  color: var(--sas-teal-dark);
+  color: #00736C; /* as .segtree-branch__outcome */
 }
 
 .segtree-path__outputs {
@@ -1326,6 +1326,9 @@
   font-size: var(--font-size-sm);
   border-left: 3px solid transparent;
   cursor: pointer;
+  /* Everything open can be thousands of rows: lay out only those in view. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--target-min);
 }
 
 .segtree-outline__row:hover {

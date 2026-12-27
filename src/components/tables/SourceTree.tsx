@@ -488,6 +488,8 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen, onLibr
 
   const nodeRows = rows.filter((r): r is Extract<Row, { kind: 'node' }> => r.kind === 'node');
   const focusIndex = nodeRows.findIndex((r) => r.node.id === focusId);
+  // The one row in the Tab order: the first when the focused one is not shown (filtered out, or its parent closed).
+  const rovingId = focusIndex >= 0 ? focusId : nodeRows[0]?.node.id;
 
   const focusRow = (id: string) => {
     setFocusId(id);
@@ -522,6 +524,8 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen, onLibr
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    // Try again is pressed itself.
+    if ((e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement).closest('button')) return;
     const cur = nodeRows[focusIndex]?.node;
     if (!cur) return;
     const go = (i: number) => {
@@ -673,7 +677,7 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen, onLibr
                 <li key={r.id} role="none" className={`tables-tree__status${r.error ? ' tables-tree__status--error' : ''}`} style={{ paddingLeft: `${r.level * 14}px` }}>
                   {r.text}
                   {r.error && (
-                    <button type="button" className="tables-link" onClick={() => { setBranch(r.parent, { error: undefined }); void loadChildren(r.parent); }}>
+                    <button type="button" className="tables-link" onClick={() => { setBranch(r.parent, { error: undefined }); void loadChildren(r.parent); focusRow(r.parent); }}>
                       Try again
                     </button>
                   )}
@@ -712,7 +716,7 @@ export const SourceTree: React.FC<Props> = ({ compute, activeKey, onOpen, onLibr
                 count={n.kind !== 'table' && b?.total !== null && b?.total !== undefined ? b.total : null}
                 isOpen={expanded.has(n.id)}
                 active={!!n.ref && activeKey === tableKey(n.ref)}
-                focusable={n.id === (focusId ?? nodeRows[0]?.node.id)}
+                focusable={n.id === rovingId}
                 setSize={r.setSize}
                 posInSet={r.posInSet}
                 sessionHint={

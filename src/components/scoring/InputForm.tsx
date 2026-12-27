@@ -99,7 +99,7 @@ export const InputForm: React.FC<InputFormProps> = ({
     const summary = datagridSummary(value);
 
     return (
-      <div className="datagrid__field">
+      <div className="datagrid__field" role="group" aria-label={param.name}>
         <span className={`datagrid__field-summary ${summary ? '' : 'datagrid__field-summary--empty'}`}>
           {summary ?? 'No grid defined'}
         </span>
@@ -109,6 +109,7 @@ export const InputForm: React.FC<InputFormProps> = ({
             size="small"
             onClick={() => setEditingGridParam(param.name)}
             disabled={disabled}
+            aria-label={`${summary ? 'Edit grid…' : 'Create grid…'} for ${param.name}`}
           >
             {summary ? 'Edit grid…' : 'Create grid…'}
           </Button>
@@ -118,6 +119,7 @@ export const InputForm: React.FC<InputFormProps> = ({
               size="small"
               onClick={() => handleChange(param.name, null)}
               disabled={disabled}
+              aria-label={`Clear ${param.name}`}
             >
               Clear
             </Button>
@@ -252,10 +254,18 @@ export const InputForm: React.FC<InputFormProps> = ({
                 isArrayType(param.type) ? 'input-form__group--full' : ''
               }`}
             >
-              <label htmlFor={`input-${param.name}`} className="input-form__label">
-                <span className="input-form__label-text">{param.name}</span>
-                <TypeBadge type={datagridParams?.[param.name] ? 'dataGrid' : param.type} />
-              </label>
+              {datagridParams?.[param.name] ? (
+                // No single control to label: the grid field is a group with this name
+                <span className="input-form__label">
+                  <span className="input-form__label-text">{param.name}</span>
+                  <TypeBadge type="dataGrid" />
+                </span>
+              ) : (
+                <label htmlFor={`input-${param.name}`} className="input-form__label">
+                  <span className="input-form__label-text">{param.name}</span>
+                  <TypeBadge type={param.type} />
+                </label>
+              )}
               {renderInput(param)}
               {datagridParams?.[param.name] ? (
                 datagridParams[param.name].maxRows !== null && (

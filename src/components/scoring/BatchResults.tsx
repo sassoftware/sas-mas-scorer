@@ -28,7 +28,7 @@ export interface RetryOutcome {
   recovered: number;
 }
 
-interface BatchResultsProps {
+export interface BatchResultsProps {
   results: BatchResult[];
   parameters?: StepParameter[]; // Optional - used for type information if needed
   stats: BatchStats | null;
@@ -224,7 +224,7 @@ const SortHeader: React.FC<SortHeaderProps> = ({ sortKey, label, current, dir, o
   );
 };
 
-export const BatchResults: React.FC<BatchResultsProps> = ({
+const BatchResultsComponent: React.FC<BatchResultsProps> = ({
   results,
   parameters: _parameters,
   stats,
@@ -685,7 +685,7 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
         }
       >
         <div className="batch-results__header">
-          <h3>Batch Results</h3>
+          <h2>Batch Results</h2>
           <div className="batch-results__summary">
             <Badge variant="success">{successCount} succeeded</Badge>
             {errorCount > 0 && <Badge variant="error">{errorCount} failed</Badge>}
@@ -1155,5 +1155,8 @@ export const BatchResults: React.FC<BatchResultsProps> = ({
     </Card>
   );
 };
+
+// Memoised: it stays mounted, with up to 1,000 rows, while the panel's form and progress change.
+export const BatchResults = React.memo(BatchResultsComponent);
 
 export default BatchResults;

@@ -66,20 +66,20 @@
 }
 
 .sas-button--danger {
-  background-color: var(--sas-error);
+  background-color: var(--sas-error-dark);
   color: var(--sas-white);
 }
 
 .sas-button--danger:hover:not(:disabled) {
-  background-color: var(--sas-error-dark);
+  background-color: var(--sas-error-darker);
 }
 
 .sas-button--full-width {
   width: 100%;
 }
 
-/* Unavailable but still focusable (Pagination's Previous/Next at the ends of
-   the range): looks like :disabled — base.css dims real :disabled buttons the
+/* Unavailable but still focusable (a loading button, Pagination's
+   Previous/Next at the ends of the range): looks like :disabled — base.css dims real :disabled buttons the
    same way — but keeps its place in the tab order, so the keyboard is not
    dumped onto <body> when the control becomes unavailable under the user. */
 .sas-button[aria-disabled='true'] {
@@ -91,7 +91,7 @@
 .sas-button--primary[aria-disabled='true']:hover { background-color: var(--sas-blue-primary); }
 .sas-button--secondary[aria-disabled='true']:hover { background-color: var(--sas-white); }
 .sas-button--tertiary[aria-disabled='true']:hover { background-color: transparent; }
-.sas-button--danger[aria-disabled='true']:hover { background-color: var(--sas-error); }
+.sas-button--danger[aria-disabled='true']:hover { background-color: var(--sas-error-dark); }
 
 .sas-button--loading .sas-button__spinner {
   animation: spin 1s linear infinite;
@@ -366,7 +366,7 @@
   border-bottom: 1px solid var(--sas-gray-200);
 }
 
-.sas-card__header h3 {
+.sas-card__header :is(h1, h2, h3) {
   font-size: var(--font-size-md);
   font-weight: var(--font-weight-semibold);
 }
@@ -548,6 +548,9 @@
 /* Data Table Component */
 .sas-table__wrapper {
   overflow-x: auto;
+  /* Contains the .sr-only labels in cells: they are absolutely positioned and
+     would otherwise widen the page by the part of the table scrolled away. */
+  position: relative;
 }
 
 .sas-table {
@@ -709,7 +712,7 @@
   width: 100%;
   padding: var(--space-2) var(--space-3);
   font-size: var(--font-size-base);
-  border: 1px solid var(--sas-gray-300);
+  border: 1px solid var(--sas-gray-400); /* 4.5:1; the border is the field's only edge */
   border-radius: var(--radius-md);
   background-color: var(--sas-white);
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
@@ -724,6 +727,7 @@
 
 .sas-input:disabled,
 .sas-textarea:disabled {
+  border-color: var(--sas-gray-300);
   background-color: var(--sas-gray-100);
   color: var(--sas-text-disabled);
   cursor: not-allowed;
@@ -1045,6 +1049,24 @@
   outline-offset: -2px;
 }
 
+/* Tabs and steps mark the selected one with colour, a tinted border or weight.
+   Forced colours replace those (a transparent border shows on every tab), so
+   the selected one is filled there. !important: hover rules of the feature
+   sheets would undo it. */
+@media (forced-colors: active) {
+  [role='tab'][aria-selected='true'],
+  .sas-steps__step--active {
+    color: HighlightText !important;
+    background: Highlight !important;
+  }
+
+  [role='tab'][aria-selected='true']:focus-visible,
+  .sas-steps__step--active:focus-visible {
+    outline-color: HighlightText !important;
+    outline-offset: -4px !important;
+  }
+}
+
 /* Pagination (Pagination.tsx) — Previous / "Page X of Y" / Next, with an
    optional range summary and page-size select. */
 .sas-pagination {
@@ -1082,12 +1104,13 @@
   font-size: var(--font-size-sm);
   color: var(--sas-gray-900);
   background-color: var(--sas-white);
-  border: 1px solid var(--sas-gray-300);
+  border: 1px solid var(--sas-gray-400);
   border-radius: var(--radius-md);
   cursor: pointer;
 }
 
 .sas-pagination__size-select:disabled {
+  border-color: var(--sas-gray-300);
   background-color: var(--sas-gray-100);
   color: var(--sas-text-disabled);
   cursor: not-allowed;

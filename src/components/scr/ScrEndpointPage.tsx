@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../layout/Layout';
 import { Card, CardBody, CardHeader } from '../common/Card';
@@ -9,6 +9,7 @@ import { Button } from '../common/Button';
 import { Alert } from '../common/Alert';
 import { Badge } from '../common/Badge';
 import { Loading } from '../common/Loading';
+import { lazyView } from '../common/lazyView';
 import { EmptyState } from '../common/EmptyState';
 import { InputForm } from '../scoring/InputForm';
 import type { StepParameter } from '../../types';
@@ -41,7 +42,7 @@ import { outputList, traceSourceOf } from '../trace/useTraceViews';
 import { saveTraceRun, type TraceRun } from '../../utils/trace/playerStore';
 
 // The trace views under the result; they bring the diagram library, so they load when first shown.
-const TraceWorkbench = lazy(() => import('../trace/TraceWorkbench'));
+const TraceWorkbench = lazyView(() => import('../trace/TraceWorkbench'));
 
 interface ScrEndpointPageProps {
   endpointId: string;
@@ -139,6 +140,9 @@ export const ScrEndpointPage: React.FC<ScrEndpointPageProps> = ({ endpointId }) 
   }, [load]);
 
   const parameters = useMemo(() => (info ? toParameters(info) : []), [info]);
+  const handleBatchDone = useCallback(() => {
+    if (info) refreshStatus(info).catch(() => undefined);
+  }, [info, refreshStatus]);
 
   /** Shows the request's log and returns its text (null when it could not be read). */
   const fetchLog = useCallback(async (endpoint: ScrEndpointInfo, requestId: string): Promise<string | null> => {
@@ -400,6 +404,11 @@ export const ScrEndpointPage: React.FC<ScrEndpointPageProps> = ({ endpointId }) 
               Score one record
             </CardHeader>
             <CardBody>
+              <span className="sr-only" role="status">
+                {!scoring && !scoreError && result?.ok
+                  ? `Score completed, ${plural(Object.keys(result.outputs).length, 'output')}, ${result.durationMs.toFixed(0)} ms.`
+                  : ''}
+              </span>
               {info.inputs.length === 0 ? (
                 <p className="scr-muted">The signature lists no inputs; Score sends an empty record.</p>
               ) : (
@@ -450,7 +459,7 @@ export const ScrEndpointPage: React.FC<ScrEndpointPageProps> = ({ endpointId }) 
               )}
               {log && (
                 <div className="scr-log">
-                  <h3 className="scr-log__title">Request log</h3>
+                  <h2 className="scr-log__title">Request log</h2>
                   {log.loading && <Loading message="Reading the request log..." />}
                   {log.error && <p className="scr-muted">{log.error}</p>}
                   {log.text !== undefined && <pre className="scr-pre">{log.text || '(empty)'}</pre>}
@@ -459,7 +468,7 @@ export const ScrEndpointPage: React.FC<ScrEndpointPageProps> = ({ endpointId }) 
             </CardBody>
           </Card>
 
-          <ScrBatchPanel info={info} onStepId={setLastStepId} onDone={() => refreshStatus(info).catch(() => undefined)} />
+          <ScrBatchPanel info={info} onStepId={setLastStepId} onDone={handleBatchDone} />
         </>
       )}
     </div>

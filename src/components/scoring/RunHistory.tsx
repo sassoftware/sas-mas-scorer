@@ -153,7 +153,7 @@ export const RunHistory: React.FC<RunHistoryProps> = ({
           </Button>
         ) : undefined}
       >
-        <h3 className="run-history__title">
+        <h2 className="run-history__title">
           <button
             type="button"
             className="run-history__toggle"
@@ -170,7 +170,7 @@ export const RunHistory: React.FC<RunHistoryProps> = ({
             </svg>
             Run history ({runs.length})
           </button>
-        </h3>
+        </h2>
       </CardHeader>
       <div id={bodyId} hidden={!open}>
         <CardBody>
