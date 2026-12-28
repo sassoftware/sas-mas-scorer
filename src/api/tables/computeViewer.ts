@@ -16,7 +16,7 @@
  * stored result is read straight. The last few are kept; older ones are dropped.
  */
 
-import { sasViyaClient } from '../client';
+import { deleteOnLeave, sasViyaClient } from '../client';
 import { fetchAllPaginated, paginateCollection } from '../paginate';
 import { registerViewCache } from '../../utils/viewCaches';
 import type { ViyaApiError } from '../../utils/apiErrors';
@@ -195,16 +195,20 @@ function run<T>(work: (sid: string) => Promise<T>, low = false): Promise<T> {
   });
 }
 
-/** Ends the session (sign-out, connection switch, context change). */
-export function endComputeSession(): void {
+/** Ends the session (sign-out, connection switch, context change; `leaving`: the page is closing). */
+export function endComputeSession(leaving = false): void {
   const s = sessionId;
   sessionId = null;
   views.clear();
-  if (s) s.then((id) => sasViyaClient.delete(`/compute/sessions/${encodeURIComponent(id)}`)).catch(() => undefined);
+  s?.then(async (id) => {
+    const path = `/compute/sessions/${encodeURIComponent(id)}`;
+    if (leaving) deleteOnLeave(path);
+    else await sasViyaClient.delete(path);
+  }).catch(() => undefined);
   setStatus({ state: 'off', message: undefined });
 }
 
-registerViewCache('tablesComputeSession', endComputeSession);
+registerViewCache('tablesComputeSession', () => endComputeSession());
 
 const sess = (sid: string) => `/compute/sessions/${encodeURIComponent(sid)}`;
 const dataPath = (sid: string, lib: string, table?: string) =>

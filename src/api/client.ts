@@ -142,9 +142,14 @@ const retryAfterSignIn = async (
 
 // CSRF Token management - token is extracted from failed request responses
 let csrfToken: string | null = null;
+/** The token each service last accepted, by its first path segment. */
+const acceptedTokens = new Map<string, string>();
+
+const serviceOf = (path: string): string => path.split('/')[1] ?? '';
 
 const clearCsrfToken = (): void => {
   csrfToken = null;
+  acceptedTokens.clear();
 };
 
 /**
@@ -186,6 +191,8 @@ const addErrorInterceptor = (client: AxiosInstance): void => {
         return retryAfterSignIn(client, response.config as RetryableRequestConfig, response.status);
       }
       markSessionActive();
+      const token = response.config.headers?.['X-CSRF-TOKEN'];
+      if (typeof token === 'string') acceptedTokens.set(serviceOf(requestDetails(response.config).path ?? ''), token);
       return response;
     },
     async (error: AxiosError<ApiError>) => {
@@ -331,6 +338,26 @@ const createGenericApiClient = (): AxiosInstance => {
 
 // Export generic SAS Viya client
 export const sasViyaClient = createGenericApiClient();
+
+/**
+ * Deletes a resource (a server session) while the page is being closed. A
+ * browser cancels ordinary requests then, so this one is sent with keepalive;
+ * nothing can retry it either, so it carries the CSRF token the service last
+ * accepted. The desktop app waits for its requests when it quits.
+ */
+export function deleteOnLeave(path: string): void {
+  if (isElectron) {
+    sasViyaClient.delete(path).catch(() => undefined);
+    return;
+  }
+  const token = acceptedTokens.get(serviceOf(path)) ?? csrfToken;
+  void fetch(`${getSasViyaUrl()}${path}`, {
+    method: 'DELETE',
+    keepalive: true,
+    credentials: 'include',
+    headers: { Accept: 'application/json', ...(token ? { 'X-CSRF-TOKEN': token } : {}) },
+  }).catch(() => undefined);
+}
 
 // Export function to clear CSRF token (useful on logout)
 export { clearCsrfToken };

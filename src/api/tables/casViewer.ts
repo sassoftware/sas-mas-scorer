@@ -9,7 +9,7 @@
  * at a time). A session that has ended is replaced once, quietly.
  */
 
-import { sasViyaClient } from '../client';
+import { deleteOnLeave, sasViyaClient } from '../client';
 import { getCasServers, getCaslibs, type CasLib, type CasServer } from '../cas';
 import { paginateCollection } from '../paginate';
 import { registerViewCache } from '../../utils/viewCaches';
@@ -230,16 +230,22 @@ export function casUpload(server: string, file: string, params: Record<string, u
   return schedule(s, false, go);
 }
 
-/** Ends every viewer session (sign-out, connection switch, page close). */
-export function endCasViewerSessions(): void {
+/** Ends every viewer session (sign-out, connection switch; `leaving`: the page is closing). */
+export function endCasViewerSessions(leaving = false): void {
   for (const [server, s] of sessions) {
-    s.id.then((id) => sasViyaClient.delete(`${base(server)}/sessions/${id}`)).catch(() => undefined);
+    s.id
+      .then(async (id) => {
+        const path = `${base(server)}/sessions/${id}`;
+        if (leaving) deleteOnLeave(path);
+        else await sasViyaClient.delete(path);
+      })
+      .catch(() => undefined);
   }
   sessions.clear();
   ended(null);
 }
 
-registerViewCache('tablesCasSessions', endCasViewerSessions);
+registerViewCache('tablesCasSessions', () => endCasViewerSessions());
 
 const col = (t: CasResultTable | undefined, name: string) =>
   (t?.schema ?? []).findIndex((c) => c.name.toLowerCase() === name.toLowerCase());

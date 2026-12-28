@@ -29,6 +29,7 @@ This release follows a performance and accessibility review of the whole app: 69
 ### Fixed
 
 - A CAS table sorted by a column with repeated values could show some rows twice and leave others out, in the grid, in copies and in downloads. Sorted reads of very large tables take a little longer
+- Closing the browser tab or reloading the page left the Tables page's CAS and compute sessions open on the server
 - A slow answer for one module could replace the module opened after it, so its page, and **Delete Module**, showed the wrong module
 - **Try again** on a page that failed to download did nothing until the app was reloaded
 - Arrow keys, Home and End in a column menu of a table also moved the active cell and cleared the selection

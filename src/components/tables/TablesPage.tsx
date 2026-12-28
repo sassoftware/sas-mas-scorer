@@ -50,8 +50,8 @@ function hookUnload() {
   if (unloadHooked) return;
   unloadHooked = true;
   window.addEventListener('pagehide', () => {
-    endComputeSession();
-    endCasViewerSessions();
+    endComputeSession(true);
+    endCasViewerSessions(true);
   });
 }
 
