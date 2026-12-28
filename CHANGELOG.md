@@ -2,7 +2,7 @@
 
 All notable changes to the SAS MAS Scorer will be documented in this file.
 
-## [3.5.0] - Unreleased
+## [3.5.0] - 2026-12-28
 
 This release follows a performance and accessibility review of the whole app: 69 findings, each checked in the code before it was fixed.
 
@@ -36,6 +36,10 @@ This release follows a performance and accessibility review of the whole app: 69
 - **Try again** in the table tree did not work from the keyboard, and the tree could drop out of the Tab order after filtering or collapsing it
 - In full screen, Tab moved into the page hidden behind the table
 - Heading levels were skipped on several pages, the job log could not be scrolled with the keyboard, and **Show more** and the UI Builder's structure list could not be used by voice under their visible names
+
+### Security
+
+- **semver 7.8.6** (moderate advisory: slow parsing of crafted version ranges), used by the desktop app's settings store
 
 ## [3.4.0] - 2026-12-27
 
