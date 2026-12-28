@@ -10,7 +10,7 @@
  * Loaded on its own (React.lazy), with the rest of the trace views.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../common';
 import type { TraceAggregate } from '../../utils/trace/aggregate';
 import type { TraceBatch, TraceRun } from '../../utils/trace/playerStore';
@@ -38,6 +38,8 @@ interface Playing {
   /** The flow node the player starts at. */
   nodeId: string | null;
   from: RecordSelection | null;
+  /** A new number for every play asked for: the player takes the focus. */
+  focusSeq: number;
 }
 
 export const BatchSankey: React.FC<BatchSankeyProps> = ({ batch, aggregate, graph, focus = null }) => {
@@ -45,6 +47,7 @@ export const BatchSankey: React.FC<BatchSankeyProps> = ({ batch, aggregate, grap
   const outcomes = useMemo(() => outcomeChoicesOf(batch).map(([name]) => name), [batch]);
   const [selection, setSelection] = useState<RecordSelection | null>(null);
   const [playing, setPlaying] = useState<Playing | null>(null);
+  const focusSeq = useRef(0);
   useEffect(() => {
     setPlaying(null);
     setSelection(null);
@@ -69,7 +72,7 @@ export const BatchSankey: React.FC<BatchSankeyProps> = ({ batch, aggregate, grap
     if (!playing) return;
     const at = playing.nodeId ? frames.findIndex((f) => f.nodeId === playing.nodeId) : -1;
     setIndex(at >= 0 ? at : 0);
-  }, [playing, frames]);
+  }, [playing]); // eslint-disable-line react-hooks/exhaustive-deps -- only another record moves the player; new frames of the same one keep its place
   const last = frames.length - 1;
   const frame = frames.length > 0 ? frames[Math.min(index, last)] : null;
 
@@ -79,7 +82,7 @@ export const BatchSankey: React.FC<BatchSankeyProps> = ({ batch, aggregate, grap
   );
 
   const play = useCallback((r: number, list: number[], nodeId: string | null) => {
-    setPlaying({ list, pos: Math.max(0, list.indexOf(r)), nodeId, from: selection });
+    setPlaying({ list, pos: Math.max(0, list.indexOf(r)), nodeId, from: selection, focusSeq: ++focusSeq.current });
     setSelection(null);
   }, [selection]);
 
@@ -90,7 +93,7 @@ export const BatchSankey: React.FC<BatchSankeyProps> = ({ batch, aggregate, grap
 
   return (
     <div className={`batch-sankey${playing ? ' batch-sankey--playing' : ''}`}>
-      <div className="batch-sankey__main">
+      <div className="batch-sankey__main" role="group" aria-label="Sankey of the rows" tabIndex={-1} data-trace-view>
         <TraceSankey
           batch={batch}
           aggregate={aggregate}
@@ -121,6 +124,7 @@ export const BatchSankey: React.FC<BatchSankeyProps> = ({ batch, aggregate, grap
             onIndex={(i) => setIndex(Math.max(0, Math.min(i, last)))}
             onClose={backToRecords}
             closeLabel={playing.from ? 'Back to the list' : 'Stop playing'}
+            focusRequest={playing.focusSeq}
             strip={{
               label: `Row ${rec.row}${rec.label ? ` (${rec.label})` : ''} · ${playing.pos + 1} of ${playing.list.length}`,
               onPrevious: playing.pos > 0 ? () => setPlaying({ ...playing, pos: playing.pos - 1, nodeId: null }) : undefined,

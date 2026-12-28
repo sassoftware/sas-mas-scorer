@@ -31,8 +31,17 @@ export const Button: React.FC<ButtonProps> = ({
   fullWidth = false,
   disabled,
   className = '',
+  onClick,
   ...props
 }) => {
+  // Busy, not :disabled: disabling the pressed button would drop keyboard
+  // focus on <body>. preventDefault also stops a submit button (and Enter in
+  // its form) from submitting again.
+  const busy = loading && !disabled;
+  const ignoreClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
   const baseClass = 'sas-button';
   const classes = [
     baseClass,
@@ -46,7 +55,14 @@ export const Button: React.FC<ButtonProps> = ({
     .join(' ');
 
   return (
-    <button className={classes} disabled={disabled || loading} {...props}>
+    <button
+      className={classes}
+      disabled={disabled}
+      {...props}
+      aria-disabled={busy ? true : props['aria-disabled']}
+      aria-busy={loading || undefined}
+      onClick={busy ? ignoreClick : onClick}
+    >
       {loading ? (
         <span className={`${baseClass}__spinner`}>
           <svg viewBox="0 0 24 24" className="spinner-icon">

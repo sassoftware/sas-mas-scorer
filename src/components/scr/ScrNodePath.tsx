@@ -52,7 +52,7 @@ export const formatSeconds = (s: number): string => {
 
 export const ScrNodePath: React.FC<{ state: NodePathState }> = ({ state }) => (
   <div className="scr-log scr-nodepath">
-    <h3 className="scr-log__title">Node path</h3>
+    <h2 className="scr-log__title">Node path</h2>
     {state.status === 'loading' && <Loading message="Reading the container log..." />}
     {state.status === 'error' && <p className="scr-muted">The container log could not be read: {state.message}</p>}
     {state.status === 'none' &&

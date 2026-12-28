@@ -20,7 +20,7 @@ const text = (cell: unknown) => (cell === null || cell === undefined ? '' : Stri
  * The value is the DataGrid MAS takes: [{metadata}, {data}].
  */
 export const DataGridEditorWidget: React.FC<InputWidgetProps> = (props) => {
-  const { field, value, onChange, disabled, labelId } = props;
+  const { field, value, onChange, disabled, labelId, describedBy } = props;
   const columns = useMemo(() => field.validation?.gridColumns ?? [], [field.validation?.gridColumns]);
   const maxRows = field.validation?.maxRows && field.validation.maxRows > 0 ? field.validation.maxRows : DEFAULT_GRID_ROWS;
 
@@ -35,6 +35,7 @@ export const DataGridEditorWidget: React.FC<InputWidgetProps> = (props) => {
       return i >= 0 && Array.isArray(r) ? text(r[i]) : '';
     }));
   }, [value, columns]);
+  const problems = useMemo(() => gridProblems(value), [value]);
 
   const [csv, setCsv] = useState<{ name: string; headers: string[]; rows: Record<string, string>[]; map: string[] } | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -105,9 +106,9 @@ export const DataGridEditorWidget: React.FC<InputWidgetProps> = (props) => {
   };
 
   return (
-    <div className="ui-runner__grid">
+    <div className="ui-runner__grid" role="group" aria-labelledby={labelId} aria-describedby={describedBy || undefined}>
       <div className="ui-runner__table-wrap" tabIndex={0} role="region" aria-labelledby={labelId}>
-        <table className="ui-runner__table ui-runner__grid-table" aria-labelledby={labelId}>
+        <table className="ui-runner__table ui-runner__grid-table">
           <thead>
             <tr>
               <th scope="col" className="ui-runner__grid-num">#</th>
@@ -166,11 +167,14 @@ export const DataGridEditorWidget: React.FC<InputWidgetProps> = (props) => {
         </fieldset>
       )}
       {note && <p className="ui-runner__field-constraint" role="status">{note}</p>}
-      {gridProblems(value).length > 0 && (
-        <ul className="ui-runner__grid-problems" role="alert">
-          {gridProblems(value).map(p => <li key={p}>{p}</li>)}
-        </ul>
-      )}
+      {/* Always there, so a change is announced; sr-only while empty takes no space. */}
+      <div role="status" className={problems.length > 0 ? undefined : 'sr-only'}>
+        {problems.length > 0 && (
+          <ul className="ui-runner__grid-problems">
+            {problems.map(p => <li key={p}>{p}</li>)}
+          </ul>
+        )}
+      </div>
     </div>
   );
 };

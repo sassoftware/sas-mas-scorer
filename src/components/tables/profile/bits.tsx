@@ -426,6 +426,8 @@ export const LIST_STEP = 60;
  * when `reset` changes (another find, filter or sort). A wide table's 500
  * columns would otherwise be laid out all at once, and every later change
  * (scrolling in, a value list arriving) lays them out again.
+ * In a list with its own scrollbar, mark the scroller `data-steps-root`, so
+ * that more is drawn before its end is reached (by Tab too).
  */
 export function useSteps(total: number, reset: unknown, step = LIST_STEP): [number, React.RefObject<HTMLDivElement>] {
   const [shown, setShown] = useState(step);
@@ -434,7 +436,11 @@ export function useSteps(total: number, reset: unknown, step = LIST_STEP): [numb
   useEffect(() => {
     const el = marker.current;
     if (!el || shown >= total || typeof IntersectionObserver === 'undefined') return;
-    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && setShown((n) => n + step), { rootMargin: '100% 0px' });
+    const root = el.closest('[data-steps-root]');
+    // In a scroller the marker can also be scrolled out sideways; that does not count.
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && setShown((n) => n + step), {
+      root, rootMargin: root ? '100% 10000px' : '100% 0px',
+    });
     io.observe(el);
     return () => io.disconnect();
   }, [shown, total, step]);

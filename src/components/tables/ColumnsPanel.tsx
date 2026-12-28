@@ -12,7 +12,7 @@
  * beside the catalog's, never in their place.
  */
 
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useId, useMemo, useState } from 'react';
 import { Alert, Button } from '../common';
 import { tableProfile, type TableProfile } from '../../api/tables/stats';
 import type { Governance } from '../../api/tables/catalog';
@@ -25,7 +25,7 @@ import { formatPct, formatStat, formatWhen } from './format';
 import { CodeModal } from './CodeModal';
 import { CompletenessBar, CopyButton, PrivacyBadge } from './catalogBits';
 import type { CatalogProfile } from './useCatalogProfile';
-import { ClassChip, ColumnGov, Since, useClassChoices } from './profile/bits';
+import { ClassChip, ColumnGov, MoreMarker, Since, useClassChoices, useSteps } from './profile/bits';
 import { inUseClass, shortDate, shownPrivacy } from './profile/model';
 
 const profiles = new Map<string, TableProfile>();
@@ -50,7 +50,8 @@ export const ColumnsPanel: React.FC<Props> = ({ table, columns, where, governanc
   const [profile, setProfile] = useState<TableProfile | null>(() => profiles.get(key) ?? null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [find, setFind] = useState('');
+  const [findDraft, setFindDraft] = useState('');
+  const find = useDeferredValue(findDraft);
   const [showCode, setShowCode] = useState(false);
   const choices = useClassChoices();
 
@@ -90,6 +91,9 @@ export const ColumnsPanel: React.FC<Props> = ({ table, columns, where, governanc
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [columns, find, cat, choices, latest]);
+  const position = useMemo(() => new Map(columns.map((c, i) => [c.name, i + 1])), [columns]);
+  // Not reset by `shown` itself: it is made anew when the catalog or the choices arrive.
+  const [drawn, more] = useSteps(shown.length, `${tableKey(table)}|${find}`);
 
   const copy = (): { header: string[]; rows: Cell[][] } => ({
     header: [
@@ -116,7 +120,7 @@ export const ColumnsPanel: React.FC<Props> = ({ table, columns, where, governanc
       <div className="tcols__bar">
         <label className="tcols__find" htmlFor={`${id}-find`}>
           <span>Find a column</span>
-          <input id={`${id}-find`} type="search" className="sas-input" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Name, label, classification or term" />
+          <input id={`${id}-find`} type="search" className="sas-input" value={findDraft} onChange={(e) => setFindDraft(e.target.value)} placeholder="Name, label, classification or term" />
         </label>
         <span className="tview__spacer" />
         <Button size="small" variant={analysedAt ? 'secondary' : 'primary'} onClick={() => void run()} loading={running}>
@@ -148,7 +152,7 @@ export const ColumnsPanel: React.FC<Props> = ({ table, columns, where, governanc
         </p>
       )}
       {error && <Alert variant="error">{error}</Alert>}
-      <div className="tcols__scroll">
+      <div className="tcols__scroll" data-steps-root="">
         <table className="tcols__table">
           <caption className="sr-only">Columns of {table.name}</caption>
           <thead>
@@ -188,7 +192,7 @@ export const ColumnsPanel: React.FC<Props> = ({ table, columns, where, governanc
             </tr>
           </thead>
           <tbody>
-            {shown.map((c) => {
+            {shown.slice(0, drawn).map((c) => {
               const a = attrsOf(c.name);
               const b = cat.before(c.name);
               const g = cat.columns.get(c.name.toUpperCase());
@@ -197,7 +201,7 @@ export const ColumnsPanel: React.FC<Props> = ({ table, columns, where, governanc
               const isNew = !!cat.previous && !!a && !b;
               return (
                 <tr key={c.name}>
-                  <td className="tcols__num">{columns.indexOf(c) + 1}</td>
+                  <td className="tcols__num">{position.get(c.name)}</td>
                   <th scope="row">
                     {a ? (
                       <button type="button" className="tcols__name" onClick={() => onOpenProfile(c.name)} title="Open the column's profile">
@@ -273,6 +277,7 @@ export const ColumnsPanel: React.FC<Props> = ({ table, columns, where, governanc
             })}
           </tbody>
         </table>
+        <MoreMarker ref={more} shown={drawn} total={shown.length} what="columns" />
         {shown.length === 0 && <p className="tcols__none">No column matches “{find}”.</p>}
       </div>
       {showCode && profile && <CodeModal title="The column profile as SAS code" code={profile.code} onClose={() => setShowCode(false)} />}

@@ -9,7 +9,7 @@
  * at a time). A session that has ended is replaced once, quietly.
  */
 
-import { sasViyaClient } from '../client';
+import { deleteOnLeave, sasViyaClient } from '../client';
 import { getCasServers, getCaslibs, type CasLib, type CasServer } from '../cas';
 import { paginateCollection } from '../paginate';
 import { registerViewCache } from '../../utils/viewCaches';
@@ -230,16 +230,22 @@ export function casUpload(server: string, file: string, params: Record<string, u
   return schedule(s, false, go);
 }
 
-/** Ends every viewer session (sign-out, connection switch, page close). */
-export function endCasViewerSessions(): void {
+/** Ends every viewer session (sign-out, connection switch; `leaving`: the page is closing). */
+export function endCasViewerSessions(leaving = false): void {
   for (const [server, s] of sessions) {
-    s.id.then((id) => sasViyaClient.delete(`${base(server)}/sessions/${id}`)).catch(() => undefined);
+    s.id
+      .then(async (id) => {
+        const path = `${base(server)}/sessions/${id}`;
+        if (leaving) deleteOnLeave(path);
+        else await sasViyaClient.delete(path);
+      })
+      .catch(() => undefined);
   }
   sessions.clear();
   ended(null);
 }
 
-registerViewCache('tablesCasSessions', endCasViewerSessions);
+registerViewCache('tablesCasSessions', () => endCasViewerSessions());
 
 const col = (t: CasResultTable | undefined, name: string) =>
   (t?.schema ?? []).findIndex((c) => c.name.toLowerCase() === name.toLowerCase());
@@ -271,7 +277,24 @@ export async function casCount(server: string, caslib: string, name: string, whe
   return Number(r?.results?.numrows ?? 0);
 }
 
-/** Rows `start`..`start + limit - 1` (0-based) under the filter and sort, formatted, in column order. */
+/**
+ * The sort of a block of rows. Each block is its own fetch, and CAS may put
+ * rows with equal keys in another order each time, so blocks would repeat some
+ * rows and miss others. The table's other columns follow as the last keys:
+ * only rows that are the same in every column can then change places.
+ */
+function sortParam(sort: readonly SortKey[] | undefined, vars: readonly string[]) {
+  if (!sort || sort.length === 0) return {};
+  const used = new Set(sort.map((s) => s.column.toLowerCase()));
+  return {
+    sortBy: [
+      ...sort.map((s) => ({ name: s.column, order: s.descending ? 'DESCENDING' : 'ASCENDING' })),
+      ...vars.filter((v) => !used.has(v.toLowerCase())).map((v) => ({ name: v, order: 'ASCENDING' })),
+    ],
+  };
+}
+
+/** Rows `start`..`start + limit - 1` (0-based) under the filter and sort, formatted, in column order; `vars` names every column of the table. */
 export async function casRows(
   server: string,
   caslib: string,
@@ -287,9 +310,7 @@ export async function casRows(
     maxRows: opts.limit,
     index: false,
     format: true,
-    ...(opts.sort && opts.sort.length > 0
-      ? { sortBy: opts.sort.map((s) => ({ name: s.column, order: s.descending ? 'DESCENDING' : 'ASCENDING' })) }
-      : {}),
+    ...sortParam(opts.sort, opts.vars),
   });
   const fetch: CasResultTable | undefined = r?.results?.Fetch;
   return (fetch?.rows ?? []).map((row) => row.map((v) => (v === null || v === undefined ? '' : String(v).trim())));
@@ -309,9 +330,7 @@ export async function casRawRows(
     maxRows: opts.limit,
     index: false,
     format: false,
-    ...(opts.sort && opts.sort.length > 0
-      ? { sortBy: opts.sort.map((s) => ({ name: s.column, order: s.descending ? 'DESCENDING' : 'ASCENDING' })) }
-      : {}),
+    ...sortParam(opts.sort, opts.vars),
   });
   const fetch: CasResultTable | undefined = r?.results?.Fetch;
   return (fetch?.rows ?? []).map((row) => row.map((v) => (v === undefined ? null : (v as string | number | null))));

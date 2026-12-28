@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loading } from './Loading';
 import { MenuButton, MenuItem } from './MenuButton';
 import { SearchInput } from './SearchInput';
@@ -307,7 +307,33 @@ interface ListTableProps<T> {
   loading?: boolean;
   loadingMessage?: string;
   emptyMessage?: React.ReactNode;
+  /**
+   * How many rows match, across all pages. When given, a change (a search, a
+   * filter) is announced to screen readers; leave it out when the page has
+   * its own live count.
+   */
+  resultCount?: number;
 }
+
+/** Announces a changed result count, once typing has paused; silent for the first result. */
+const ResultCountStatus: React.FC<{ count: number; loading: boolean }> = ({ count, loading }) => {
+  const [text, setText] = useState('');
+  const announcedRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (loading) {
+      setText('');
+      return;
+    }
+    if (announcedRef.current === null) announcedRef.current = count;
+    if (announcedRef.current === count) return;
+    const timer = setTimeout(() => {
+      announcedRef.current = count;
+      setText(count === 0 ? 'No results' : count === 1 ? '1 result' : `${count} results`);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [count, loading]);
+  return <p className="sr-only" role="status">{text}</p>;
+};
 
 export function ListTable<T>({
   columns,
@@ -327,6 +353,7 @@ export function ListTable<T>({
   loading = false,
   loadingMessage = 'Loading...',
   emptyMessage = 'Nothing to show.',
+  resultCount,
 }: ListTableProps<T>) {
   const [hidden, setHiddenState] = useState<string[]>(
     () => readHidden(storageKey) ?? columns.filter(c => c.defaultHidden).map(c => c.key)
@@ -525,6 +552,7 @@ export function ListTable<T>({
           </tbody>
         </table>
       </div>
+      {resultCount !== undefined && <ResultCountStatus count={resultCount} loading={loading} />}
     </div>
   );
 }

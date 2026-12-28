@@ -13,6 +13,8 @@ import { Button } from '../common/Button';
 import { Alert } from '../common/Alert';
 import { Badge, type BadgeVariant } from '../common/Badge';
 import { copyText } from '../../utils/apiErrors';
+import { scrollBehavior } from '../../utils/scrollBehavior';
+import { useThrottledAnnouncement } from '../scoring/useThrottledAnnouncement';
 import {
   draftFromOptions,
   draftToOptions,
@@ -63,6 +65,12 @@ const newOpId = (): string =>
 
 const seconds = (ms: number): string => `${Math.max(0, Math.round(ms / 1000))} s`;
 
+const stageText = (p: ProgressEvent | null): string => {
+  if (!p) return 'Checking the engine';
+  const layers = p.layersTotal ? ` (${p.layersDone ?? 0} of ${p.layersTotal} layers)` : '';
+  return p.stage === 'pull' ? `Pulling: ${p.text}${layers}` : p.text;
+};
+
 const PHASES: Record<ContainerPhase, { label: string; variant: BadgeVariant }> = {
   starting: { label: 'Starting', variant: 'info' },
   ready: { label: 'Ready', variant: 'success' },
@@ -87,6 +95,14 @@ const readShowResources = (): boolean => {
 
 const isRunningPhase = (phase: ContainerPhase): boolean =>
   phase === 'starting' || phase === 'ready' || phase === 'running' || phase === 'not-ready';
+
+/** Moves focus to a card that has just opened below the table, and scrolls to it. */
+const focusCard = (ref: React.RefObject<HTMLDivElement>): void => {
+  setTimeout(() => {
+    ref.current?.focus({ preventScroll: true });
+    ref.current?.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
+  }, 0);
+};
 
 const EMULATION_TOOLTIP =
   'Runs through an emulator: start-up and the first score are slower than on an x86-64 computer; later scores are close to native.';
@@ -199,7 +215,34 @@ export const LocalContainersPanel: React.FC<LocalContainersPanelProps> = ({ onOp
     }
   };
   const editOpRef = useRef<string | null>(null);
-  const editCardRef = useRef<HTMLDivElement | null>(null);
+  const editCardRef = useRef<HTMLDivElement>(null);
+  const logsCardRef = useRef<HTMLDivElement>(null);
+  const listCardRef = useRef<HTMLDivElement>(null);
+  // The row buttons that opened the two cards, and the one to focus once its card has closed.
+  const editOpenerRef = useRef<HTMLButtonElement | null>(null);
+  const logsOpenerRef = useRef<HTMLButtonElement | null>(null);
+  const returnFocusRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    const opener = returnFocusRef.current;
+    if (!opener) return;
+    returnFocusRef.current = null;
+    // Focus that is elsewhere by now stays there.
+    if (document.activeElement && document.activeElement !== document.body) return;
+    if (opener.isConnected && !opener.disabled) opener.focus();
+    else listCardRef.current?.focus();
+  }, [logs, edit]);
+  const closeLogs = () => {
+    returnFocusRef.current = logsOpenerRef.current;
+    setLogs(null);
+  };
+  const closeEdit = () => {
+    returnFocusRef.current = editOpenerRef.current;
+    setEdit(null);
+  };
+
+  // Phase changes for screen readers. Null until the first list, which is not announced.
+  const phasesRef = useRef<Map<string, ContainerPhase> | null>(null);
+  const [phaseNote, setPhaseNote] = useState('');
   const [now, setNow] = useState(() => Date.now());
 
   const refreshStatus = useCallback(async () => {
@@ -213,6 +256,7 @@ export const LocalContainersPanel: React.FC<LocalContainersPanelProps> = ({ onOp
 
   const refreshList = useCallback(async () => {
     const result = await api.list();
+    if (!phasesRef.current) phasesRef.current = new Map(result.containers.map((c) => [c.managedId, c.phase]));
     setContainers(result.containers);
     setListProblem(result.engineProblem);
   }, [api]);
@@ -243,6 +287,21 @@ export const LocalContainersPanel: React.FC<LocalContainersPanelProps> = ({ onOp
       }
     });
   }, [api, refreshList, refreshStatus]);
+
+  useEffect(() => {
+    const known = phasesRef.current;
+    if (!known) return;
+    const changes: string[] = [];
+    for (const c of containers) {
+      // Unknown only means that the engine could not be asked.
+      if (c.phase === 'unknown' || known.get(c.managedId) === c.phase) continue;
+      known.set(c.managedId, c.phase);
+      changes.push(`${c.displayName}: ${(PHASES[c.phase] ?? PHASES.unknown).label}`);
+    }
+    if (changes.length > 0) setPhaseNote(changes.join('. '));
+  }, [containers]);
+  // The pull, without the clock that ticks beside it.
+  const stageNote = useThrottledAnnouncement(opId ? stageText(progress) : '', undefined, !opId);
 
   // A clock for the elapsed times shown while something is under way.
   const ticking = !!opId || containers.some((c) => c.phase === 'starting');
@@ -347,7 +406,7 @@ export const LocalContainersPanel: React.FC<LocalContainersPanelProps> = ({ onOp
       progress: null,
       problem: null,
     });
-    setTimeout(() => editCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 0);
+    focusCard(editCardRef);
     const result = await api.settings(container.managedId);
     setEdit((e) =>
       e && e.managedId === container.managedId
@@ -370,7 +429,7 @@ export const LocalContainersPanel: React.FC<LocalContainersPanelProps> = ({ onOp
     setEdit({ ...current, saving: true, progress: null, problem: null });
     try {
       const result = await api.update({ opId: id, managedId: current.managedId, options: converted.options });
-      if (result.ok) setEdit(null);
+      if (result.ok) closeEdit();
       else {
         setEdit((e) =>
           e ? { ...e, saving: false, progress: null, problem: result.problem.code === 'cancelled' ? null : result.problem } : e
@@ -397,12 +456,6 @@ export const LocalContainersPanel: React.FC<LocalContainersPanelProps> = ({ onOp
     });
   };
 
-  const stageText = (p: ProgressEvent | null): string => {
-    if (!p) return 'Checking the engine';
-    const layers = p.layersTotal ? ` (${p.layersDone ?? 0} of ${p.layersTotal} layers)` : '';
-    return p.stage === 'pull' ? `Pulling: ${p.text}${layers}` : p.text;
-  };
-
   const engineLine = engine ? (
     <span className="lc-engine__line">
       <strong>{engine.kind === 'podman' ? 'Podman' : 'Docker'}</strong>
@@ -415,6 +468,8 @@ export const LocalContainersPanel: React.FC<LocalContainersPanelProps> = ({ onOp
 
   return (
     <>
+      <span className="sr-only" role="status">{stageNote}</span>
+      <span className="sr-only" role="status">{phaseNote}</span>
       <Card>
         <CardHeader
           actions={
@@ -551,7 +606,7 @@ export const LocalContainersPanel: React.FC<LocalContainersPanelProps> = ({ onOp
 
           {opId && (
             <div className="lc-progress">
-              <div role="status">
+              <div>
                 {stageText(progress)} · {seconds(now - opStartedAt)}
               </div>
               {progress?.stage === 'pull' && progress.download && <PullProgress download={progress.download} />}
@@ -571,197 +626,211 @@ export const LocalContainersPanel: React.FC<LocalContainersPanelProps> = ({ onOp
         </CardBody>
       </Card>
 
-      <Card>
-        <CardHeader
-          actions={
-            <>
-              <Button
-                variant="secondary"
-                size="small"
-                aria-pressed={showResources}
-                disabled={containers.length === 0}
-                onClick={() => toggleResources(!showResources)}
-              >
-                {showResources ? 'Hide resource use' : 'Resource use'}
-              </Button>
-              <Button variant="secondary" size="small" onClick={() => void refreshList()}>
-                Refresh
-              </Button>
-            </>
-          }
-        >
-          Local containers
-        </CardHeader>
-        <CardBody>
-          {listProblem && (
-            <Alert variant="warning" title="The engine could not be asked about the containers">
-              {listProblem}
-            </Alert>
-          )}
-          {containers.length === 0 ? (
-            <p className="scr-muted">No containers yet. Containers started here are listed with their state.</p>
-          ) : (
-            <div className="sas-table__wrapper">
-              <table className="sas-table sas-table--compact">
-                <thead className="sas-table__head">
-                  <tr>
-                    <th scope="col" className="sas-table__th">Name</th>
-                    <th scope="col" className="sas-table__th">Image</th>
-                    <th scope="col" className="sas-table__th">State</th>
-                    <th scope="col" className="sas-table__th">Address</th>
-                    <th scope="col" className="sas-table__th"><span className="sr-only">Actions</span></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {containers.map((c) => {
-                    const phase = PHASES[c.phase] ?? PHASES.unknown;
-                    const problem = rowProblems[c.managedId] ?? c.problem;
-                    const rowBusy = !!busy[c.managedId];
-                    return (
-                      <React.Fragment key={c.managedId}>
-                        <tr className="sas-table__row">
-                          <td className="sas-table__td">
-                            <div>{c.displayName}</div>
-                            <div className="lc-path">{c.name}</div>
-                            {((c.options.mounts ?? []).length > 0 || (c.options.envNames ?? []).length > 0) && (
-                              <div className="lc-settings-summary">
-                                {(c.options.mounts ?? []).map((m) => (
-                                  <div key={m.containerPath}>
-                                    Folder {m.hostPath} → {m.containerPath} ({m.readOnly ? 'read-only' : 'read-write'})
-                                  </div>
-                                ))}
-                                {(c.options.envNames ?? []).length > 0 && <div>Variables: {c.options.envNames.join(', ')}</div>}
+      <div ref={listCardRef} tabIndex={-1} role="region" aria-label="Local containers">
+        <Card>
+          <CardHeader
+            actions={
+              <>
+                <Button
+                  variant="secondary"
+                  size="small"
+                  aria-pressed={showResources}
+                  disabled={containers.length === 0}
+                  onClick={() => toggleResources(!showResources)}
+                >
+                  {showResources ? 'Hide resource use' : 'Resource use'}
+                </Button>
+                <Button variant="secondary" size="small" onClick={() => void refreshList()}>
+                  Refresh
+                </Button>
+              </>
+            }
+          >
+            Local containers
+          </CardHeader>
+          <CardBody>
+            {listProblem && (
+              <Alert variant="warning" title="The engine could not be asked about the containers">
+                {listProblem}
+              </Alert>
+            )}
+            {containers.length === 0 ? (
+              <p className="scr-muted">No containers yet. Containers started here are listed with their state.</p>
+            ) : (
+              <div className="sas-table__wrapper">
+                <table className="sas-table sas-table--compact">
+                  <thead className="sas-table__head">
+                    <tr>
+                      <th scope="col" className="sas-table__th">Name</th>
+                      <th scope="col" className="sas-table__th">Image</th>
+                      <th scope="col" className="sas-table__th">State</th>
+                      <th scope="col" className="sas-table__th">Address</th>
+                      <th scope="col" className="sas-table__th"><span className="sr-only">Actions</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {containers.map((c) => {
+                      const phase = PHASES[c.phase] ?? PHASES.unknown;
+                      const problem = rowProblems[c.managedId] ?? c.problem;
+                      const rowBusy = !!busy[c.managedId];
+                      return (
+                        <React.Fragment key={c.managedId}>
+                          <tr className="sas-table__row">
+                            <td className="sas-table__td">
+                              <div>{c.displayName}</div>
+                              <div className="lc-path">{c.name}</div>
+                              {((c.options.mounts ?? []).length > 0 || (c.options.envNames ?? []).length > 0) && (
+                                <div className="lc-settings-summary">
+                                  {(c.options.mounts ?? []).map((m) => (
+                                    <div key={m.containerPath}>
+                                      Folder {m.hostPath} → {m.containerPath} ({m.readOnly ? 'read-only' : 'read-write'})
+                                    </div>
+                                  ))}
+                                  {(c.options.envNames ?? []).length > 0 && <div>Variables: {c.options.envNames.join(', ')}</div>}
+                                </div>
+                              )}
+                            </td>
+                            <td className="sas-table__td">
+                              <div className="scr-url">{c.imageRef}</div>
+                              <div className="lc-image-meta">
+                                {c.emulated ? (
+                                  <span title={EMULATION_TOOLTIP}>
+                                    <Badge variant="warning" size="small">
+                                      Emulated: {archLabel(c.imageArch)} on {archLabel(c.engineArch)}
+                                    </Badge>
+                                  </span>
+                                ) : (
+                                  <span className="scr-muted">{c.imageArch}</span>
+                                )}
+                                {c.digestRef && (
+                                  <span className="lc-path" title={c.digestRef}>
+                                    {c.digestRef.slice(c.digestRef.indexOf('@') + 1, c.digestRef.indexOf('@') + 20)}…
+                                  </span>
+                                )}
                               </div>
-                            )}
-                          </td>
-                          <td className="sas-table__td">
-                            <div className="scr-url">{c.imageRef}</div>
-                            <div className="lc-image-meta">
-                              {c.emulated ? (
-                                <span title={EMULATION_TOOLTIP}>
-                                  <Badge variant="warning" size="small">
-                                    Emulated: {archLabel(c.imageArch)} on {archLabel(c.engineArch)}
-                                  </Badge>
-                                </span>
+                            </td>
+                            <td className="sas-table__td">
+                              <Badge variant={phase.variant} size="small">
+                                {phase.label}
+                                {c.phase === 'starting' && c.startingSince
+                                  ? ` · ${seconds(now - Date.parse(c.startingSince))}`
+                                  : ''}
+                              </Badge>
+                            </td>
+                            <td className="sas-table__td">
+                              <div className="scr-url">{c.scoreUrl ?? `127.0.0.1:${c.hostPort}`}</div>
+                              {c.appPathSource === 'log' && (
+                                <div className="lc-path" title="The model name the container logged at start-up; the app checked that it serves this route.">
+                                  Model name from the container log
+                                </div>
+                              )}
+                            </td>
+                            <td className="sas-table__td scr-actions">
+                              {c.scoreUrl && c.phase === 'ready' && (
+                                <Button variant="secondary" size="small" disabled={rowBusy} onClick={() => void openEndpoint(c)}>
+                                  Open
+                                </Button>
+                              )}
+                              <Button
+                                variant="tertiary"
+                                size="small"
+                                disabled={c.phase === 'missing'}
+                                onClick={(e) => {
+                                  logsOpenerRef.current = e.currentTarget;
+                                  void showLogs(c);
+                                  focusCard(logsCardRef);
+                                }}
+                              >
+                                Logs
+                              </Button>
+                              <Button
+                                variant="tertiary"
+                                size="small"
+                                disabled={rowBusy || c.phase === 'missing' || c.phase === 'unknown' || edit?.saving}
+                                onClick={(e) => {
+                                  editOpenerRef.current = e.currentTarget;
+                                  void openSettings(c);
+                                }}
+                              >
+                                Settings
+                              </Button>
+                              {isRunningPhase(c.phase) ? (
+                                <Button
+                                  variant="tertiary"
+                                  size="small"
+                                  loading={rowBusy}
+                                  onClick={() => void runRowAction(c.managedId, () => api.stop(c.managedId))}
+                                >
+                                  Stop
+                                </Button>
                               ) : (
-                                <span className="scr-muted">{c.imageArch}</span>
+                                <Button
+                                  variant="tertiary"
+                                  size="small"
+                                  loading={rowBusy}
+                                  disabled={c.phase === 'missing' || c.phase === 'unknown'}
+                                  onClick={() => void runRowAction(c.managedId, () => api.start(c.managedId))}
+                                >
+                                  Start
+                                </Button>
                               )}
-                              {c.digestRef && (
-                                <span className="lc-path" title={c.digestRef}>
-                                  {c.digestRef.slice(c.digestRef.indexOf('@') + 1, c.digestRef.indexOf('@') + 20)}…
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="sas-table__td">
-                            <Badge variant={phase.variant} size="small">
-                              {phase.label}
-                              {c.phase === 'starting' && c.startingSince
-                                ? ` · ${seconds(now - Date.parse(c.startingSince))}`
-                                : ''}
-                            </Badge>
-                          </td>
-                          <td className="sas-table__td">
-                            <div className="scr-url">{c.scoreUrl ?? `127.0.0.1:${c.hostPort}`}</div>
-                            {c.appPathSource === 'log' && (
-                              <div className="lc-path" title="The model name the container logged at start-up; the app checked that it serves this route.">
-                                Model name from the container log
-                              </div>
-                            )}
-                          </td>
-                          <td className="sas-table__td scr-actions">
-                            {c.scoreUrl && c.phase === 'ready' && (
-                              <Button variant="secondary" size="small" disabled={rowBusy} onClick={() => void openEndpoint(c)}>
-                                Open
-                              </Button>
-                            )}
-                            <Button variant="tertiary" size="small" disabled={c.phase === 'missing'} onClick={() => void showLogs(c)}>
-                              Logs
-                            </Button>
-                            <Button
-                              variant="tertiary"
-                              size="small"
-                              disabled={rowBusy || c.phase === 'missing' || c.phase === 'unknown' || edit?.saving}
-                              onClick={() => void openSettings(c)}
-                            >
-                              Settings
-                            </Button>
-                            {isRunningPhase(c.phase) ? (
                               <Button
                                 variant="tertiary"
                                 size="small"
-                                loading={rowBusy}
-                                onClick={() => void runRowAction(c.managedId, () => api.stop(c.managedId))}
+                                disabled={rowBusy}
+                                onClick={() =>
+                                  void runRowAction(c.managedId, async () => {
+                                    const result = await api.remove(c.managedId);
+                                    if (result.ok) onDeleted(c.managedId, c.hostPort);
+                                    if (result.ok && logs?.managedId === c.managedId) setLogs(null);
+                                    if (result.ok && edit?.managedId === c.managedId) setEdit(null);
+                                    return result;
+                                  })
+                                }
                               >
-                                Stop
+                                Delete
                               </Button>
-                            ) : (
-                              <Button
-                                variant="tertiary"
-                                size="small"
-                                loading={rowBusy}
-                                disabled={c.phase === 'missing' || c.phase === 'unknown'}
-                                onClick={() => void runRowAction(c.managedId, () => api.start(c.managedId))}
-                              >
-                                Start
-                              </Button>
-                            )}
-                            <Button
-                              variant="tertiary"
-                              size="small"
-                              disabled={rowBusy}
-                              onClick={() =>
-                                void runRowAction(c.managedId, async () => {
-                                  const result = await api.remove(c.managedId);
-                                  if (result.ok) onDeleted(c.managedId, c.hostPort);
-                                  if (result.ok && logs?.managedId === c.managedId) setLogs(null);
-                                  if (result.ok && edit?.managedId === c.managedId) setEdit(null);
-                                  return result;
-                                })
-                              }
-                            >
-                              Delete
-                            </Button>
-                          </td>
-                        </tr>
-                        {problem && (
-                          <tr className="lc-problem-row">
-                            <td className="sas-table__td" colSpan={5}>
-                              <ProblemAlert problem={problem} />
                             </td>
                           </tr>
-                        )}
-                        {!c.scoreUrl && c.phase === 'ready' && (
-                          <tr className="lc-problem-row">
-                            <td className="sas-table__td" colSpan={5}>
-                              <p className="scr-hint">
-                                The container answers, but its score address is not known: the image has no SCR app
-                                path, and no model name was found in its start-up log. Add it above as an endpoint by
-                                hand: http://127.0.0.1:{c.hostPort}/&lt;model name&gt;.
-                              </p>
-                            </td>
-                          </tr>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardBody>
-      </Card>
+                          {problem && (
+                            <tr className="lc-problem-row">
+                              <td className="sas-table__td" colSpan={5}>
+                                <ProblemAlert problem={problem} />
+                              </td>
+                            </tr>
+                          )}
+                          {!c.scoreUrl && c.phase === 'ready' && (
+                            <tr className="lc-problem-row">
+                              <td className="sas-table__td" colSpan={5}>
+                                <p className="scr-hint">
+                                  The container answers, but its score address is not known: the image has no SCR app
+                                  path, and no model name was found in its start-up log. Add it above as an endpoint by
+                                  hand: http://127.0.0.1:{c.hostPort}/&lt;model name&gt;.
+                                </p>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardBody>
+        </Card>
+      </div>
 
       {showResources && containers.length > 0 && (
         <ResourceMonitor api={api} containers={containers} onClose={() => toggleResources(false)} />
       )}
 
       {edit && (
-        <div ref={editCardRef}>
+        <div ref={editCardRef} tabIndex={-1} role="region" aria-label={`Settings: ${edit.title}`}>
           <Card>
             <CardHeader
               actions={
-                <Button variant="tertiary" size="small" disabled={edit.saving} onClick={() => setEdit(null)}>
+                <Button variant="tertiary" size="small" disabled={edit.saving} onClick={closeEdit}>
                   Close
                 </Button>
               }
@@ -811,7 +880,7 @@ export const LocalContainersPanel: React.FC<LocalContainersPanelProps> = ({ onOp
                     <Button type="submit" loading={edit.saving}>
                       Apply
                     </Button>
-                    <Button type="button" variant="tertiary" disabled={edit.saving} onClick={() => setEdit(null)}>
+                    <Button type="button" variant="tertiary" disabled={edit.saving} onClick={closeEdit}>
                       Cancel
                     </Button>
                     {edit.saving && edit.progress && (
@@ -829,34 +898,36 @@ export const LocalContainersPanel: React.FC<LocalContainersPanelProps> = ({ onOp
       )}
 
       {logs && (
-        <Card>
-          <CardHeader
-            actions={
-              <>
-                <Button
-                  variant="secondary"
-                  size="small"
-                  loading={logs.loading}
-                  onClick={() => {
-                    const c = containers.find((x) => x.managedId === logs.managedId);
-                    if (c) void showLogs(c);
-                  }}
-                >
-                  Refresh
-                </Button>
-                <Button variant="tertiary" size="small" onClick={() => setLogs(null)}>
-                  Close
-                </Button>
-              </>
-            }
-          >
-            Logs: {logs.title}
-          </CardHeader>
-          <CardBody>
-            <p className="scr-hint">The last 300 lines. Logs can contain scored data; they are kept in memory only.</p>
-            <pre className="lc-logs">{logs.loading ? 'Loading…' : logs.text}</pre>
-          </CardBody>
-        </Card>
+        <div ref={logsCardRef} tabIndex={-1} role="region" aria-label={`Logs: ${logs.title}`}>
+          <Card>
+            <CardHeader
+              actions={
+                <>
+                  <Button
+                    variant="secondary"
+                    size="small"
+                    loading={logs.loading}
+                    onClick={() => {
+                      const c = containers.find((x) => x.managedId === logs.managedId);
+                      if (c) void showLogs(c);
+                    }}
+                  >
+                    Refresh
+                  </Button>
+                  <Button variant="tertiary" size="small" onClick={closeLogs}>
+                    Close
+                  </Button>
+                </>
+              }
+            >
+              Logs: {logs.title}
+            </CardHeader>
+            <CardBody>
+              <p className="scr-hint">The last 300 lines. Logs can contain scored data; they are kept in memory only.</p>
+              <pre className="lc-logs">{logs.loading ? 'Loading…' : logs.text}</pre>
+            </CardBody>
+          </Card>
+        </div>
       )}
     </>
   );

@@ -20,6 +20,7 @@ import { Alert, Button, Loading } from '../common';
 import type { AnalysisRun } from './useAnalysisRun';
 import { AnalysisButton, AnalysisStatus } from './analysisBits';
 import type { Governance } from '../../api/tables/catalog';
+import { scrollBehavior } from '../../utils/scrollBehavior';
 import type { TableRef } from '../../utils/tables/tableKey';
 import type { CatalogProfile } from './useCatalogProfile';
 import { ClassificationDialog } from './ClassificationDialog';
@@ -56,7 +57,7 @@ const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 const scrollTo = (id: string) => {
   const el = document.getElementById(id);
-  el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  el?.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
   el?.focus({ preventScroll: true });
 };
 

@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { TreeIndex } from '../../utils/segTree/treeIndex';
 import { visibleRows } from '../../utils/segTree/treeView';
 import { countInRange, type LeafPrefix } from '../../utils/segTree/leafCounts';
@@ -40,8 +40,9 @@ const CHEVRON = (
  * The whole tree as an indented outline (WAI-ARIA tree view). Only the
  * expanded part is rendered. ↑/↓ move, → opens a branch or steps into it,
  * ← closes it or steps out to its parent, Enter/Space selects, Home/End jump.
+ * Memoised: typing in Find changes only the page's query until the matches follow.
  */
-export default function SegTreeOutline({
+function SegTreeOutline({
   index,
   expanded,
   onToggle,
@@ -189,3 +190,5 @@ export default function SegTreeOutline({
     </div>
   );
 }
+
+export default memo(SegTreeOutline);

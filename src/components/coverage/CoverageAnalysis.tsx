@@ -666,7 +666,7 @@ export const CoverageAnalysis: React.FC = () => {
                   </Button>
                 ) : undefined}
               >
-                <h3>Test Health</h3>
+                <h2>Test Health</h2>
               </CardHeader>
               <CardBody>
                 <ul className="coverage-health__counts" aria-label="Covered assets by test health">
@@ -705,7 +705,7 @@ export const CoverageAnalysis: React.FC = () => {
           {/* Coverage by Type Bars */}
           <Card className="coverage-by-type-card">
             <CardHeader>
-              <h3>Coverage by Asset Type</h3>
+              <h2>Coverage by Asset Type</h2>
             </CardHeader>
             <CardBody>
               <div className="coverage-type-bars">
@@ -815,6 +815,7 @@ export const CoverageAnalysis: React.FC = () => {
               storageKey="coverage-assets"
               columns={columns}
               rows={pageItems}
+              resultCount={sortedItems.length}
               rowKey={(item) => item.id}
               sort={sort}
               onSortChange={setSort}

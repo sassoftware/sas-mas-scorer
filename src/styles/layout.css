@@ -30,6 +30,30 @@
   margin: 0 auto;
 }
 
+/* Focused by script on navigation and by the skip button; a ring around the
+   whole page would say nothing. */
+.sas-layout__main:focus {
+  outline: none;
+}
+
+/* First Tab stop: jumps past the header and the sidebar. Shown on focus. */
+.sas-layout__skip {
+  position: fixed;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: calc(var(--z-sticky) + 1);
+  padding: var(--space-2) var(--space-4);
+  font-weight: var(--font-weight-semibold);
+  color: var(--sas-blue-primary);
+  background-color: var(--sas-white);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+
+.sas-layout__skip:not(:focus) {
+  transform: translateY(-200%);
+}
+
 /* Scrim behind the off-canvas sidebar; only rendered while it is open and
    only visible below the layout breakpoint. */
 .sas-layout__scrim {
@@ -290,6 +314,7 @@
 }
 
 .sas-sidebar__menu-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -310,6 +335,18 @@
 .sas-sidebar__menu-item--active {
   background-color: var(--sas-blue-light);
   color: var(--sas-blue-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* A bar beside the current item, so it is not marked by colour alone; a
+   border, because forced colours drop backgrounds. */
+.sas-sidebar__menu-item--active::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  border-left: 3px solid var(--sas-blue-primary);
 }
 
 .sas-sidebar__menu-item svg {
@@ -358,6 +395,8 @@
   text-decoration: none;
 }
 
+/* As a text link the current one already differs by weight and underline. */
+.sas-sidebar__kept-link::before,
 .sas-sidebar__kept-link svg {
   display: none;
 }
@@ -405,6 +444,7 @@
 
 .sas-breadcrumbs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   list-style: none;
   font-size: var(--font-size-sm);
@@ -443,7 +483,16 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--space-4);
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+}
+
+/* The title shrinks beside the actions down to this width; below it the
+   actions move to their own line. */
+.sas-page-header__title-group {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Title plus a state badge or chip beside it (PageHeader titleAddon). */
@@ -473,8 +522,10 @@
 
 .sas-page-header__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   flex-shrink: 0;
+  max-width: 100%;
 }
 
 /* Standalone mode — no header, sidebar, or layout chrome */
@@ -952,6 +1003,7 @@
     color: var(--sas-blue-primary);
   }
 
+  .sas-sidebar--collapsed .sas-sidebar__kept-link::before,
   .sas-sidebar--collapsed .sas-sidebar__kept-link svg {
     display: block;
   }

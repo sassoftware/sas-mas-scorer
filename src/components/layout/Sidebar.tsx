@@ -27,6 +27,15 @@ interface SidebarProps {
   onToggleCollapsed?: () => void;
 }
 
+/**
+ * Class and aria-current of a menu item. `exact` is false when the item is
+ * shown as current for a page below it (a flow opened from View Flows).
+ */
+const itemState = (active: boolean, exact = active, extraClass = '') => ({
+  className: `sas-sidebar__menu-item${extraClass}${active ? ' sas-sidebar__menu-item--active' : ''}`,
+  'aria-current': active ? (exact ? ('page' as const) : ('true' as const)) : undefined,
+});
+
 export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Sidebar(
   {
     activeView,
@@ -78,14 +87,12 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
       <nav className="sas-sidebar__nav" aria-label="Main">
         <div className="sas-sidebar__section">
           {/* The menu needs no visible caption (Figma 11/13); screen readers keep it. */}
-          <h3 className="sas-sidebar__section-title sr-only">Navigation</h3>
+          <h2 className="sas-sidebar__section-title sr-only">Navigation</h2>
           <ul className="sas-sidebar__menu">
             <li>
               <button
                 type="button"
-                className={`sas-sidebar__menu-item ${
-                  activeView === 'modules' ? 'sas-sidebar__menu-item--active' : ''
-                }`}
+                {...itemState(activeView === 'modules')}
                 onClick={() => onNavigate('modules')}
               title={collapsed ? 'All Modules' : undefined}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -97,9 +104,7 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
             <li>
               <button
                 type="button"
-                className={`sas-sidebar__menu-item ${
-                  activeView === 'scr' || activeView === 'scr-detail' ? 'sas-sidebar__menu-item--active' : ''
-                }`}
+                {...itemState(activeView === 'scr' || activeView === 'scr-detail', activeView === 'scr')}
                 onClick={() => onNavigate('scr')}
               title={collapsed ? 'SCR Endpoints' : undefined}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -113,9 +118,7 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
             <li>
               <button
                 type="button"
-                className={`sas-sidebar__menu-item ${
-                  isUIView || activeView === 'ui-apps' ? 'sas-sidebar__menu-item--active' : ''
-                }`}
+                {...itemState(isUIView, activeView === 'ui-apps')}
                 onClick={() => onNavigate('ui-apps')}
               title={collapsed ? 'UI Apps' : undefined}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -130,9 +133,7 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
             <li>
               <button
                 type="button"
-                className={`sas-sidebar__menu-item ${
-                  activeView === 'flows' || activeView === 'flow-detail' ? 'sas-sidebar__menu-item--active' : ''
-                }`}
+                {...itemState(activeView === 'flows' || activeView === 'flow-detail', activeView === 'flows')}
                 onClick={() => onNavigate('flows')}
               title={collapsed ? 'View Flows' : undefined}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -147,9 +148,7 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
             <li>
               <button
                 type="button"
-                className={`sas-sidebar__menu-item ${
-                  activeView === 'segtrees' || activeView === 'segtree-detail' ? 'sas-sidebar__menu-item--active' : ''
-                }`}
+                {...itemState(activeView === 'segtrees' || activeView === 'segtree-detail', activeView === 'segtrees')}
                 onClick={() => onNavigate('segtrees')}
               title={collapsed ? 'Segmentation Trees' : undefined}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -162,9 +161,7 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
             <li>
               <button
                 type="button"
-                className={`sas-sidebar__menu-item ${
-                  activeView === 'tables' ? 'sas-sidebar__menu-item--active' : ''
-                }`}
+                {...itemState(activeView === 'tables')}
                 onClick={() => onNavigate('tables')}
               title={collapsed ? 'Tables' : undefined}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -177,9 +174,7 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
             <li>
               <button
                 type="button"
-                className={`sas-sidebar__menu-item ${
-                  activeView === 'coverage' ? 'sas-sidebar__menu-item--active' : ''
-                }`}
+                {...itemState(activeView === 'coverage')}
                 onClick={() => onNavigate('coverage')}
               title={collapsed ? 'Test Coverage' : undefined}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -191,9 +186,7 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
             <li>
               <button
                 type="button"
-                className={`sas-sidebar__menu-item ${
-                  activeView === 'publishing-overview' ? 'sas-sidebar__menu-item--active' : ''
-                }`}
+                {...itemState(activeView === 'publishing-overview')}
                 onClick={() => onNavigate('publishing-overview')}
               title={collapsed ? 'Publishing Overview' : undefined}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -207,9 +200,7 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
             <li>
               <button
                 type="button"
-                className={`sas-sidebar__menu-item ${
-                  activeView === 'schema-builder' ? 'sas-sidebar__menu-item--active' : ''
-                }`}
+                {...itemState(activeView === 'schema-builder')}
                 onClick={() => onNavigate('schema-builder')}
               title={collapsed ? 'Schema → Code' : undefined}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -221,9 +212,7 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
             <li>
               <button
                 type="button"
-                className={`sas-sidebar__menu-item ${
-                  activeView === 'rules-import' ? 'sas-sidebar__menu-item--active' : ''
-                }`}
+                {...itemState(activeView === 'rules-import')}
                 onClick={() => onNavigate('rules-import')}
               title={collapsed ? 'Rules Import' : undefined}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -237,11 +226,7 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
             <li>
               <button
                 type="button"
-                className={`sas-sidebar__menu-item ${
-                  activeView === 'job-monitoring' || activeView === 'job-detail'
-                    ? 'sas-sidebar__menu-item--active'
-                    : ''
-                }`}
+                {...itemState(activeView === 'job-monitoring' || activeView === 'job-detail', activeView === 'job-monitoring')}
                 onClick={() => onNavigate('job-monitoring')}
               title={collapsed ? 'Job Monitoring' : undefined}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -256,7 +241,7 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
 
         {lastModule && (
           <div className="sas-sidebar__section">
-            <h3 className="sas-sidebar__section-title">{onModulePage ? 'Current Module' : 'Last Module'}</h3>
+            <h2 className="sas-sidebar__section-title">{onModulePage ? 'Current Module' : 'Last Module'}</h2>
             <div className="sas-sidebar__current-module">
               <div className="sas-sidebar__module-head">
                 <div className="sas-sidebar__module-name" title={lastModule.id}>{lastModule.name}</div>
@@ -270,9 +255,7 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
                 <li>
                   <button
                     type="button"
-                    className={`sas-sidebar__menu-item sas-sidebar__kept-link ${
-                      activeView === 'module-details' ? 'sas-sidebar__menu-item--active' : ''
-                    }`}
+                    {...itemState(activeView === 'module-details', undefined, ' sas-sidebar__kept-link')}
                     onClick={() => onNavigate('module-details')}
                     aria-label={collapsed ? `Details of ${lastModule.name}` : undefined}
                     title={collapsed ? 'Details' : undefined}>
@@ -285,9 +268,7 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
                 <li>
                   <button
                     type="button"
-                    className={`sas-sidebar__menu-item sas-sidebar__kept-link ${
-                      activeView === 'score' ? 'sas-sidebar__menu-item--active' : ''
-                    }`}
+                    {...itemState(activeView === 'score', undefined, ' sas-sidebar__kept-link')}
                     onClick={() => onNavigate('score')}
                     aria-label={collapsed ? `Execute Score in ${lastModule.name}` : undefined}
                     title={collapsed ? 'Execute Score' : undefined}>
@@ -305,7 +286,7 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
 
         {lastUIApp && (
           <div className="sas-sidebar__section">
-            <h3 className="sas-sidebar__section-title">{onUIAppPage ? 'Current UI App' : 'Last UI App'}</h3>
+            <h2 className="sas-sidebar__section-title">{onUIAppPage ? 'Current UI App' : 'Last UI App'}</h2>
             <div className="sas-sidebar__current-module">
               <div className="sas-sidebar__module-head">
                 <div className="sas-sidebar__module-name" title={lastUIApp.name}>{lastUIApp.name}</div>
@@ -314,9 +295,7 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
                 <li>
                   <button
                     type="button"
-                    className={`sas-sidebar__menu-item sas-sidebar__kept-link ${
-                      activeView === 'ui-app-run' ? 'sas-sidebar__menu-item--active' : ''
-                    }`}
+                    {...itemState(activeView === 'ui-app-run', undefined, ' sas-sidebar__kept-link')}
                     onClick={() => onRunUIApp?.(lastUIApp.id)}
                     aria-label={collapsed ? `Run ${lastUIApp.name}` : undefined}
                     title={collapsed ? 'Run' : undefined}>
@@ -330,9 +309,7 @@ export const Sidebar = React.forwardRef<HTMLElement, SidebarProps>(function Side
                 <li>
                   <button
                     type="button"
-                    className={`sas-sidebar__menu-item sas-sidebar__kept-link ${
-                      activeView === 'ui-app-edit' ? 'sas-sidebar__menu-item--active' : ''
-                    }`}
+                    {...itemState(activeView === 'ui-app-edit', undefined, ' sas-sidebar__kept-link')}
                     onClick={() => onEditUIApp?.(lastUIApp.id)}
                     aria-label={collapsed ? `Edit ${lastUIApp.name}` : undefined}
                     title={collapsed ? 'Edit' : undefined}>

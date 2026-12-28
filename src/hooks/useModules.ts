@@ -228,15 +228,22 @@ export type ModuleTypeCounts = Record<ModuleType | 'All', number>;
 /**
  * How many modules of each type match the search, for the list's filter
  * chips. MAS cannot count by type, so this reads the whole collection (once
- * per search, and again on refresh); null until it has.
+ * per search, and again on refresh); null until it has. `sortBy` does not
+ * change the counts: it is the list's order, passed so that a list showing one
+ * type, which reads the whole collection too, asks the same question and
+ * shares the read.
  */
 export const useModuleTypeCounts = (
   filter: string,
   enabled: boolean,
-  refreshKey: number
+  refreshKey: number,
+  sortBy = ''
 ): ModuleTypeCounts | null => {
   const [counts, setCounts] = useState<ModuleTypeCounts | null>(null);
   const requestIdRef = useRef(0);
+  // Read when a request starts; a new order alone does not count again.
+  const sortByRef = useRef(sortBy);
+  sortByRef.current = sortBy;
 
   useEffect(() => {
     const requestId = ++requestIdRef.current;
@@ -244,7 +251,7 @@ export const useModuleTypeCounts = (
       setCounts(null);
       return;
     }
-    getAllModules({ filter: filter || undefined })
+    getAllModules({ filter: filter || undefined, sortBy: sortByRef.current || undefined })
       .then((items) => {
         if (requestId !== requestIdRef.current) return;
         const next: ModuleTypeCounts = { All: items.length, Model: 0, Decision: 0, Data: 0, Unknown: 0 };

@@ -91,6 +91,7 @@
 
 .flow-header__top {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
   gap: var(--space-4);
@@ -1033,7 +1034,6 @@ pre.flow-code-modal__code {
 
 .flow-node {
   position: relative;
-  transition: opacity var(--transition-fast);
 }
 
 /* Rings are drawn outside the shape, so the node keeps its measured size. */
@@ -1070,13 +1070,17 @@ pre.flow-code-modal__code {
 .flow-node--trace-mapped-out::before { border: 3px dotted var(--sas-success-dark); }
 .flow-node--trace-mapped-both::before { border: 3px dotted var(--sas-gray-800); }
 
-.flow-node--dimmed {
-  opacity: 0.3;
+/* Outside the path or the trace: without its colour, in a dashed outline.
+   Not faded, since the node can still be read and opened. A node that might
+   use the variable (trace-unknown) keeps its colour, without a ring. */
+.flow-node--dimmed > :not(.flow-node__tags) {
+  filter: grayscale(1);
 }
 
-/* Might use the variable: kept readable, without a ring. */
-.flow-node--trace-unknown {
-  opacity: 0.6;
+.flow-node--dimmed::before {
+  content: '';
+  inset: -4px;
+  border: 1px dashed var(--sas-gray-400);
 }
 
 .flow-node__tags {
@@ -1096,12 +1100,6 @@ pre.flow-code-modal__code {
 
 .flow-diagram__canvas--tracing .react-flow__edge {
   opacity: 0.35;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .flow-node {
-    transition: none;
-  }
 }
 
 /* ------------------------------------------------------------------ */

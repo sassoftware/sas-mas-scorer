@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Header } from './Header';
 import { isAnyModalOpen } from '../common/Modal';
 import { Sidebar, ViewType } from './Sidebar';
@@ -15,6 +16,8 @@ const NAV_COLLAPSED_KEY = 'mas-scorer:nav-collapsed:v2';
 interface LayoutProps {
   children: React.ReactNode;
   activeView: ViewType;
+  /** Name of the page shown; names the main region for screen readers. */
+  viewTitle: string;
   onNavigate: (view: ViewType) => void;
   /** The module open now, or the last one opened; unset until one is opened. */
   lastModule?: Module | null;
@@ -36,6 +39,7 @@ interface LayoutProps {
 export const Layout: React.FC<LayoutProps> = ({
   children,
   activeView,
+  viewTitle,
   onNavigate,
   lastModule,
   lastModuleApps = 0,
@@ -73,14 +77,21 @@ export const Layout: React.FC<LayoutProps> = ({
   const sidebarId = useId();
   const sidebarRef = useRef<HTMLElement>(null);
   const navToggleRef = useRef<HTMLButtonElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
 
   const closeNav = useCallback(() => {
     // Give focus back to the toggle when it is about to leave the drawer, or
-    // when nothing holds it (a scrim click leaves focus on <body>). Focus that
-    // sits elsewhere (e.g. inside a Modal) is left alone. Above the breakpoint
-    // the toggle is display:none, so focus() is a no-op.
+    // when nothing holds it (a scrim click leaves focus on <body>, a click on
+    // blank page content on <main>). Focus that sits elsewhere (e.g. inside a
+    // Modal) is left alone. Above the breakpoint the toggle is display:none,
+    // so focus() is a no-op.
     const active = document.activeElement;
-    if (!active || active === document.body || sidebarRef.current?.contains(active)) {
+    if (
+      !active ||
+      active === document.body ||
+      active === mainRef.current ||
+      sidebarRef.current?.contains(active)
+    ) {
       navToggleRef.current?.focus();
     }
     setNavOpen(false);
@@ -105,6 +116,27 @@ export const Layout: React.FC<LayoutProps> = ({
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [navOpen, closeNav]);
+
+  // A new page: move focus to the main region, so the page is announced and
+  // Tab starts in it, but only when focus went away with the old page or sits
+  // in the navigation. Effects of the page itself run first, so a page that
+  // placed focus keeps it. A change of query alone is not a new page.
+  const { pathname } = useLocation();
+  const shownPathRef = useRef(pathname);
+  useEffect(() => {
+    if (shownPathRef.current === pathname) return;
+    shownPathRef.current = pathname;
+    if (isAnyModalOpen()) return;
+    const active = document.activeElement;
+    if (
+      !active ||
+      active === document.body ||
+      active === navToggleRef.current ||
+      sidebarRef.current?.contains(active)
+    ) {
+      mainRef.current?.focus({ preventScroll: true });
+    }
+  }, [pathname]);
 
   // Any choice made in the drawer closes it.
   const handleNavigate = useCallback(
@@ -131,6 +163,9 @@ export const Layout: React.FC<LayoutProps> = ({
 
   return (
     <div className={`sas-layout${navCollapsed ? ' sas-layout--nav-collapsed' : ''}${focus ? ' sas-layout--focus' : ''}`}>
+      <button type="button" className="sas-layout__skip" onClick={() => mainRef.current?.focus()}>
+        Skip to main content
+      </button>
       <Header
         onOpenSettings={onOpenSettings}
         activeConnectionName={activeConnectionName}
@@ -155,7 +190,7 @@ export const Layout: React.FC<LayoutProps> = ({
           onEditUIApp={handleEditUIApp}
         />}
         {navOpen && !focus && <div className="sas-layout__scrim" onClick={closeNav} aria-hidden="true" />}
-        <main className="sas-layout__main">
+        <main ref={mainRef} className="sas-layout__main" tabIndex={-1} aria-label={viewTitle}>
           <div className="sas-layout__content">{children}</div>
         </main>
       </div>

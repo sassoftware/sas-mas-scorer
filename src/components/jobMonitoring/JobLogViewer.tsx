@@ -476,6 +476,8 @@ export const JobLogViewer: React.FC<JobLogViewerProps> = ({
         className={`job-log__lines${total === 0 && !loading && !visibleLines ? ' job-log__lines--none' : ''}`}
         ref={scrollRef}
         onScroll={handleScroll}
+        // Reachable by keyboard, so the arrow keys can scroll it.
+        {...(total > 0 ? { tabIndex: 0, role: 'region', 'aria-label': `Lines of the ${outputName}` } : {})}
       >
         {total === 0 && !loading ? (
           <div className="job-log__empty">{visibleLines ? filteredEmpty : emptyMessage}</div>

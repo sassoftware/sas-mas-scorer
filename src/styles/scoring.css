@@ -157,7 +157,7 @@
   gap: var(--space-2);
 }
 
-.score-panel__output-header h3 {
+.score-panel__output-header h2 {
   font-size: var(--font-size-lg);
   font-weight: var(--font-weight-semibold);
 }
@@ -1782,7 +1782,8 @@
 /* --- Single run: a result that no longer matches the inputs --- */
 
 .score-panel__output--stale {
-  opacity: 0.6;
+  border-left: 3px solid var(--sas-warning-dark);
+  padding-left: var(--space-3);
 }
 
 .score-panel__stale-note {

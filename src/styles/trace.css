@@ -14,7 +14,7 @@
   gap: var(--space-2);
 }
 
-.trace-panel__header h3 {
+.trace-panel__header h2 {
   margin: 0;
 }
 
@@ -114,7 +114,7 @@
   border-radius: var(--radius-sm);
 }
 
-.trace-panel__sequence h4 {
+.trace-panel__sequence h3 {
   margin: 0 0 var(--space-1);
   font-size: var(--font-size-base);
   font-weight: var(--font-weight-semibold);
@@ -415,6 +415,13 @@
   outline: none;
 }
 
+/* The focus shows as a rim along the link, drawn with React Flow's wider hit
+   path: an outline is misplaced on a straight link, whose box has no width. */
+.flow-diagram__canvas .react-flow__edge.flow-edge--band:focus-visible .react-flow__edge-interaction {
+  stroke: var(--sas-blue-dark);
+  stroke-opacity: 0.6;
+}
+
 .flow-diagram__canvas .react-flow__edge.flow-edge--band:focus-visible .react-flow__edge-path {
   stroke: var(--sas-blue-dark);
 }
@@ -687,15 +694,6 @@
   overflow-wrap: break-word;
 }
 
-/* Text past four lines is cut short; the full value is in the hover title. */
-.trace-records__long {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  line-clamp: 4;
-  overflow: hidden;
-}
-
 .trace-records__path {
   font-size: var(--font-size-sm);
   color: var(--sas-gray-700);
@@ -866,6 +864,19 @@
   stroke: var(--sas-blue-dark);
 }
 
+/* A rim along the focused link (an outline is misplaced on a straight one). */
+.trace-sankey__link-focus {
+  display: none;
+  fill: none;
+  stroke: var(--sas-blue-dark);
+  stroke-opacity: 0.6;
+  pointer-events: none;
+}
+
+.trace-sankey__link:focus-visible + .trace-sankey__link-focus {
+  display: inline;
+}
+
 /* A record played through the Sankey: its way is drawn strong up to where
    the player is and lighter ahead; the rest recedes. The current node gets a
    ring and a "Now" tag (words, not colour alone). */
@@ -882,8 +893,13 @@
   stroke-opacity: 0.07;
 }
 
-.trace-sankey__node--off {
+/* The bar fades, its label stays readable: the node can still be opened. */
+.trace-sankey__node.trace-sankey__node--off rect:not(.trace-sankey__hit) {
   opacity: 0.3;
+}
+
+.trace-sankey__node--off .trace-sankey__label {
+  fill: var(--sas-gray-600);
 }
 
 .trace-sankey__now {
@@ -1047,6 +1063,11 @@
 .trace-records__tools input[type='search'] {
   width: 16rem;
   min-height: var(--target-min);
+}
+
+/* Out of the row while empty, so the search field keeps its place. */
+.trace-records__matches:empty {
+  position: absolute;
 }
 
 .trace-records__sort {

@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from '../common';
 import type { RuleSetBundle } from '../../api/rulesets';
 import type { TraceAggregate } from '../../utils/trace/aggregate';
@@ -52,6 +52,9 @@ interface TracePopulationProps {
 const pct = (n: number, total: number): string =>
   total > 0 ? `${n === total ? 100 : Math.min(99.9, Math.round((n / total) * 1000) / 10)}%` : '0%';
 
+/** Distinct paths listed at first, and added per "Show more". */
+const PATHS_PAGE = 50;
+
 /** Text outputs worth counting by: few distinct values. */
 const MAX_OUTCOME_VALUES = 12;
 
@@ -86,8 +89,9 @@ const TABS: Array<{ id: PopulationTab; label: string }> = [
 /**
  * A batch's traced records at a glance: how many, the outcome counts, the
  * distinct paths and the rules that fired. Every count opens its records.
+ * Memoised: it stays mounted, hidden, while the player steps through a row.
  */
-export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggregate, graph, bundles, ruleSets, revision, onShowRecords, onJumpToNode, hideSankey = false, sankeyFocus = null }) => {
+export const TracePopulation = React.memo<TracePopulationProps>(function TracePopulation({ batch, aggregate, graph, bundles, ruleSets, revision, onShowRecords, onJumpToNode, hideSankey = false, sankeyFocus = null }) {
   const tabs = hideSankey ? TABS.filter((t) => t.id !== 'sankey') : TABS;
   const outcomeId = useId();
   const tabsId = useId();
@@ -98,7 +102,7 @@ export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggrega
     document.getElementById(`${tabsId}-sankey`)?.focus();
   }, [sankeyFocus, hideSankey, tabsId]);
   const total = aggregate.total;
-  const failed = batch.records.filter((r) => !r.outputs).length;
+  const failed = useMemo(() => batch.records.filter((r) => !r.outputs).length, [batch]);
 
   const outcomeChoices = useMemo(() => outcomeChoicesOf(batch), [batch]);
   const outcomeNames = useMemo(() => outcomeChoices.map(([n]) => n), [outcomeChoices]);
@@ -108,6 +112,17 @@ export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggrega
   const outcomeCounts = outcomeChoices.find(([n]) => n === shownOutcome)?.[1];
 
   const maxPath = aggregate.paths[0]?.records.length ?? 1;
+  const [shownPaths, setShownPaths] = useState(PATHS_PAGE);
+  useEffect(() => setShownPaths(PATHS_PAGE), [aggregate]);
+  const morePaths = aggregate.paths.length - shownPaths;
+  const pathListRef = useRef<HTMLOListElement>(null);
+  // The last "Show more" removes the button: the focus goes to the first path it added.
+  const focusPathRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (focusPathRef.current === null) return;
+    pathListRef.current?.children[focusPathRef.current]?.querySelector('button')?.focus();
+    focusPathRef.current = null;
+  }, [shownPaths]);
 
   return (
     <div className="trace-pop">
@@ -217,8 +232,8 @@ export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggrega
                 <h3>Distinct paths</h3>
                 <span className="trace-pop__muted">{aggregate.paths.length.toLocaleString()}</span>
               </div>
-              <ol className="trace-pop__bars">
-                {aggregate.paths.map((p, i) => (
+              <ol className="trace-pop__bars" ref={pathListRef}>
+                {aggregate.paths.slice(0, shownPaths).map((p, i) => (
                   <li key={p.signature}>
                     <button type="button" className="trace-pop__bar" onClick={() => onShowRecords({ kind: 'path', index: i })}>
                       <span className="trace-pop__bar-label">{p.label}</span>
@@ -232,6 +247,18 @@ export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggrega
                   </li>
                 ))}
               </ol>
+              {morePaths > 0 && (
+                <Button
+                  variant="tertiary"
+                  size="small"
+                  onClick={() => {
+                    if (morePaths <= PATHS_PAGE) focusPathRef.current = shownPaths;
+                    setShownPaths(shownPaths + PATHS_PAGE);
+                  }}
+                >
+                  Show {Math.min(PATHS_PAGE, morePaths)} more of {morePaths.toLocaleString()}
+                </Button>
+              )}
             </section>
 
             <TraceCoverage
@@ -257,6 +284,6 @@ export const TracePopulation: React.FC<TracePopulationProps> = ({ batch, aggrega
       </div>
     </div>
   );
-};
+});
 
 export default TracePopulation;

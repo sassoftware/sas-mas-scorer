@@ -87,7 +87,7 @@ interface EditorProps {
   start: EditStart;
   /** The whole WHERE clause with this filter in place, for the live count. */
   previewWhere: (d: FilterDraft) => string;
-  countFor: (where: string) => Promise<number>;
+  countFor: (where: string, signal: AbortSignal) => Promise<number>;
   onApply: (d: FilterDraft) => void;
   onRemove?: () => void;
   onClose: (refocus: boolean) => void;
@@ -185,15 +185,16 @@ const FilterEditor: React.FC<EditorProps> = ({ idBase, columns, catalog, start, 
       setPreview('');
       return;
     }
-    let active = true;
+    const ctl = new AbortController();
+    const active = () => !ctl.signal.aborted;
     setPreview('Counting…');
     const t = setTimeout(() => {
-      countFor(whereNow)
-        .then((n) => active && setPreview(`${n.toLocaleString()} row${n === 1 ? '' : 's'} would match`))
-        .catch(() => active && setPreview(''));
+      countFor(whereNow, ctl.signal)
+        .then((n) => active() && setPreview(`${n.toLocaleString()} row${n === 1 ? '' : 's'} would match`))
+        .catch(() => active() && setPreview(''));
     }, 400);
     return () => {
-      active = false;
+      ctl.abort();
       clearTimeout(t);
     };
   }, [whereNow, step, countFor]);
@@ -541,7 +542,7 @@ interface Props {
   onChange: (next: FilterState, said: string) => void;
   catalog: CatalogProfile;
   /** Rows a filter WHERE clause would leave (the search included), counted by the server. */
-  countFor: (filterWhere: string) => Promise<number>;
+  countFor: (filterWhere: string, signal: AbortSignal) => Promise<number>;
   /** Opens the editor on a column (a grid menu's "Add a filter on …"); a new `key` each time. */
   editRequest?: { column: string; key: number } | null;
   /** The row search, at the end of the bar. */

@@ -15,8 +15,8 @@ export const Loading: React.FC<LoadingProps> = ({
   overlay = false,
 }) => {
   const content = (
-    <div className={`sas-loading sas-loading--${size}`}>
-      <div className="sas-loading__spinner">
+    <div className={`sas-loading sas-loading--${size}`} role={message ? 'status' : undefined}>
+      <div className="sas-loading__spinner" aria-hidden="true">
         <svg viewBox="0 0 50 50" className="sas-loading__svg">
           <circle
             cx="25"

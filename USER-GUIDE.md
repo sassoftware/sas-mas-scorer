@@ -238,7 +238,7 @@ If the module contains submodules (common for complex decision flows), they are 
 
 - **Build UI** — Create a custom UI on top of this module (available for Model and Decision types).
 - **View Flow** — Open the interactive flow diagram (available for Decision types).
-- **Delete Module** — Remove the module from MAS. This action requires confirmation.
+- **Delete Module** — Remove the module from MAS, after a confirmation dialog.
 
 ---
 
@@ -302,7 +302,7 @@ After a successful execution, a results section appears below the input form sho
 - **Save as Scenario** — Save the input/output pair as a test scenario in SAS Intelligent Decisioning (Decision modules only). The scenario stores the inputs that were sent with the run, not whatever the form holds now.
 - **Clear Results** — Dismiss the results section.
 
-**When the inputs change after a run:** the results stay on screen, dimmed, under **Results (previous run)**, with an **Inputs changed since this run** banner and a **Run again** button. **Save as Scenario** is disabled until you run again, so a scenario never pairs inputs with outputs they did not produce. If a re-run fails, the error is shown and the previous successful result stays below it, dimmed and labelled the same way.
+**When the inputs change after a run:** the results stay on screen, marked with a bar, under **Results (previous run)**, with an **Inputs changed since this run** banner and a **Run again** button. **Save as Scenario** is disabled until you run again, so a scenario never pairs inputs with outputs they did not produce. If a re-run fails, the error is shown and the previous successful result stays below it, marked and labelled the same way.
 
 **Checking a loaded scenario:** after you load a scenario (see [Scenarios and Tests](#9-scenarios-and-tests)) and click **Execute Score**, the output table gains an **Expected** column and a **Check** column. Each output shows **Matches**, **Differs** or **Not checked** (the scenario has no expected value for it), and a line above the table sums it up — *Scenario Approve_1: 4 match, 1 differ, 2 not checked (no expected value)* — with a **Matches expected**, **Differs from expected** or **Nothing to check** badge. An output the scenario expects but the run did not return is listed as *not returned* and counts as differing. The expected values belong to the scenario's own inputs: if you change an input and run again, they are not shown for that run, and a note says to load the scenario again to check it. **How values are compared** below the summary opens the comparison rule (see the next section).
 
@@ -696,7 +696,7 @@ A UI App is deleted from the **UI Apps** list (see [Managing UI Apps](#managing-
 - **Drag** a field (by its grip, shown on the left when you point at it) to move it: drop it on another field to place it before that one, or on a section's drop area to put it at the end of the section. The drop areas show while you drag.
 - The **×** at a field's top right, **Delete** (or **Backspace**) on the selected field, or **Remove** in the inspector removes it; **Undo** brings it back.
 - **Drag the run button** to the top of the form, after the inputs, or to the bottom. The places it can go show while you drag. **Run button position** in the app settings does the same.
-- A field marked with an orange outline is **not in the signature** any more; a faded one is **hidden**.
+- A field marked with an orange outline is **not in the signature** any more; one with a dashed border and the word *hidden* is **hidden**.
 - Outputs show **--** (or, for a table, *Rows appear here after a run*) until the app runs: the canvas does not invent values.
 
 **Inspector (right):** what you selected.
@@ -980,7 +980,7 @@ Select the same name again, click **Clear trace**, or press **Escape** to stop.
 
 **Open on the flow page** on the **Path on the decision** card of a single run (see [Decision Trace](#decision-trace)) opens the decision here with the run's path. The page then shows the revision the module was published from — not the current version of the decision — so the path matches what ran; a line above the diagram says which revision it is.
 
-On the diagram, the nodes the run passed are ringed, the current step is ringed more heavily and tagged **Now**, the edges taken are drawn heavier, and the rest is dimmed. Beside the diagram, the **Played run** panel has:
+On the diagram, the nodes the run passed are ringed, the current step is ringed more heavily and tagged **Now**, the edges taken are drawn heavier, and the rest is grey with a dashed outline. Beside the diagram, the **Played run** panel has:
 
 - what the trace says about the current step, with any notes;
 - **Path complete** or **Path stops** beside the run's name; when the path stops, **Why it stops** goes to the last step, where the reason is;
@@ -1001,7 +1001,7 @@ Above the diagram:
 
 - **Records**, **Traced**, **Distinct paths** and, when some rows have no trace (failed, or traced at level 0), **Without a trace** — select it to list those rows.
 - **Outcomes** — the rows counted by the value of an output (**Count by** lists the outputs with up to 12 distinct values). Select a value to list its rows.
-- **Distinct paths** — each path the rows took, most rows first, with its count and share.
+- **Distinct paths** — each path the rows took, most rows first, with its count and share, 50 at a time.
 - **Rule coverage** — **Rules fired** (how many rules of each rule set, in the version the decision uses, fired for at least one row) and **Branch arms taken** (how many ways out of each branch at least one row took). Below them each rule set lists its rules, with **Never fired** on those no row fired, and each branch lists its arms, with **Not taken** on those no row took. Never fired and not taken mean not tested by these rows; they do not mean the rule cannot fire or the arm cannot be taken. Select a rule or an arm to list its rows, or a name to go to its node.
   - A branch is left out of the arm count, and the card says how many were, when the trace has no branch row for it (traced below the Branches level, or no marker on its arms) or when no row reached it while some paths stop before the end, since those rows may have reached it after the trace stops.
   - **Pass mark** — a percentage for this decision, kept in this browser. The card shows **Pass** when rules fired and arms taken both reach it, **Fail** otherwise.
@@ -1020,7 +1020,7 @@ The summary sits on the **Summary** tab. Two more tabs show the same rows in oth
   Steps every row takes one after the other are drawn as one node unless **Show every step** is on. Hover over or focus a node or a link for its counts; select it (or press **Enter**) to list its rows. **Show as a table** gives the links as a table. **Export links as CSV** and **Export Markdown (Mermaid)** download the view; the Markdown holds a Mermaid `sankey-beta` diagram for documents that render Mermaid.
 - **Funnel** — how many rows each rule took out on the way to an output value. Pick the **Output** and what **Out means** (for example *DECLINE*); a knock-out rule is one that fired and sets that value. With **First** each row is credited to the first knock-out rule it met; with **Every**, to each one. Each bar shows the rows left in (blue), taken out (grey) and those whose outcome no known rule explains (hatched); select a bar or a count to list its rows.
 
-On the diagram, each edge is as wide as the share of rows that took it, each node is tagged with its count and share (*25 · 62.5%*), and nodes no row reached are dimmed and tagged **Not reached**. Select a node or an edge (or press **Enter** on it) to list its rows; **All traced rows** lists every traced row.
+On the diagram, each edge is as wide as the share of rows that took it, each node is tagged with its count and share (*25 · 62.5%*), and nodes no row reached are grey and tagged **Not reached**. Select a node or an edge (or press **Enter** on it) to list its rows; **All traced rows** lists every traced row.
 
 The records list shows each row's number, up to four outputs and its path. For a node it also shows what the row did there — the rules that fired with their reasons, the branch taken, the watched values — and chips to narrow the rows: at a rule set, by the rule that fired (or **No rule fired**); at a node with several ways out, by the way they left. Lists show 50 rows at a time (**Show more**).
 
@@ -1884,7 +1884,7 @@ An open table is a tab; tabs of tables with the same name add the shortest quali
 
 - **Filters** — **+ Add filter**, pick a column (search by name, label or classification), then a condition that fits its type: for text *is*, *is not*, *contains*, *starts with*, *ends with*, *is one of*, *is missing*; for numbers *=*, *≠*, *<*, *≤*, *>*, *≥*, *between*; for dates *on*, *before*, *after*, *between* and quick ranges such as the last 30 days. When the catalog has profiled the table, the most frequent values are offered with their counts and the range of a number or date column is shown. Text conditions can ignore case. Each filter becomes a chip you can select to change or remove; **All** or **Any** sets how they combine, and the count line says how many rows match. The SAS WHERE expression they make is shown under the filters; **Edit as WHERE** lets you type one, and simple expressions turn back into chips (anything else stays one *Custom WHERE* chip).
 - **Search rows** finds rows where any text column contains the text (case ignored) and marks the matches.
-- Click a column header to sort; **Shift+Click** adds it as the next sort key (up to three). Right-click a header or a cell (or press **Shift+F10**), or use a header's **⋮** button, for **Column statistics**, sorting and quick filters (**Only this value**, **Exclude this value**, **Only missing**, **Hide missing**).
+- Click a column header to sort; **Shift+Click** adds it as the next sort key (up to three). Right-click a header or a cell (or press **Shift+F10**), or use a header's **⋮** button, for **Column statistics**, sorting and quick filters (**Only this value**, **Exclude this value**, **Only missing**, **Hide missing**), and **Make wider** and **Make narrower** for the column's width.
 - **Profile strip** shows under each header what SAS Information Catalog says about the column: a completeness bar (filled, missing, blank), its classification and its privacy suggestion. Switch it off with the check box above the grid.
 - **Refresh** reads the table again.
 
@@ -1951,6 +1951,7 @@ The catalog keeps the last few versions of a table's record (the **Profile** tab
 The application meets **WCAG 2.1 AA**: every control can be reached and operated from the keyboard, has a visible focus ring, and has a name a screen reader can announce.
 
 - **Tab** / **Shift+Tab** move between controls everywhere — including table rows that open something (the row's name is the button), sort headers, file drop zones, the sidebar and the icon buttons. The focused control shows a blue ring.
+- **Skip to main content** is the first Tab stop on every page: **Enter** on it jumps past the header and the sidebar. Opening another page moves the focus to it.
 - **Enter** or **Space** activates the focused control; **Space** toggles a row checkbox.
 - In any dialog, **Escape** closes it, **Tab** stays inside it, and focus returns to the control that opened it when it closes. A click on the dark area outside the dialog also closes it.
 - **Escape** also closes the navigation drawer on narrow layouts. In View Flows it first clears a variable trace, then closes the node details panel.

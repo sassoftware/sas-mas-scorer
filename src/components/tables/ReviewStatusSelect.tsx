@@ -9,6 +9,7 @@
  */
 
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { useRefocus } from './focus';
 import { reviewLabel, type ReviewStatusOption } from '../../api/tables/catalog';
 
 /** A mark per review status. */
@@ -52,9 +53,12 @@ export const ReviewStatusSelect: React.FC<Props> = ({ value, options, onChange, 
     setOpen(false);
     if (refocus) buttonRef.current?.focus();
   };
+  const refocus = useRefocus(buttonRef, !!disabled);
   const pick = (v: string) => {
     hide(true);
-    if (v !== value) onChange(v);
+    if (v === value) return;
+    refocus();
+    onChange(v);
   };
 
   useEffect(() => {

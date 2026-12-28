@@ -517,7 +517,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
     if (!playing) return;
     const at = playing.nodeId ? frames.findIndex((f) => f.nodeId === playing.nodeId) : -1;
     setPlayIndex(at >= 0 ? at : 0);
-  }, [playing, frames]);
+  }, [playing]); // eslint-disable-line react-hooks/exhaustive-deps -- only another record moves the player; new frames of the same one keep its place
   const frame = frames.length > 0 ? frames[Math.min(playIndex, frames.length - 1)] : null;
 
   const diagramReplay = useMemo<DiagramReplay | null>(
@@ -532,7 +532,11 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
     setFocusRequest((prev) => ({ id: next.nodeId, mode: 'reveal', seq: (prev?.seq ?? 0) + 1 }));
   }, [frames]);
 
+  // The page reads another decision revision then, which replaces its content.
+  const focusPage = () => document.querySelector<HTMLElement>('main')?.focus({ preventScroll: true });
+
   const stopPlaying = useCallback(() => {
+    focusPage();
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.delete('trace');
@@ -541,6 +545,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
   }, [setSearchParams]);
 
   const closeBatch = useCallback(() => {
+    focusPage();
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.delete('batch');
@@ -774,7 +779,7 @@ export default function FlowDetailPage({ flowId: id }: FlowDetailPageProps) {
             onClose={() => setFailuresDismissed(true)}
             actions={(
               <>
-                <Button variant="secondary" size="small" onClick={handleRetry} loading={referencesLoading} disabled={referencesLoading}>
+                <Button variant="secondary" size="small" onClick={handleRetry} loading={referencesLoading}>
                   Retry
                 </Button>
                 <CopyFailureDetails message={loadFailures[0].message} />

@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Alert, Badge, Button, Loading, Modal } from '../common';
 import {
   generateTrace,
@@ -44,6 +44,50 @@ const LEVELS: Array<{ value: TraceLevel; label: string; detail: string; recommen
 ];
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+interface RuleRowProps {
+  ruleSetId: string;
+  rule: string;
+  variables: RuleSetPlan['variables'];
+  choice: RuleTraceChoice | undefined;
+  onChange: (ruleSetId: string, rule: string, change: Partial<RuleTraceChoice>) => void;
+}
+
+/** The reason and value of one rule. Memoised: each row lists every variable, and typing changes one row. */
+const RuleRow = React.memo<RuleRowProps>(function RuleRow({ ruleSetId, rule, variables, choice, onChange }) {
+  return (
+    <tr>
+      <th scope="row">{rule}</th>
+      <td>
+        <input
+          className="sas-input"
+          aria-label={`Reason for ${rule}`}
+          maxLength={MAX_REASON_LENGTH}
+          value={choice?.reason ?? ''}
+          onChange={(e) => onChange(ruleSetId, rule, { reason: e.target.value })}
+        />
+      </td>
+      <td>
+        <select
+          className="sas-input"
+          aria-label={`Value shown for ${rule}`}
+          value={choice?.figure ?? ''}
+          onChange={(e) => {
+            const v = variables.find((x) => x.name === e.target.value);
+            onChange(ruleSetId, rule, { figure: v?.name ?? null, figureIsText: v ? v.dataType.toLowerCase() === 'string' : false });
+          }}
+        >
+          <option value="">None</option>
+          {variables.map((v) => (
+            <option key={v.name} value={v.name}>
+              {v.name}
+            </option>
+          ))}
+        </select>
+      </td>
+    </tr>
+  );
+});
 
 /**
  * Adds decision tracing to a decision in SAS Intelligent Decisioning: the
@@ -123,14 +167,14 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
   }, [prep, armReasons]);
   const writing = phase.kind === 'writing';
 
-  const setRule = (rs: RuleSetPlan, rule: string, change: Partial<RuleTraceChoice>) =>
+  const setRule = useCallback((ruleSetId: string, rule: string, change: Partial<RuleTraceChoice>) =>
     setRuleChoices((prev) => {
       const next = new Map(prev);
-      const inner = new Map(next.get(rs.ruleSetId) ?? []);
+      const inner = new Map(next.get(ruleSetId) ?? []);
       inner.set(rule.toLowerCase(), { ...(inner.get(rule.toLowerCase()) ?? { reason: '', figure: null }), ...change });
-      next.set(rs.ruleSetId, inner);
+      next.set(ruleSetId, inner);
       return next;
-    });
+    }), []);
 
   const run = async () => {
     if (!prep) return;
@@ -268,7 +312,6 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
                   </thead>
                   <tbody>
                     {rs.rules.map((r) => {
-                      const c = ruleChoices.get(rs.ruleSetId)?.get(r.name.toLowerCase());
                       if (r.traceOnly) {
                         return (
                           <tr key={r.name}>
@@ -290,36 +333,14 @@ export const TraceGeneratorDialog: React.FC<TraceGeneratorDialogProps> = ({ deci
                         );
                       }
                       return (
-                        <tr key={r.name}>
-                          <th scope="row">{r.name}</th>
-                          <td>
-                            <input
-                              className="sas-input"
-                              aria-label={`Reason for ${r.name}`}
-                              maxLength={MAX_REASON_LENGTH}
-                              value={c?.reason ?? ''}
-                              onChange={(e) => setRule(rs, r.name, { reason: e.target.value })}
-                            />
-                          </td>
-                          <td>
-                            <select
-                              className="sas-input"
-                              aria-label={`Value shown for ${r.name}`}
-                              value={c?.figure ?? ''}
-                              onChange={(e) => {
-                                const v = rs.variables.find((x) => x.name === e.target.value);
-                                setRule(rs, r.name, { figure: v?.name ?? null, figureIsText: v ? v.dataType.toLowerCase() === 'string' : false });
-                              }}
-                            >
-                              <option value="">None</option>
-                              {rs.variables.map((v) => (
-                                <option key={v.name} value={v.name}>
-                                  {v.name}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                        </tr>
+                        <RuleRow
+                          key={r.name}
+                          ruleSetId={rs.ruleSetId}
+                          rule={r.name}
+                          variables={rs.variables}
+                          choice={ruleChoices.get(rs.ruleSetId)?.get(r.name.toLowerCase())}
+                          onChange={setRule}
+                        />
                       );
                     })}
                   </tbody>

@@ -236,6 +236,7 @@ export default function SegTreeListPage() {
               : show !== 'all' || modifiedBy ? 'No segmentation trees match this filter.'
                 : 'No segmentation trees found.'
         }
+        resultCount={total}
       />
 
       {totalPages > 1 && (

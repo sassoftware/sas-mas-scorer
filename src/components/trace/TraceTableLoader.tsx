@@ -353,7 +353,7 @@ export const TraceTableLoader: React.FC<TraceTableLoaderProps> = ({ flows, onLoa
       footer={
         <>
           <Button variant="tertiary" onClick={() => (busy ? abortRef.current?.abort() : onClose())}>{busy ? 'Stop' : 'Cancel'}</Button>
-          <Button variant="primary" onClick={handleLoad} disabled={!mapping?.trace || !decisionId || unknownDecision || busy} loading={busy}>Load</Button>
+          <Button variant="primary" onClick={handleLoad} disabled={!mapping?.trace || !decisionId || unknownDecision} loading={busy}>Load</Button>
         </>
       }
     >

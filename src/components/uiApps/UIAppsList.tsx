@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { UIDefinitionSummary } from '../../types/uiBuilder';
 import { PageHeader } from '../layout/Layout';
 import { Button } from '../common/Button';
@@ -10,6 +10,7 @@ import { Loading } from '../common/Loading';
 import { EmptyState } from '../common/EmptyState';
 import { UIAppCard } from './UIAppCard';
 import { ListToolbar } from '../common/ListTable';
+import { ConfirmDialog } from '../jobMonitoring/ConfirmDialog';
 import { saveTextFile } from '../../utils/download';
 import {
   listUIDefinitions,
@@ -32,6 +33,10 @@ export const UIAppsList: React.FC<Props> = ({ onRun, onEdit, onCreateNew }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [runtime, setRuntime] = useState<'all' | 'mas' | 'scr'>('all');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [refocusSearch, setRefocusSearch] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   const loadApps = useCallback(async () => {
     setLoading(true);
@@ -48,15 +53,37 @@ export const UIAppsList: React.FC<Props> = ({ onRun, onEdit, onCreateNew }) => {
   useEffect(() => { loadApps(); }, [loadApps]);
 
   const handleDelete = (id: string) => {
+    setDeleteError(null);
     setConfirmDeleteId(id);
   };
 
   const confirmDelete = async () => {
     if (!confirmDeleteId) return;
-    await deleteUIDefinition(confirmDeleteId);
+    setDeleteBusy(true);
+    setDeleteError(null);
+    try {
+      await deleteUIDefinition(confirmDeleteId);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Failed to delete the UI app');
+      return;
+    } finally {
+      setDeleteBusy(false);
+    }
     setConfirmDeleteId(null);
     await loadApps();
+    setRefocusSearch(true);
   };
+
+  // The deleted card's menu button is gone, so focus goes to the search box,
+  // unless the user has moved on to another control while the list reloaded.
+  useEffect(() => {
+    if (!refocusSearch) return;
+    setRefocusSearch(false);
+    const active = document.activeElement;
+    if (!active || active === document.body || active.tagName === 'MAIN') {
+      rootRef.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+    }
+  }, [refocusSearch]);
 
   const handleDuplicate = async (id: string) => {
     const original = apps.find(a => a.id === id);
@@ -104,7 +131,7 @@ export const UIAppsList: React.FC<Props> = ({ onRun, onEdit, onCreateNew }) => {
   const deleting = apps.find(a => a.id === confirmDeleteId);
 
   return (
-    <div className="ui-apps-list">
+    <div className="ui-apps-list" ref={rootRef}>
       <PageHeader
         title="UI Apps"
         count={loading ? undefined : `${apps.length} app${apps.length === 1 ? '' : 's'}`}
@@ -123,13 +150,15 @@ export const UIAppsList: React.FC<Props> = ({ onRun, onEdit, onCreateNew }) => {
       )}
 
       {confirmDeleteId && (
-        <Alert variant="warning" title="Confirm Delete">
-          <p>Delete the UI app <strong>{deleting?.name ?? ''}</strong>? This can't be undone; Export it first to keep a copy.</p>
-          <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
-            <Button variant="danger" size="small" onClick={confirmDelete}>Delete</Button>
-            <Button variant="tertiary" size="small" onClick={() => setConfirmDeleteId(null)}>Cancel</Button>
-          </div>
-        </Alert>
+        <ConfirmDialog
+          title="Delete UI app"
+          message={<>Delete the UI app <strong>{deleting?.name ?? ''}</strong>? This can't be undone; Export it first to keep a copy.</>}
+          confirmLabel="Delete"
+          busy={deleteBusy}
+          error={deleteError}
+          onConfirm={confirmDelete}
+          onCancel={() => setConfirmDeleteId(null)}
+        />
       )}
 
       <ListToolbar

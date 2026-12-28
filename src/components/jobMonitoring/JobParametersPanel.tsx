@@ -171,6 +171,7 @@ export const JobParametersPanel: React.FC<JobParametersPanelProps> = ({
       <ListTable<ParameterRow>
         columns={columns}
         rows={sorted}
+        resultCount={sorted.length}
         rowKey={(row) => row.key}
         label="Job parameters"
         storageKey="job-parameters"

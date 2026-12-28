@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useState, useEffect, useCallback, useId } from 'react';
+import React, { useState, useEffect, useCallback, useId, useRef } from 'react';
 import { Button } from '../common/Button';
 import { Card, CardHeader, CardBody, CardFooter } from '../common/Card';
 import { Alert } from '../common/Alert';
@@ -37,7 +37,8 @@ type ViewMode = 'list' | 'add' | 'edit';
 const cardFrame = ({ title, actions, children, footer }: ConnectionSettingsFrameParts) => (
   <Card>
     <CardHeader actions={actions}>
-      <h3>{title}</h3>
+      {/* The first-run page has no other heading. */}
+      <h1>{title}</h1>
     </CardHeader>
     <CardBody>{children}</CardBody>
     {footer && <CardFooter>{footer}</CardFooter>}
@@ -69,6 +70,21 @@ export const ConnectionSettings: React.FC<ConnectionSettingsProps> = ({
   const [insecureSsl, setInsecureSsl] = useState(false);
   const [color, setColor] = useState(''); // '' = default SAS branding
   const [error, setError] = useState<string | null>(null);
+
+  // Pressing Delete, Cancel, Back or Save removes the pressed button. The
+  // handler names the control that takes over focus; it is focused as soon as
+  // it is on the page.
+  const pendingFocusRef = useRef<string | null>(null);
+  useEffect(() => {
+    const target = pendingFocusRef.current && document.getElementById(pendingFocusRef.current);
+    if (!target) return;
+    pendingFocusRef.current = null;
+    target.focus();
+  });
+  const addId = `${fieldId}-add`;
+  const editId = (id: string) => `${fieldId}-edit-${id}`;
+  const deleteId = (id: string) => `${fieldId}-delete-${id}`;
+  const cancelDeleteId = (id: string) => `${fieldId}-cancel-delete-${id}`;
 
   const loadConnections = useCallback(async () => {
     if (!window.electronAPI) return;
@@ -130,6 +146,9 @@ export const ConnectionSettings: React.FC<ConnectionSettingsProps> = ({
     if (connections.length === 0 && onCancel) {
       onCancel();
       return;
+    }
+    if (connections.length > 0) {
+      pendingFocusRef.current = editingConnection ? editId(editingConnection.id) : addId;
     }
     resetForm();
     setView('list');
@@ -197,6 +216,7 @@ export const ConnectionSettings: React.FC<ConnectionSettingsProps> = ({
       return;
     }
 
+    pendingFocusRef.current = editingConnection ? editId(editingConnection.id) : addId;
     setView('list');
   };
 
@@ -212,6 +232,8 @@ export const ConnectionSettings: React.FC<ConnectionSettingsProps> = ({
   const handleDelete = async (id: string) => {
     if (!window.electronAPI) return;
     await window.electronAPI.deleteConnection(id);
+    // With none left the add form opens and focuses its first field.
+    if (connections.length > 1) pendingFocusRef.current = addId;
     setDeleteConfirmId(null);
     await loadConnections();
     // If we deleted the active connection, notify parent
@@ -408,7 +430,7 @@ export const ConnectionSettings: React.FC<ConnectionSettingsProps> = ({
       {frame({
         title: 'Connections',
         actions: (
-          <Button variant="primary" size="small" onClick={openAddForm}>
+          <Button id={addId} variant="primary" size="small" onClick={openAddForm}>
             Add Connection
           </Button>
         ),
@@ -450,24 +472,58 @@ export const ConnectionSettings: React.FC<ConnectionSettingsProps> = ({
                     </div>
                     <div className="connection-settings__actions">
                       {!isActive && (
-                        <Button variant="primary" size="small" onClick={() => handleSwitch(conn.id)}>
+                        <Button
+                          variant="primary"
+                          size="small"
+                          aria-label={`Switch to ${conn.name}`}
+                          onClick={() => handleSwitch(conn.id)}
+                        >
                           Switch
                         </Button>
                       )}
-                      <Button variant="tertiary" size="small" onClick={() => openEditForm(conn)}>
+                      <Button
+                        id={editId(conn.id)}
+                        variant="tertiary"
+                        size="small"
+                        aria-label={`Edit ${conn.name}`}
+                        onClick={() => openEditForm(conn)}
+                      >
                         Edit
                       </Button>
                       {deleteConfirmId === conn.id ? (
                         <>
-                          <Button variant="danger" size="small" onClick={() => handleDelete(conn.id)}>
+                          <Button
+                            variant="danger"
+                            size="small"
+                            aria-label={`Confirm deleting ${conn.name}`}
+                            onClick={() => handleDelete(conn.id)}
+                          >
                             Confirm
                           </Button>
-                          <Button variant="tertiary" size="small" onClick={() => setDeleteConfirmId(null)}>
+                          <Button
+                            id={cancelDeleteId(conn.id)}
+                            variant="tertiary"
+                            size="small"
+                            aria-label={`Cancel deleting ${conn.name}`}
+                            onClick={() => {
+                              pendingFocusRef.current = deleteId(conn.id);
+                              setDeleteConfirmId(null);
+                            }}
+                          >
                             Cancel
                           </Button>
                         </>
                       ) : (
-                        <Button variant="tertiary" size="small" onClick={() => setDeleteConfirmId(conn.id)}>
+                        <Button
+                          id={deleteId(conn.id)}
+                          variant="tertiary"
+                          size="small"
+                          aria-label={`Delete ${conn.name}`}
+                          onClick={() => {
+                            pendingFocusRef.current = cancelDeleteId(conn.id);
+                            setDeleteConfirmId(conn.id);
+                          }}
+                        >
                           Delete
                         </Button>
                       )}

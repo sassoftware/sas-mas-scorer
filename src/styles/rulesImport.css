@@ -88,6 +88,11 @@
   font-style: italic;
 }
 
+/* Always mounted as a live region; empty, it must not add a gap to the row. */
+.rules-import__notice:empty {
+  position: absolute;
+}
+
 /* --- Grid --- */
 
 .rules-import__grid-wrapper {

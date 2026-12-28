@@ -1,7 +1,7 @@
 // Copyright © 2026, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { UIDefinition, UIField } from '../../types/uiBuilder';
 import { Step } from '../../types';
@@ -53,7 +53,7 @@ function cellValue(field: UIField, cell: string): unknown {
  * the same checks as a single run and is not sent when they fail. Rows go out
  * four at a time, brief server errors are retried, and Cancel stops the rest.
  */
-export const BatchFromFile: React.FC<Props> = ({ definition, step, scrInfo }) => {
+export const BatchFromFile = memo(function BatchFromFile({ definition, step, scrInfo }: Props) {
   const [fileName, setFileName] = useState<string | null>(null);
   const [records, setRecords] = useState<Record<string, string>[]>([]);
   const [results, setResults] = useState<RowResult[]>([]);
@@ -62,6 +62,9 @@ export const BatchFromFile: React.FC<Props> = ({ definition, step, scrInfo }) =>
   const [readError, setReadError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const fields = useMemo(() => inputFields(definition), [definition]);
+
+  // Leaving the app stops the run: nobody is there to see the results or cancel it.
+  useEffect(() => () => { abortRef.current?.abort(); }, []);
 
   const columns = records.length ? Object.keys(records[0]) : [];
   const columnFor = (f: UIField) =>
@@ -240,4 +243,4 @@ export const BatchFromFile: React.FC<Props> = ({ definition, step, scrInfo }) =>
       )}
     </section>
   );
-};
+});

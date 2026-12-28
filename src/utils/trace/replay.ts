@@ -157,14 +157,43 @@ export function branchMarkerOf(step: Step | undefined): { id: string; ref: strin
 const rowWritesMarker = (row: TraceRow, marker: { id: string; ref: string } | null): boolean =>
   !!marker && sameId(row.id, marker.id) && (row.ref ?? '').trim().toLowerCase() === marker.ref.trim().toLowerCase();
 
-export function replayTrace(graph: FlowGraph, rows: readonly TraceRow[]): ReplayResult {
-  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+type BranchArm = { edge: Edge; ref: string; caseNode: string };
+
+/** What every replay on the same graph looks up. */
+interface GraphIndex {
+  byId: ReadonlyMap<string, Node<SidNodeData>>;
+  /** The edges leaving each node. */
+  out: ReadonlyMap<string, Edge[]>;
+  start: Node<SidNodeData> | undefined;
+  /** Per branch (or branching node), filled as records reach it: see `unmarkedArm`. */
+  unmarkedArms: Map<string, { arm: BranchArm | null; ids: Set<string> }>;
+}
+
+// Kept per graph object, since a batch replays thousands of records on one
+// graph. A graph must therefore not be changed in place once it was replayed on.
+const graphIndexes = new WeakMap<FlowGraph, GraphIndex>();
+
+function graphIndexOf(graph: FlowGraph): GraphIndex {
+  const known = graphIndexes.get(graph);
+  if (known) return known;
   const out = new Map<string, Edge[]>();
   for (const e of graph.edges) {
     const list = out.get(e.source);
     if (list) list.push(e);
     else out.set(e.source, [e]);
   }
+  const index: GraphIndex = {
+    byId: new Map(graph.nodes.map((n) => [n.id, n])),
+    out,
+    start: graph.nodes.find((n) => n.data.nodeType === 'start'),
+    unmarkedArms: new Map(),
+  };
+  graphIndexes.set(graph, index);
+  return index;
+}
+
+export function replayTrace(graph: FlowGraph, rows: readonly TraceRow[]): ReplayResult {
+  const { byId, out, start, unmarkedArms } = graphIndexOf(graph);
 
   let cursor = 0;
   const peek = (): TraceRow | undefined => rows[cursor];
@@ -197,12 +226,12 @@ export function replayTrace(graph: FlowGraph, rows: readonly TraceRow[]): Replay
    * The arms of a branch: for a branch's chain of case nodes each case's Yes
    * target and the default (the last No target); otherwise every way out.
    */
-  const armsOf = (node: Node<SidNodeData>): Array<{ edge: Edge; ref: string; caseNode: string }> => {
+  const armsOf = (node: Node<SidNodeData>): BranchArm[] => {
     const d = node.data;
     if (d.branchStepId && d.caseId) {
       const chain = graph.nodes.filter((n) => n.data.branchStepId === d.branchStepId && n.data.caseId);
       const inChain = new Set(chain.map((n) => n.id));
-      const arms: Array<{ edge: Edge; ref: string; caseNode: string }> = [];
+      const arms: BranchArm[] = [];
       for (const c of chain) {
         for (const e of out.get(c.id) ?? []) {
           if (e.label === 'Yes') arms.push({ edge: e, ref: c.data.caseId!, caseNode: c.id });
@@ -217,10 +246,9 @@ export function replayTrace(graph: FlowGraph, rows: readonly TraceRow[]): Replay
     });
   };
   /** The one arm of a branch without a marker, when all the others have one, and the IDs its markers write. */
-  const unmarkedArmCache = new Map<string, { arm: { edge: Edge; ref: string; caseNode: string } | null; ids: Set<string> }>();
   const unmarkedArm = (node: Node<SidNodeData>, branchId: string | undefined) => {
     const key = node.data.branchStepId ?? node.id;
-    let known = unmarkedArmCache.get(key);
+    let known = unmarkedArms.get(key);
     if (!known) {
       const arms = armsOf(node);
       const markers = arms.map((a) => branchMarkerOf(byId.get(a.edge.target)?.data.step));
@@ -228,7 +256,7 @@ export function replayTrace(graph: FlowGraph, rows: readonly TraceRow[]): Replay
       const ids = new Set(markers.flatMap((m) => (m ? [m.id.toLowerCase()] : [])));
       if (branchId) ids.add(branchId.toLowerCase());
       known = { arm: arms.length > 1 && bare.length === 1 ? bare[0] : null, ids };
-      unmarkedArmCache.set(key, known);
+      unmarkedArms.set(key, known);
     }
     return known;
   };
@@ -250,7 +278,6 @@ export function replayTrace(graph: FlowGraph, rows: readonly TraceRow[]): Replay
     decision = { id: r.id, ver: r.ver };
   }
 
-  const start = graph.nodes.find((n) => n.data.nodeType === 'start');
   if (!start) return result({ kind: 'noEdge', nodeId: '' });
 
   // A flow without loops visits each node at most once per record; allow

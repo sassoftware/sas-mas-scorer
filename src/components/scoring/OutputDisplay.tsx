@@ -121,10 +121,11 @@ export const OutputDisplay: React.FC<OutputDisplayProps> = ({
         <CardHeader
           actions={
             <div className="output-display__header-actions">
-              <div className="output-display__view-toggle">
+              <div className="output-display__view-toggle" role="group" aria-label="Result view">
                 <Button
                   variant={viewMode === 'table' ? 'primary' : 'tertiary'}
                   size="small"
+                  aria-pressed={viewMode === 'table'}
                   onClick={() => setViewMode('table')}
                 >
                   Table
@@ -132,6 +133,7 @@ export const OutputDisplay: React.FC<OutputDisplayProps> = ({
                 <Button
                   variant={viewMode === 'json' ? 'primary' : 'tertiary'}
                   size="small"
+                  aria-pressed={viewMode === 'json'}
                   onClick={() => setViewMode('json')}
                 >
                   JSON

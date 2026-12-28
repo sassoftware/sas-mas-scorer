@@ -282,9 +282,11 @@ function columnAt(lefts: readonly number[], widths: readonly number[], x: number
 }
 
 /** Header space besides the name: padding, the sort mark, the ⋮ menu and the border. */
-const HEAD_EXTRA = 16 + 14 + 22 + 4;
+const HEAD_EXTRA = 16 + 14 + 24 + 4;
 const MIN_W = 70;
 const MAX_W = 320;
+/** The narrowest a column can be made by hand. */
+const MIN_SET_W = 48;
 
 /** A column wide enough for its header (as drawn), its values (estimated from the length) and its profile strip. */
 const colWidth = (c: GridColumn, showLabel: boolean, stripW = 0) => {
@@ -309,7 +311,7 @@ const TableGridView: React.FC<Props> = ({
   const [failed, setFailed] = useState<string | null>(null);
   const inflight = useRef(new Set<number>());
   const generation = useRef(0);
-  /** Widths set by dragging, by column name; kept when the others are worked out again. */
+  /** Widths set by dragging or from the column menu, by column name; kept when the others are worked out again. */
   const dragged = useRef(new Map<string, number>());
   const fit = useCallback(
     () => columns.map((c) => dragged.current.get(c.name) ?? colWidth(c, showLabels, stripWidth?.(c) ?? 0)),
@@ -635,6 +637,8 @@ const TableGridView: React.FC<Props> = ({
   }, []);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    // Keys in a column's menu are the menu's, not the grid's.
+    if ((e.target as HTMLElement).closest('.tgrid__menu')) return;
     const page = Math.max(1, Math.floor(bodyH / ROW_H) - 1);
     const ext = e.shiftKey;
     const ctrl = e.ctrlKey || e.metaKey;
@@ -741,7 +745,7 @@ const TableGridView: React.FC<Props> = ({
     const w0 = widths[i];
     const name = columns[i]?.name;
     const move = (ev: MouseEvent) => {
-      const w = Math.max(48, w0 + ev.clientX - x0);
+      const w = Math.max(MIN_SET_W, w0 + ev.clientX - x0);
       if (name) dragged.current.set(name, w);
       setWidths((ws) => ws.map((x, k) => (k === i ? w : x)));
     };
@@ -751,6 +755,13 @@ const TableGridView: React.FC<Props> = ({
     };
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
+  };
+
+  /** Sets a column's width from its menu; null goes back to the automatic width. */
+  const setColumnWidth = (name: string, w: number | null) => {
+    if (w === null) dragged.current.delete(name);
+    else dragged.current.set(name, Math.max(MIN_SET_W, Math.round(w)));
+    setWidths(fit());
   };
 
   const sortOf = (name: string) => {
@@ -766,22 +777,30 @@ const TableGridView: React.FC<Props> = ({
     scrollRef.current?.focus({ preventScroll: true });
   };
 
-  const headerMenu = (c: GridColumn): MenuItem[] => [
-    ...(onColumnStats ? [{ id: 'stats', label: 'Column statistics', description: 'On the rows the filter keeps', onSelect: () => onColumnStats(c) }] : []),
-    ...(onOpenProfile ? [{ id: 'profile', label: 'Open the full profile', description: 'The catalog\u2019s profile of the column', onSelect: () => onOpenProfile(c.name) }] : []),
-    { id: 'asc', label: 'Sort ascending', onSelect: () => onSort([{ column: c.name, descending: false }]) },
-    { id: 'desc', label: 'Sort descending', onSelect: () => onSort([{ column: c.name, descending: true }]) },
-    { id: 'add', label: 'Add as next sort key', description: 'Up to 3 keys', onSelect: () => onSort(nextSort(query.sort, c.name, true)), disabled: query.sort.length >= 3 && !sortOf(c.name) },
-    { id: 'clear', label: 'Clear the sort', onSelect: () => onSort([]), disabled: query.sort.length === 0 },
-    ...filterItems(columns.indexOf(c), active.r),
-    {
-      id: 'select', label: 'Select the column', group: 'Select', onSelect: () => selectColumn(columns.indexOf(c), false),
-    },
-    {
-      id: 'addcol', label: 'Add the column to the selection', description: 'Ctrl+click the header', group: 'Select',
-      onSelect: () => selectColumn(columns.indexOf(c), true),
-    },
-  ];
+  const headerMenu = (c: GridColumn): MenuItem[] => {
+    const i = columns.indexOf(c);
+    const w = widths[i];
+    return [
+      ...(onColumnStats ? [{ id: 'stats', label: 'Column statistics', description: 'On the rows the filter keeps', onSelect: () => onColumnStats(c) }] : []),
+      ...(onOpenProfile ? [{ id: 'profile', label: 'Open the full profile', description: 'The catalog\u2019s profile of the column', onSelect: () => onOpenProfile(c.name) }] : []),
+      { id: 'asc', label: 'Sort ascending', onSelect: () => onSort([{ column: c.name, descending: false }]) },
+      { id: 'desc', label: 'Sort descending', onSelect: () => onSort([{ column: c.name, descending: true }]) },
+      { id: 'add', label: 'Add as next sort key', description: 'Up to 3 keys', onSelect: () => onSort(nextSort(query.sort, c.name, true)), disabled: query.sort.length >= 3 && !sortOf(c.name) },
+      { id: 'clear', label: 'Clear the sort', onSelect: () => onSort([]), disabled: query.sort.length === 0 },
+      // The menu closes after each choice, so a step is large.
+      { id: 'wider', label: 'Make wider', onSelect: () => setColumnWidth(c.name, Math.max(w + 80, w * 1.5)) },
+      { id: 'narrower', label: 'Make narrower', onSelect: () => setColumnWidth(c.name, Math.min(w - 80, w / 1.5)), disabled: w <= MIN_SET_W },
+      { id: 'resetwidth', label: 'Reset the width', onSelect: () => setColumnWidth(c.name, null), disabled: !dragged.current.has(c.name) },
+      ...filterItems(i, active.r),
+      {
+        id: 'select', label: 'Select the column', group: 'Select', onSelect: () => selectColumn(i, false),
+      },
+      {
+        id: 'addcol', label: 'Add the column to the selection', description: 'Ctrl+click the header', group: 'Select',
+        onSelect: () => selectColumn(i, true),
+      },
+    ];
+  };
 
   const inSel = (r: number, c: number) => allSel.some((s) => r >= s.r0 && r <= s.r1 && c >= s.c0 && c <= s.c1);
   const cellId = (r: number, c: number) => `${gridId}-r${r}-c${c}`;

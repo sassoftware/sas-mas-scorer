@@ -9,7 +9,7 @@
  * decide what goes through; a refusal is shown as it comes back.
  */
 
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Alert, Button, IconButton, Loading, Modal } from '../common';
 import {
   addContact, addNote, addTag, allTags, analysisJobs, assignGlossaryTerm, deleteNote,
@@ -20,6 +20,8 @@ import {
 import { glossaryTerm, type GlossaryTerm } from '../../api/tables/glossary';
 import { byPosition, str } from '../../api/tables/profile';
 import { tableKey, type TableRef } from '../../utils/tables/tableKey';
+import { scrollBehavior } from '../../utils/scrollBehavior';
+import { useFocusAfterClose } from './focus';
 import { formatBytes, formatStat, formatWhen } from './format';
 import { CloseIcon } from './tableIcons';
 import { HistorySection } from './HistorySection';
@@ -29,6 +31,7 @@ import { ClassificationDialog } from './ClassificationDialog';
 import { Combobox, Highlight, rankMatches, type ComboOption, type ComboResult } from './Combobox';
 import { ReviewStatusSelect } from './ReviewStatusSelect';
 import type { CatalogProfile } from './useCatalogProfile';
+import { MoreMarker, useSteps } from './profile/bits';
 import { shownPrivacy } from './profile/model';
 import type { AnalysisRun } from './useAnalysisRun';
 import { AnalysisButton, AnalysisStatus } from './analysisBits';
@@ -52,7 +55,7 @@ const PlusIcon = () => <Svg><path d="M8 3v10M3 8h10" /></Svg>;
 const jumpTo = (id: string) => {
   const el = document.getElementById(id);
   if (!el) return;
-  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  el.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
   el.focus({ preventScroll: true });
 };
 
@@ -181,13 +184,30 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
     [g],
   );
 
+  const [classShown, classMore] = useSteps(columns.length, tableKey(table));
+
   const assets = useMemo(() => {
     if (!t) return [];
     return [{ id: t.id, label: 'the table' }, ...columns.map((c) => ({ id: c.col.instance.id, label: `column ${c.name}` }))];
   }, [t, columns]);
   const assetLabel = (target: string) => assets.find((s) => s.id === target)?.label ?? 'the table';
 
-  const act = async (label: string, fn: () => Promise<void>, message: string, reload = false) => {
+  // An action disables the control it came from, and often removes it: the
+  // focus goes to the heading of the card (the pickers take it back themselves).
+  const actCard = useRef<string | null>(null);
+  useEffect(() => {
+    if (!busy || !actCard.current) return;
+    const at = document.activeElement;
+    if (!at || at === document.body || at.matches(':disabled')) {
+      document.getElementById(`${formId}-${actCard.current}`)?.focus({ preventScroll: true });
+    }
+  }, [busy, formId]);
+  useFocusAfterClose(descEdit, `${formId}-desc-edit`);
+  useFocusAfterClose(noteOpen, `${formId}-note-add`);
+
+  /** `card`: the card the action's button is on, for the focus. */
+  const act = async (label: string, fn: () => Promise<void>, message: string, card?: string, reload = false) => {
+    actCard.current = card ?? null;
     setBusy(label);
     setError(null);
     setDone('');
@@ -213,10 +233,10 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
         title: `Remove the tag ${name}?`,
         body: `This table is the only one with the tag ${name}. The catalog deletes a tag when its last table is removed, so the tag will be gone.`,
         action: 'Remove and delete the tag',
-        run: () => act('Removing the tag', run, `Removed the tag ${name}; the catalog deleted it.`).then(() => undefined),
+        run: () => act('Removing the tag', run, `Removed the tag ${name}; the catalog deleted it.`, 'tags').then(() => undefined),
       });
     } else {
-      void act('Removing the tag', run, `Removed the tag ${name}.`);
+      void act('Removing the tag', run, `Removed the tag ${name}.`, 'tags');
     }
   };
 
@@ -225,7 +245,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
       title: 'Delete this note?',
       body: `The note on ${where} is deleted from the catalog for everyone. It cannot be undone.`,
       action: 'Delete the note',
-      run: () => act('Deleting the note', () => deleteNote(n), 'Deleted the note.').then(() => undefined),
+      run: () => act('Deleting the note', () => deleteNote(n), 'Deleted the note.', 'notes').then(() => undefined),
     });
 
   // --- Pickers ---
@@ -401,7 +421,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
             value={review}
             options={statuses}
             disabled={!!busy}
-            onChange={(v) => void act('Setting the review status', () => setReviewStatus(t.id, v), `Review status set to ${reviewLabel(v)}.`, true)}
+            onChange={(v) => void act('Setting the review status', () => setReviewStatus(t.id, v), `Review status set to ${reviewLabel(v)}.`, undefined, true)}
           />
           <ul className="tgov__pills" aria-label="Summary">
             {pill('about', 'Profiled', a.analysisTimeStamp ? formatWhen(String(a.analysisTimeStamp)) : 'not yet')}
@@ -437,7 +457,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
             id={id('desc')}
             title="Description"
             tools={!descEdit && (
-              <button type="button" className="tables-link" disabled={!!busy} onClick={() => { setDescText(t.description ?? ''); setDescEdit(true); }}>
+              <button type="button" id={id('desc-edit')} className="tables-link" disabled={!!busy} onClick={() => { setDescText(t.description ?? ''); setDescEdit(true); }}>
                 <span aria-hidden="true">✎ </span>Edit<span className="sr-only"> the description</span>
               </button>
             )}
@@ -451,7 +471,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
                     setDescEdit(false);
                     return;
                   }
-                  void act('Saving the description', () => setDescription(t.id, descText), 'Saved the description.', true).then((ok) => ok && setDescEdit(false));
+                  void act('Saving the description', () => setDescription(t.id, descText), 'Saved the description.', 'desc', true).then((ok) => ok && setDescEdit(false));
                 }}
               >
                 <label htmlFor={id('desc-text')} className="sr-only">Description</label>
@@ -523,7 +543,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
                     {x.name}
                     <span className="sr-only">, {x.principalType === 'group' ? 'group' : 'user'}</span>
                     <IconButton size="small" aria-label={`Remove the contact ${x.name}`} disabled={!!busy}
-                      onClick={() => void act('Removing the contact', () => removeRelationship(x.relId), `Removed the contact ${x.name}.`)}>
+                      onClick={() => void act('Removing the contact', () => removeRelationship(x.relId), `Removed the contact ${x.name}.`, 'contacts')}>
                       <CloseIcon />
                     </IconButton>
                   </li>
@@ -568,7 +588,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
                   e.preventDefault();
                   const text = noteText.trim();
                   if (!text) return;
-                  void act('Adding the note', () => addNote(noteTo, text), `Added a note to ${assetLabel(noteTo)}.`).then((ok) => {
+                  void act('Adding the note', () => addNote(noteTo, text), `Added a note to ${assetLabel(noteTo)}.`, 'notes').then((ok) => {
                     if (ok) {
                       setNoteText('');
                       setNoteOpen(false);
@@ -597,7 +617,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
             ) : (
               <p className="tgov__empty">
                 {notes.length === 0 && 'No notes. '}
-                <button type="button" className="tables-link tgov__linkbtn" disabled={!!busy} onClick={() => setNoteOpen(true)}>Add a note</button>
+                <button type="button" id={id('note-add')} className="tables-link tgov__linkbtn" disabled={!!busy} onClick={() => setNoteOpen(true)}>Add a note</button>
               </p>
             )}
           </Card>
@@ -677,7 +697,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
                       term={x}
                       disabled={!!busy}
                       removeLabel={`Remove the term ${x.name} from the table`}
-                      onRemove={() => void act('Removing the term', () => removeRelationship(x.relId), `Removed the term ${x.name}.`)}
+                      onRemove={() => void act('Removing the term', () => removeRelationship(x.relId), `Removed the term ${x.name}.`, 'terms')}
                     />
                   ))}
                 </ul>
@@ -694,7 +714,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
                       term={x}
                       disabled={!!busy}
                       removeLabel={`Remove the term ${x.name} from ${c.name}`}
-                      onRemove={() => void act('Removing the term', () => removeRelationship(x.relId), `Removed the term ${x.name} from ${c.name}.`)}
+                      onRemove={() => void act('Removing the term', () => removeRelationship(x.relId), `Removed the term ${x.name} from ${c.name}.`, 'terms')}
                     />
                   ))}
                 </ul>
@@ -733,7 +753,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
             analysis. <SampleNote />
           </p>
           {catalog.loading && catalog.classes.size === 0 && <Loading size="small" message="Reading the classifications…" />}
-          <div className="tgov__cls-scroll">
+          <div className="tgov__cls-scroll" data-steps-root="">
             <table className="tgov__table tgov__table--cls">
               <caption className="sr-only">Column classifications</caption>
               <thead>
@@ -746,7 +766,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
                 </tr>
               </thead>
               <tbody>
-                {columns.map((c) => {
+                {columns.slice(0, classShown).map((c) => {
                   const link = catalog.classification(c.name);
                   const privacy = shownPrivacy(catalog, c.name, c.attributes);
                   return (
@@ -771,6 +791,7 @@ export const GovernancePanel: React.FC<Props> = ({ table, governance: g, loadErr
                 })}
               </tbody>
             </table>
+            <MoreMarker ref={classMore} shown={classShown} total={columns.length} what="columns" />
           </div>
         </Card>
       </div>

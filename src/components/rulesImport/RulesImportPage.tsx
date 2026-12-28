@@ -37,6 +37,7 @@ import { getFolderByPath } from '../../api/folders';
 import { traceImportedRuleSet } from '../../api/traceGenerator';
 import { addTraceRows, hasTraceEntry } from '../../utils/rulesImport/traceRows';
 import { COL, ROWS_PER_PAGE } from '../../utils/rulesImport/constants';
+import { scrollBehavior } from '../../utils/scrollBehavior';
 import {
   RULE_CSV_COLUMNS,
   CellIssue,
@@ -431,7 +432,7 @@ export const RulesImportPage: React.FC = () => {
         ? document.getElementById(`rules-import-cell-${focusTarget.row}-${focusTarget.col}`)
         : null;
     if (cellEl) {
-      cellEl.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+      cellEl.scrollIntoView({ block: 'center', inline: 'center', behavior: scrollBehavior() });
       if (cellEl instanceof HTMLInputElement) {
         cellEl.focus({ preventScroll: true });
         cellEl.select();
@@ -441,7 +442,7 @@ export const RulesImportPage: React.FC = () => {
     } else {
       document
         .getElementById(`rules-import-row-${focusTarget.row}`)
-        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        ?.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
     }
   }, [focusTarget]);
 
@@ -608,6 +609,14 @@ export const RulesImportPage: React.FC = () => {
   const importing = phase === 'importing';
   const preflighting = phase === 'preflighting';
   const preflightFresh = preflight !== null && !preflightStale;
+  let preflightNote = '';
+  if (preflight && preflightFresh && !preflighting) {
+    const countOf = (action: string) => preflight.results.filter((r) => r.action === action).length;
+    const unchecked = countOf('unknown');
+    preflightNote =
+      `Server checks finished: ${countOf('create')} to create, ${countOf('update')} to update` +
+      `${unchecked > 0 ? `, ${unchecked} could not be checked` : ''}.`;
+  }
   const totalRules = groups.reduce((sum, g) => sum + g.ruleCount, 0);
 
   return (
@@ -735,7 +744,7 @@ export const RulesImportPage: React.FC = () => {
                   Next error →
                 </Button>
               )}
-              {notice && <span className="rules-import__notice">{notice}</span>}
+              <span role="status" className="rules-import__notice">{notice}</span>
             </div>
             <div className="rules-import__panel-header-right">
               <Button
@@ -814,6 +823,7 @@ export const RulesImportPage: React.FC = () => {
       {/* 3 · Server Checks */}
       {activeStep === 'checks' && hasRows && (
         <div className="rules-import__panel">
+          <span className="sr-only" role="status">{preflightNote}</span>
           <div className="rules-import__panel-header">
             <div className="rules-import__panel-header-left">
               <span className="rules-import__count">
@@ -830,7 +840,7 @@ export const RulesImportPage: React.FC = () => {
                 size="small"
                 onClick={handleRunPreflight}
                 loading={preflighting}
-                disabled={!isAuthenticated || preflighting || importing}
+                disabled={!isAuthenticated || importing}
                 title={!isAuthenticated ? 'Log in to run server checks' : undefined}
               >
                 {preflightFresh ? 'Run checks again' : 'Run server checks'}
@@ -944,7 +954,7 @@ export const RulesImportPage: React.FC = () => {
 
           {traceWrite && (
             <section className="rules-import__trace" aria-labelledby="rules-import-trace-title">
-              <h3 id="rules-import-trace-title" className="rules-import__trace-title">Trace actions</h3>
+              <h2 id="rules-import-trace-title" className="rules-import__trace-title">Trace actions</h2>
               <p role="status" className="rules-import__trace-status">
                 {traceWrite.running
                   ? `Adding trace actions${traceWrite.current ? `: ${traceWrite.current}` : ''}…`

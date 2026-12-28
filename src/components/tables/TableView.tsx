@@ -11,9 +11,10 @@
  * first; nothing is promoted, no one else sees it).
  */
 
-import React, { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Alert, Button, isAnyModalOpen, Loading, MenuButton, Modal, ProgressBar } from '../common';
-import { forgetTable, readerFor, type RowQuery } from '../../api/tables/tableReader';
+import { lazyView } from '../common/lazyView';
+import { forgetTable, readerFor, type RowQuery, type TableReader } from '../../api/tables/tableReader';
 import { casLoadForViewer } from '../../api/tables/casViewer';
 import type { TableRef } from '../../utils/tables/tableKey';
 import { tablePath } from '../../utils/tables/tableKey';
@@ -35,6 +36,7 @@ import { useCatalogProfile } from './useCatalogProfile';
 import { useAnalysisRun } from './useAnalysisRun';
 import { isLoadedHere, markLoadedHere } from './loadedHere';
 import { FilterBuilder } from './FilterBuilder';
+import { useFocusWhenShown } from './focus';
 import { shownPrivacy } from './profile/model';
 import { ClassificationChip, CompletenessBar, GovernanceLink, PRIVACY_LEGEND, PrivacyBadge, privacyText } from './catalogBits';
 import { textWidth } from '../../utils/tables/textWidth';
@@ -60,11 +62,11 @@ interface Props {
 // the Data tab needs. They stay mounted once opened; memoized, so what changes
 // on the Data tab (the search being typed, the selection, a status line) does
 // not draw a hidden tab again.
-const ColumnsPanel = React.memo(lazy(() => import('./ColumnsPanel').then((m) => ({ default: m.ColumnsPanel }))));
-const DetailsPanel = React.memo(lazy(() => import('./DetailsPanel').then((m) => ({ default: m.DetailsPanel }))));
-const GovernancePanel = React.memo(lazy(() => import('./GovernancePanel').then((m) => ({ default: m.GovernancePanel }))));
-const ProfilePanel = React.memo(lazy(() => import('./ProfilePanel').then((m) => ({ default: m.ProfilePanel }))));
-const ColumnStatsPanel = lazy(() => import('./ColumnStatsPanel').then((m) => ({ default: m.ColumnStatsPanel })));
+const ColumnsPanel = React.memo(lazyView(() => import('./ColumnsPanel').then((m) => ({ default: m.ColumnsPanel }))));
+const DetailsPanel = React.memo(lazyView(() => import('./DetailsPanel').then((m) => ({ default: m.DetailsPanel }))));
+const GovernancePanel = React.memo(lazyView(() => import('./GovernancePanel').then((m) => ({ default: m.GovernancePanel }))));
+const ProfilePanel = React.memo(lazyView(() => import('./ProfilePanel').then((m) => ({ default: m.ProfilePanel }))));
+const ColumnStatsPanel = lazyView(() => import('./ColumnStatsPanel').then((m) => ({ default: m.ColumnStatsPanel })));
 const loadingTab = <Loading message="Loading…" />;
 
 const DOWNLOAD_CHUNK = 2000;
@@ -174,6 +176,21 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
     return () => document.removeEventListener('keydown', onKey);
   }, [full]);
 
+  // What full screen covers cannot be focused or read either. Up to the level
+  // inside the layout only: the app's dialogs and the download fallback sit
+  // beside the layout, and other dialogs under body, and all stay usable.
+  const sectionRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const layout = sectionRef.current?.closest('.sas-layout');
+    if (!full || !layout) return;
+    const covered: Element[] = [];
+    for (let el: Element | null = sectionRef.current; el && el !== layout; el = el.parentElement) {
+      for (const sib of el.parentElement?.children ?? []) if (sib !== el && !sib.hasAttribute('inert')) covered.push(sib);
+    }
+    for (const el of covered) el.setAttribute('inert', '');
+    return () => covered.forEach((el) => el.removeAttribute('inert'));
+  }, [full]);
+
   /** After a change to the catalog record: read it and its profile again. */
   const reloadCatalog = catalog.reload;
   const govChanged = useCallback(() => {
@@ -227,10 +244,14 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
   const query = useMemo<RowQuery>(() => ({ where, sort }), [where, sort]);
 
   // The count under the filter; the unfiltered count once.
+  const counted = useRef<{ reader: TableReader; columns: GridColumn[]; where: string } | null>(null);
   useEffect(() => {
     if (!columns) return;
     let active = true;
-    setTotal(null);
+    // A new sort leaves the same rows, so their number stays.
+    const c = counted.current;
+    if (!c || c.reader !== reader || c.columns !== columns || c.where !== where) setTotal(null);
+    counted.current = { reader, columns, where };
     setCountError(null);
     reader
       .count(query)
@@ -259,7 +280,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
 
   /** Rows a filter WHERE clause would leave, with the search: the filter editor's live count. */
   const countFor = useCallback(
-    (fw: string) => (columns ? reader.count({ where: andWhere(fw, searchTerm(search, columns)), sort: [] }) : Promise.resolve(0)),
+    (fw: string, signal: AbortSignal) => (columns ? reader.countPreview(andWhere(fw, searchTerm(search, columns)), signal) : Promise.resolve(0)),
     [reader, search, columns],
   );
 
@@ -305,6 +326,14 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
     return Math.min(STRIP_MAX_W, Math.max(chip, bar) + 18);
   }, [catalog]);
 
+  /** Closes the statistics and gives the focus to the grid beside them. */
+  const dataRef = useRef<HTMLDivElement>(null);
+  const gridEl = () => dataRef.current?.querySelector<HTMLElement>('[role="grid"]');
+  const closeStats = () => {
+    gridEl()?.focus({ preventScroll: true });
+    setStatsCol(null);
+  };
+
   /** The grid's callbacks, kept the same between renders so the grid is not drawn again. */
   const onAddFilterColumn = useCallback((column: string) => setEditRequest({ column, key: Date.now() }), []);
   const onGridSelection = useCallback((r: number, c: number) => {
@@ -327,6 +356,9 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
     return () => clearTimeout(t);
   }, [searchDraft]);
 
+  // The Load button goes once the table is loaded; the grid that replaces it gets the focus.
+  const focusGrid = useFocusWhenShown(gridEl);
+
   const doLoad = async () => {
     setAskLoad(false);
     if (table.provider !== 'cas' || !meta.sourceTableName) return;
@@ -335,6 +367,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
       await casLoadForViewer(table.server, table.caslib, table.name, meta.sourceTableName);
       forgetTable(table);
       setLoaded(true);
+      focusGrid();
       markLoadedHere(table);
       onLoaded?.();
       setStatus(`${table.name} is loaded into this page's CAS session.`);
@@ -384,7 +417,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
   const filtered = !!where;
 
   return (
-    <section className={`tview${full ? ' tview--full' : ''}`} aria-label={`Table ${displayName}`}>
+    <section ref={sectionRef} className={`tview${full ? ' tview--full' : ''}`} aria-label={`Table ${displayName}`}>
       <header className="tview__head">
         <div className="tview__title">
           <h2 className="tview__name">{displayName}</h2>
@@ -577,7 +610,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
             </Button>
           </div>
 
-          <div className="tview__data">
+          <div ref={dataRef} className="tview__data">
           <TableGrid
             gridId={gridId}
             reader={reader}
@@ -606,7 +639,7 @@ export const TableView: React.FC<Props> = ({ table, meta, displayName, onLoaded 
                 column={statsCol}
                 where={where}
                 catalog={catalog}
-                onClose={() => setStatsCol(null)}
+                onClose={closeStats}
                 onFilter={addFilter}
                 onOpenProfile={openProfileColumn}
                 onStatus={setStatus}
